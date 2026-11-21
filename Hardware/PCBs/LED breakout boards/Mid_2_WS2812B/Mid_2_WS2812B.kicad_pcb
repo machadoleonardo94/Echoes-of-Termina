@@ -748,7 +748,7 @@
 			(at 4.125 1.25 180)
 			(size 1.6 2.2)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(uuid "c3976816-cbc9-4ac2-8439-7aeb6db5ea9a")
+			(uuid "08823670-5b30-4e17-82ce-a8f1c6f6294a")
 		)
 		(embedded_fonts no)
 		(model "C:/Github/AleoExpress_KiCad_libs/Step files/CONN-SMD_4P-P1.25_HCZZ0015-4.step"
