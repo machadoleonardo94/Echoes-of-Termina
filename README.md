@@ -64,32 +64,35 @@ stage, and kept its show in internal flash instead.
 Compile-time, selected per environment (`src/shared/pinout.h`); defining two
 boards, or none, is a build error rather than a silent fallback.
 
-| Signal | Echoes V1 (bench) | Marajoara V3 |
-|---|---|---|
-| I2S speaker DOUT / BCLK / LRC | 16 / 17 / 18 | 13 / 27 / 18 |
-| I2S mic BCLK / WS / SD | 27 / 26 / 34 | 25 / 26 / 34 |
-| microSD CLK / CMD / D0 | 14 / 15 / 2 | 14 / 15 / 2 |
-| LED data — mask chain | 25 | 23 |
-| LED data — strip port | — | 19 |
-| External button | 4 | 33 |
-| Second button (touch) | — | 32 |
-| Power latch | 13 | 4 |
-| Rail ADC / cell ADC | 36 | 36 / 39 |
-| `PWR_SRC` sense | — | 35 |
-| I2C SDA / SCL | 21 / 22 | 21 / 22 |
+| Signal | Echoes V1 (bench) | Echoes V2 (bench rev) | Marajoara V3 (mask) |
+|---|---|---|---|
+| I2S speaker DOUT / BCLK / LRC | 16 / 17 / 18 | 13 / 27 / 18 | 13 / 27 / 18 |
+| I2S mic BCLK / WS / SD | 27 / 26 / 34 | 26 / 25 / 34 | 25 / 26 / 34 |
+| microSD CLK / CMD / D0 | 14 / 15 / 2 | 14 / 15 / 2 | 14 / 15 / 2 |
+| LED data — mask chain | 25 | 23 | 23 |
+| LED data — strip port | — | 33 | 19 |
+| External button | 4 | 19 | 33 |
+| Second button (touch) | — | — | 32 |
+| Power latch | 13 | 32 | 4 |
+| Rail ADC / cell ADC | 36 | 36 | 36 / 39 |
+| `PWR_SRC` sense | — | — | 35 |
+| I2C SDA / SCL | 21 / 22 | 21 / 22 | 21 / 22 |
 
-The V3 column is the board as built. The pin budget is closed: GPIO5, GPIO12, GPIO16 and
-GPIO17 are left to strapping and the PSRAM chip, GPIO1/GPIO3 to the UART0 console, and
-GPIO34–39 are input-only. The mask chain and the external strip are two independent LED
-channels. The charger's `CHRG#`/`STDBY#` drive panel LEDs only — there is no MCU status
-tap, so charge state is inferred from the two ADC channels (rail above cell while the cell
-climbs = charging). On V3 the external button input is fed by a touch module, which
-presents itself as an ordinary active-high press — no firmware difference.
+Three environments select these — `echoes-v1`, `echoes-v2` and `marajoara-v3` — and
+`src/shared/pinout.h` refuses to compile unless exactly one board flag is set. V1 keeps
+the DAC on the PSRAM pins, so it builds with PSRAM off; V2 is the revision that moved
+I2S, the SD lines, the buttons and the second LED channel off those pins; V3 closed the
+pin budget: GPIO5, GPIO12, GPIO16 and GPIO17 are left to strapping and the PSRAM chip,
+GPIO1/GPIO3 to the UART0 console, and GPIO34–39 are input-only. On V3 the mask chain and
+the external strip are two independent LED channels, the charger's `CHRG#`/`STDBY#` drive
+panel LEDs only (no MCU status tap — charge state is inferred from the rail and cell ADC
+channels), and the external button input is fed by a touch module that presents itself as
+an ordinary active-high press.
 
-`Firmware/echoes_of_termina/src/shared/pinout.h` still carries the pre-route `button` 19 and
-`latch` 32, comments `LED_output` 23 as `Strip_out` (IO23 is the mask chain), and has the mic
-BCLK/WS pair reversed; `Hardware/PCBs/Marajoara_V3/Docs/Production review.md` §3.2–§3.4 lists each
-delta and what it breaks.
+`pinout.h` follows the board files; its Marajoara V3 block was corrected against
+`Marajoara_V3.kicad_pcb` on 2026-11-21 (button 33, latch 4, mask 23 / strip 19, mic
+BCLK 25 / WS 26). `Hardware/PCBs/Marajoara_V3/Docs/Production review.md` §3.2 records the
+deltas and the firmware features they touch.
 
 The module's PSRAM chip owns GPIO16 and GPIO17 internally. Echoes V1 puts I2S on
 both of those pins, so that environment must build with PSRAM disabled — the pinout
