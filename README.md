@@ -32,7 +32,7 @@ microSD socket, a charging IC, a handful of passives and the LED chain.
 | Speaker output | 2x MAX98357A (I2S) | stereo pair, channel chosen per amplifier by solder jumper; 4 Ω / 3 W drivers on PicoBlade connectors |
 | Microphone input | INMP441 on I2S_NUM_1 | wired and pinned out, **not tested and not coded** |
 | Storage | microSD over 1-bit SDMMC | CLK / CMD / D0; hinged socket on the mask boards, spring-loaded tray on Echoes V2 |
-| LED output | 5 V WS2812B data line (`Strip_out`) | 1 to 200 pixels, brightness ceiling scaled to the count |
+| LED output | 5 V WS2812B data | two channels on the mask board (`Mask_out` chain + `Strip_out` port); 1 to 200 pixels, brightness ceiling scaled to the count |
 | Charging | TP4056 + USB-C | charge status LEDs |
 | Power | AP2112K-3.3, PMOS latch on `latch_enable` | 2x 220 uF polymer + 100 nF decoupling |
 | Buttons | PROG (GPIO0, active low) + external (active high) | polled, debounced gesture layer |
@@ -43,7 +43,7 @@ microSD socket, a charging IC, a handful of passives and the LED chain.
 |---|---|
 | `Hardware/PCBs/Echoes_of_Termina/` | The bench devkit board — the reference for the pinout and the first board to come up |
 | `Hardware/PCBs/Echoes_V2/` | A second board revision kept as the upgrade path from `Echoes_of_Termina` — the bench board that takes a spring-loaded microSD tray |
-| `Hardware/PCBs/Marajoara_V3/` | The mask board: ESP32-WROOM-32UE, 10 onboard WS2812B, DF13 ports for the LED strips, PSRAM usable |
+| `Hardware/PCBs/Marajoara_V3/` | The mask board: ESP32-WROOM-32 N8R2 (footprint named `ESP32-WROOM-32UE`), 10 onboard WS2812B, DF13 ports for the LED strips, PSRAM usable |
 | `Hardware/PCBs/Marajoara_V2/`, `Hardware/PCBs/Marajoara_PCB/` | Earlier revisions, kept for reference and upgrade paths |
 | `Hardware/PCBs/LED breakout boards/Top_6_WS2812B/`, `Mid_2_WS2812B/`, `Bottom_8_WS2812B/` | Small daisy-chained LED carrier strips for the mask (6 / 2 / 8 pixels) |
 | `Hardware/Printed parts/Basic Echoes case/` | Enclosure STLs for the bench board, plus its Fusion 360 archive (`Echoes box.f3z`) |
@@ -53,9 +53,9 @@ Every KiCad project lives under `Hardware/PCBs/` in its own directory, with that
 board's fabrication outputs in its `production/` subdirectory; enclosure and printed
 parts live under `Hardware/Printed parts/`.
 
-The ESP32-C3 variant in `Media/` and `Firmware/Marajoara-C3/` has no board directory
-here: it is legacy, has no microSD slot and no audio stage, and keeps its show in
-internal flash instead.
+The ESP32-C3 variant survives only in the `Media/` photos: it is retired, with no board
+directory and no firmware project left in the tree. It had no microSD slot and no audio
+stage, and kept its show in internal flash instead.
 
 ![Echoes V1 PCB render](Media/echoes-v1-pcb-render.jpg)
 
@@ -67,22 +67,29 @@ boards, or none, is a build error rather than a silent fallback.
 | Signal | Echoes V1 (bench) | Marajoara V3 |
 |---|---|---|
 | I2S speaker DOUT / BCLK / LRC | 16 / 17 / 18 | 13 / 27 / 18 |
-| I2S mic SCK / WS / SD | 27 / 26 / 34 | 26 / 25 / 34 |
+| I2S mic BCLK / WS / SD | 27 / 26 / 34 | 25 / 26 / 34 |
 | microSD CLK / CMD / D0 | 14 / 15 / 2 | 14 / 15 / 2 |
-| LED data | 25 | 23 |
-| Second LED data *(planned)* | — | 33 |
-| Charger `CHRG#` / `STDBY#` *(planned)* | — | 4 / 35 |
-| External button | 4 | 19 |
-| Power latch | 13 | 32 |
-| ADC input | 36 | 36 |
+| LED data — mask chain | 25 | 23 |
+| LED data — strip port | — | 19 |
+| External button | 4 | 33 |
+| Second button (touch) | — | 32 |
+| Power latch | 13 | 4 |
+| Rail ADC / cell ADC | 36 | 36 / 39 |
+| `PWR_SRC` sense | — | 35 |
 | I2C SDA / SCL | 21 / 22 | 21 / 22 |
 
-The two rows marked *planned* belong to the next Marajoara revision, which is awaiting
-manual routing and DRC; no built board carries them yet. They are recorded here because
-that revision closes the pin budget: GPIO39 is then the only free pin, with GPIO5 and
-GPIO12 left to their strapping roles and GPIO1/GPIO3 to the UART0 console. On V3 the
-external button input is fed by a touch module, which presents itself as an ordinary
-active-high press — no firmware difference.
+The V3 column is the board as built. The pin budget is closed: GPIO5, GPIO12, GPIO16 and
+GPIO17 are left to strapping and the PSRAM chip, GPIO1/GPIO3 to the UART0 console, and
+GPIO34–39 are input-only. The mask chain and the external strip are two independent LED
+channels. The charger's `CHRG#`/`STDBY#` drive panel LEDs only — there is no MCU status
+tap, so charge state is inferred from the two ADC channels (rail above cell while the cell
+climbs = charging). On V3 the external button input is fed by a touch module, which
+presents itself as an ordinary active-high press — no firmware difference.
+
+`Firmware/echoes_of_termina/src/shared/pinout.h` still carries the pre-route `button` 19 and
+`latch` 32, comments `LED_output` 23 as `Strip_out` (IO23 is the mask chain), and has the mic
+BCLK/WS pair reversed; `Hardware/PCBs/Marajoara_V3/Docs/Production review.md` §3.2–§3.4 lists each
+delta and what it breaks.
 
 The module's PSRAM chip owns GPIO16 and GPIO17 internally. Echoes V1 puts I2S on
 both of those pins, so that environment must build with PSRAM disabled — the pinout
@@ -328,7 +335,8 @@ it has **no microSD slot** and no audio stage, so the show lives in the module's
 internal flash filesystem (`LittleFS`, uploaded with `pio run -t uploadfs`), which is
 about 1.4 MB on the 4 MB module against a card that is measured in gigabytes. That
 build also reads the whole script into RAM rather than streaming it, supports `SET` and
-`FADE` only, and drives a fixed 28-pixel chain. See `Firmware/Marajoara-C3/`.
+`FADE` only, and drives a fixed 28-pixel chain. The project itself was retired and removed
+from the tree; these photos are what is left.
 
 | C3 test fit | C3 board, no audio stage |
 |---|---|
@@ -342,7 +350,6 @@ build also reads the whole script into RAM rather than streaming it, supports `S
 |---|---|
 | `Hardware/` | KiCad projects under `PCBs/` (each with its fabrication outputs), printed-part sources under `Printed parts/`, DXF artwork and STEP/STL models |
 | `Firmware/echoes_of_termina/` | The ESP32 firmware — components, services, shared pinout, partition tables |
-| `Firmware/Marajoara-C3/` | Legacy C3 build: lightshow player with no audio and no SD slot, shows held in the on-flash filesystem |
 | `Executable/echoes/` | Desktop editor, FFT analyser, `projects/` folder, release builder |
 | `Datasheets/` | Vendor datasheets (MAX98357A) |
 | `Media/` | Photos, renders and demo clips used by this document |
@@ -369,14 +376,14 @@ build also reads the whole script into RAM rather than streaming it, supports `S
 - **The microphone is unbuilt.** The INMP441 is on the board and on its own I2S
   peripheral with its own pins, but there is no capture path in the firmware and
   nothing has been measured.
-- **The C3 variant is legacy.** No microSD slot and no audio: a show has to fit in the
-  module's internal flash, it is loaded into RAM wholesale rather than streamed, and
-  the script dialect stops at `SET` and `FADE`. It survives in the photos and in
-  `Firmware/Marajoara-C3/`, not as a supported target.
+- **The C3 variant is retired.** No microSD slot and no audio: a show had to fit in the
+  module's internal flash, loaded into RAM wholesale rather than streamed, and the script
+  dialect stopped at `SET` and `FADE`. The firmware project was removed from the tree and
+  the photos in `Media/` are what remain; it is not a supported target.
 - If driving a large LED strip, the board cannot handle the FFT animation and audio gets choppy.
 - The MAX98357A channel-select resistors decide which amplifier carries which channel;
   verify them per board before trusting a stereo test. The default value is 1M for (L+R)/2. Swap for 10k for Left channel, and 220k for Right Channel
-- Marajoara V3 board is awaiting manual routing and DRC before production. It adds a second LED channel, carries the pin remap forced by the PSRAM errors found on Echoes V1, and pairs the cell-voltage ADC with `CHRG#`/`STDBY#` taps on the charger, so the firmware can tell charging from full from discharging — the pins are in the table above, the rules in `Firmware/echoes_of_termina/docs/two-button-ui.md` §13.
+- Marajoara V3 is routed and DRC-clean (155 footprints, 758 tracks, 185 vias, 0 unconnected). It adds a second LED channel and the PSRAM-safe pin remap, and its charger has no `CHRG#`/`STDBY#` taps to the MCU — charge state is inferred from the rail and cell ADC channels instead. The pin map, the deltas against `pinout.h`, and the pre-ship checklist are in `Hardware/PCBs/Marajoara_V3/Docs/Production review.md`; the two-button UI rules are in `Firmware/echoes_of_termina/docs/two-button-ui.md` §13.
 - FTP server would be a nice file management solution, but is also memory limited.
 - **The ESP32-S3 cannot carry this firmware as it stands, and the reason is the radio, not
   the RAM.** Espressif lists Bluetooth Classic (BR/EDR) as ESP32-only; the S3 is Bluetooth LE
