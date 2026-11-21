@@ -1,0 +1,40 @@
+* =====================================================================
+* SS34.lib  --  MDD SS34, 40 V / 3 A Schottky, SMA
+* ---------------------------------------------------------------------
+* Simple LTspice diode model for ORing / reverse-leakage simulations.
+*
+* Datasheet setpoints used:
+*   VR   = 40 V, IF(AV) = 3.0 A
+*   VF   = 0.55 V max @ 3.0 A, 25 C
+*          (typical curve is lower; this fit uses ~0.39 V @ 0.5 A
+*           and ~0.53 V @ 3 A)
+*   IR   = 0.5 mA max @ 25 C, 5 mA max @ 125 C (at rated VR)
+*   CJ   = ~250 pF typical
+*   trr  = negligible (Schottky)
+*
+* Fit method:
+*   Is / N / Rs fitted to the forward points with
+*       VF = N*Vt*ln(IF/Is) + IF*Rs
+*   Isr / Nr add a reverse leakage floor of about 0.2 mA at 25 C.
+*   LTspice scales Is and Isr with temperature; the 125 C leakage is
+*   therefore approximate.  For a hot-leakage worst case, edit Isr or
+*   use the datasheet 5 mA limit in a hand calculation.
+*
+* WARNING: this is not a vendor model.  Fit to measured forward and
+* reverse data with tools/fit_models.py before production sign-off.
+* =====================================================================
+
+.model SS34 D(
++ Is=1u
++ N=1.10
++ Rs=30m
++ Cjo=250p
++ M=0.5
++ Vj=0.5
++ Isr=0.2m
++ Nr=4
++ Bv=45
++ Ibv=1u
++ tt=0
++ mfg=MDD
++ type=Schottky)

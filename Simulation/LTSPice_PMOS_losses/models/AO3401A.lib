@@ -1,0 +1,65 @@
+* =====================================================================
+* AO3401A.lib  --  Alpha & Omega AO3401A, P-channel 30 V / 4 A, SOT-23
+* ---------------------------------------------------------------------
+* Datasheet setpoints (AOS Rev 3.1, December 2023):
+*   BVDSS  = -30 V
+*   ID     = -4 A (TA = 25 C), -3.2 A (TA = 70 C)
+*   VGS    = +/-12 V
+*   VGS(th)= -0.7 / -0.9 / -1.3 V  (min/typ/max, ID = -250 uA)
+*   RDS(on)= <50 mOhm @ VGS = -10 V, ID = -4 A
+*            <60 mOhm @ VGS = -4.5 V, ID = -3.5 A
+*            <85 mOhm @ VGS = -2.5 V, ID = -2.5 A
+*   Ciss   = 645 pF, Coss = 75 pF, Crss = 50 pF @ VDS = -15 V
+*   Qg     = 4 nC, Qg(4.5 V) = 2 nC
+*   RqJA   = 125 C/W steady state (1 in^2, 2 oz Cu)
+*
+* Fit method:
+*   RDS = Rd + Rs + 1 / (Kp * (|VGS| - |Vto|))
+*   Vto = -0.9 V, Kp = 16.8 A/V^2, Rd + Rs = 43.5 mOhm.
+*   This reproduces ~50 mOhm @ -10 V, ~60 mOhm @ -4.5 V and
+*   ~81 mOhm @ -2.5 V (datasheet max 85 mOhm).
+*
+* WARNING: not a vendor model.  For production, use the AOS SPICE model
+* or fit measured Id-Vds data with tools/fit_models.py.
+* =====================================================================
+
+.model AO3401A VDMOS(pchan
++ Rg=3
++ Rd=22m
++ Rs=21.5m
++ Vto=-0.9
++ Kp=16.8
++ Cgdmax=250p
++ Cgdmin=50p
++ A=1
++ Cgs=595p
++ Cjo=50p
++ M=0.5
++ Is=10p
++ Rb=10m
++ ksubthres=.1
++ mfg=AOS
++ Vds=-30
++ Ron=60m
++ Qg=4n)
+
+* Worst-case threshold variant: VGS(th) max = -1.3 V.
+.model AO3401A_WC VDMOS(pchan
++ Rg=3
++ Rd=24m
++ Rs=23m
++ Vto=-1.3
++ Kp=16.8
++ Cgdmax=250p
++ Cgdmin=50p
++ A=1
++ Cgs=595p
++ Cjo=50p
++ M=0.5
++ Is=10p
++ Rb=10m
++ ksubthres=.1
++ mfg=AOS
++ Vds=-30
++ Ron=60m
++ Qg=4n)

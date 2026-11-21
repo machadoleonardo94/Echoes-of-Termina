@@ -1,0 +1,130 @@
+.title Marajoara V3 corrected operating point
+* ============================================================================
+* ambient 25 C, Vbatt 4.2 V
+* one battery on BAT1, R1 = 470, RS1 / RS2 / RS3 as specified,
+* B1 = 1.3 A (LED + speaker)  B2 = 0.3 A (right speaker), 30-70 ms window
+* ============================================================================
+.param Vbatt=4.2
+.param Rcell=0.1
+.param RS1=0.139240
+.param RS2=0.066640
+.param RS3=0.080030
+.param Rven=0.002420
+.param Rmid=0.004640
+.param Rbleed=470
+.param I1=1.3
+.param I2=0.3
+.lib models\AO3401A.lib
+.lib models\SS34.lib
+.lib models\2N7002.lib
+.model 1N4148 D(Is=2.52n Rs=0.568 N=1.752 Cjo=4p M=0.4 tt=20n)
+.model BZX84C3V3 D(Is=1e-14 N=1.1 Rs=5 Bv=3.3 Ibv=5m Cjo=100p M=0.5)
+.model SW1 SW(Ron=50m Roff=1G Vt=0.5 Vh=0.1)
+.model SW2 SW(Ron=50m Roff=1G Vt=0.5 Vh=0.1)
+.func loaden1(x) 0.5*(1+tanh((x-30m)/2u))*0.5*(1+tanh((70m-x)/2u))
+
+* ---- cell and RS1 ----------------------------------------------------------
+* The cell is 4.2 V with its own 100 mOhm; RS1 is the board leg: BATT1
+* connector -> F1 -> +BATT copper -> Q1 source.  One pack, so one fuse.
+V1 NTIP 0 {Vbatt} Rser={Rcell}
+RS1 NTIP NBATT {RS1}
+
+* ---- button / GPIO latch (the original event network) ----------------------
+Vpush P004 N005 PWL(0 0 10m 0 10.1m 1 40m 1 40.1m 0)
+S2 NBATT P003 P004 N005 SW2
+R8 Button_read P003 2.2k
+Vgpio latch 0 PWL(0 0 20m 0 20.1m 3.3 75m 3.3 75.1m 0)
+R16 P002 latch 330
+D2 P002 N004 1N4148
+D3 Button_read N004 1N4148
+R17 N004 0 10k
+MQ2 NQ1G N004 0 0 2N7002
+R4 NQ1G NBATT 100k
+MQ1 NQ1D NQ1G NBATT NBATT AO3401A
+D10 0 Button_read BZX84C3V3
+
+* ---- Q3/Q4 priority pair ---------------------------------------------------
+Rven NQ1D NQ3D {Rven}
+MQ3 NQ3D VUSB NMID1 NMID1 AO3401A
+Rmid NMID1 NMID2 {Rmid}
+MQ4 VCC VUSB NMID2 NMID2 AO3401A
+
+* ---- ORing diode, gate bleed, line capacitor -------------------------------
+D1 VUSB VCC SS34
+R39 VUSB 0 {Rbleed}
+C25 VCC 0 220u Rser=35m
+
+* ---- USB cable and plug ----------------------------------------------------
+V2 P001 0 5 Rser=300m
+L2 P001 V2P 1u Rser=1m
+S1 VUSB V2P CTRL 0 SW1
+Vplug CTRL 0 PWL(0 0 50m 0 50.1m 1 60m 1 60.1m 0)
+Cport VUSB 0 10n
+Rfb VUSB VCC 100k
+
+* ---- the rail, as one chain -----------------------------------------------
+* The strip taps 1.30 A at J5, the right speaker taps 0.30 A at the far end, so
+* RS2 carries both and RS3 carries only the speaker:
+*
+*   VCC --RS2--> NJ5 --0--> NU4 --RS3--> NC25 --0--> NU5
+*                |                          |
+*              B1 1.30 A                  B2 0.30 A
+*
+* The two zero hops are the abstraction asked for: J5 -> left amplifier and
+* C25 -> right amplifier are counted as wire, so only RS2 and RS3 have loss.
+* The 1.5 V knee is the pixels/regulator brown-out: below it the load gives up
+* instead of pulling the node negative.
+RS2 VCC NJ5 {RS2}
+B1 NJ5 0 I={I1}*0.5*(1+tanh((V(NJ5)-1.5)/0.3))*loaden1(time)
+R0a NJ5 NU4 1u
+RS3 NU4 NC25 {RS3}
+R0b NC25 NU5 1u
+B2 NU5 0 I={I2}*0.5*(1+tanh((V(NU5)-1.5)/0.3))*loaden1(time)
+
+.temp 25
+.options plotwinsize=0
+.options numdgt=7
+.tran 0 100m 0 0.5u
+
+* ---- 31 ms: battery path (load on at 30 ms, USB absent) --------------------
+.meas tran Vbatt_term FIND V(NBATT) AT=31m
+.meas tran Vq1s FIND V(NQ1D) AT=31m
+.meas tran Vmid FIND V(NMID1) AT=31m
+.meas tran Vvcc31 FIND V(VCC) AT=31m
+.meas tran Vusb31 FIND V(VUSB) AT=31m
+.meas tran Vgs34_31 FIND V(VUSB)-V(NMID1) AT=31m
+.meas tran Vload1_31 FIND V(NJ5) AT=31m
+.meas tran Vload2_31 FIND V(NU5) AT=31m
+.meas tran Vu4_31 FIND V(NU4) AT=31m
+.meas tran Vc25_31 FIND V(NC25) AT=31m
+.meas tran Icell31 FIND -I(V1) AT=31m
+.meas tran Ib1_31 FIND I(B1) AT=31m
+.meas tran Ib2_31 FIND I(B2) AT=31m
+.meas tran Pq1 FIND (V(NBATT)-V(NQ1D))*-I(V1) AT=31m
+.meas tran Pq3 FIND (V(NQ3D)-V(NMID1))*-I(V1) AT=31m
+.meas tran Pq4 FIND (V(NMID2)-V(VCC))*-I(V1) AT=31m
+.meas tran Prs1 FIND (V(NTIP)-V(NBATT))*-I(V1) AT=31m
+.meas tran Pven FIND (V(NQ1D)-V(NQ3D))*-I(V1) AT=31m
+.meas tran Pmid FIND (V(NMID1)-V(NMID2))*-I(V1) AT=31m
+.meas tran Prs2 FIND (V(VCC)-V(NJ5))*(I(B1)+I(B2)) AT=31m
+.meas tran Prs3 FIND (V(NU4)-V(NC25))*I(B2) AT=31m
+.meas tran Pbleed FIND V(VUSB)*I(R39) AT=31m
+.meas tran Pcell31 FIND {Vbatt}*-I(V1) AT=31m
+.meas tran Pout31 FIND V(NJ5)*I(B1)+V(NU5)*I(B2) AT=31m
+
+* ---- 56 ms: USB present, D1 forward ----------------------------------------
+.meas tran Vvcc56 FIND V(VCC) AT=56m
+.meas tran Vusb56 FIND V(VUSB) AT=56m
+.meas tran Vload1_56 FIND V(NJ5) AT=56m
+.meas tran Vload2_56 FIND V(NU5) AT=56m
+.meas tran Icell56 FIND -I(V1) AT=56m
+.meas tran Id1_56 FIND I(D1) AT=56m
+.meas tran Iusb56 FIND -I(V2) AT=56m
+.meas tran Pq4_56 FIND (V(NMID2)-V(VCC))*-I(V1) AT=56m
+.meas tran Pd1_56 FIND (V(VUSB)-V(VCC))*I(D1) AT=56m
+.meas tran Pout56 FIND V(NJ5)*I(B1)+V(NU5)*I(B2) AT=56m
+.meas tran Iusb_pk MAX -I(V2) FROM 50m TO 51m
+.meas tran Ibatt_pk MAX -I(V1) FROM 9.9m TO 12m
+.meas tran Vcc_min60 MIN V(VCC) FROM 60m TO 62m
+.backanno
+.end

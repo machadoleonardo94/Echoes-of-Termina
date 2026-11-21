@@ -1,0 +1,223 @@
+[
+  {
+    "label": "BATT1 -> F1",
+    "net": "Net-(BATT1-Pin_1)",
+    "net_id": 13,
+    "length_mm": 5.2,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      1.0
+    ],
+    "r20_mohm": 2.561,
+    "r85_mohm": 3.216
+  },
+  {
+    "label": "BATT2 -> F2",
+    "net": "Net-(BATT2-Pin_1)",
+    "net_id": 14,
+    "length_mm": 4.96,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      1.0
+    ],
+    "r20_mohm": 2.443,
+    "r85_mohm": 3.067
+  },
+  {
+    "label": "+BATT (fuse) -> Q1.S",
+    "net": "+BATT",
+    "net_id": 3,
+    "length_mm": 58.351,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      0.8
+    ],
+    "r20_mohm": 35.928,
+    "r85_mohm": 45.106
+  },
+  {
+    "label": "Q1.D -> Q3.D  (V_EN)",
+    "net": "V_EN",
+    "net_id": 55,
+    "length_mm": 3.85,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      0.8
+    ],
+    "r20_mohm": 2.37,
+    "r85_mohm": 2.976
+  },
+  {
+    "label": "Q3.S -> Q4.S  (MID)",
+    "net": "Net-(Q3-S)",
+    "net_id": 127,
+    "length_mm": 7.383,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      0.8
+    ],
+    "r20_mohm": 4.546,
+    "r85_mohm": 5.707
+  },
+  {
+    "label": "Q4.D -> J5 (strip VCC)",
+    "net": "VCC",
+    "net_id": 50,
+    "length_mm": 147.389,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      0.65,
+      0.8,
+      1.0
+    ],
+    "r20_mohm": 82.2,
+    "r85_mohm": 103.198
+  },
+  {
+    "label": "Q4.D -> U6.VIN",
+    "net": "VCC",
+    "net_id": 50,
+    "length_mm": 157.559,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      0.2,
+      0.3,
+      0.5,
+      0.65,
+      0.8,
+      1.0
+    ],
+    "r20_mohm": 100.995,
+    "r85_mohm": 126.794
+  },
+  {
+    "label": "Q4.D -> U3.VIN (3V3 LDO)",
+    "net": "VCC",
+    "net_id": 50,
+    "length_mm": 40.644,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      0.65,
+      0.8,
+      1.0
+    ],
+    "r20_mohm": 23.365,
+    "r85_mohm": 29.333
+  },
+  {
+    "label": "VUSB: D1.A -> R39",
+    "net": "VUSB",
+    "net_id": 52,
+    "length_mm": 4.6,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      0.5
+    ],
+    "r20_mohm": 4.532,
+    "r85_mohm": 5.689
+  },
+  {
+    "label": "VUSB: J2.VBUS -> D1.A",
+    "net": "VUSB",
+    "net_id": 52,
+    "length_mm": 24.579,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      0.3,
+      0.4,
+      0.5
+    ],
+    "r20_mohm": 27.801,
+    "r85_mohm": 34.903
+  },
+  {
+    "label": "U6.OUT+ -> J3.1",
+    "net": "Net-(J3-Pin_1)",
+    "net_id": 15,
+    "length_mm": 8.766,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      0.2
+    ],
+    "r20_mohm": 21.589,
+    "r85_mohm": 27.103
+  },
+  {
+    "label": "U6.OUT- -> J3.2",
+    "net": "Net-(J3-Pin_2)",
+    "net_id": 16,
+    "length_mm": 8.716,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      0.2
+    ],
+    "r20_mohm": 21.465,
+    "r85_mohm": 26.949
+  },
+  {
+    "label": "U7.OUT+ -> J4.1",
+    "net": "Net-(J4-Pin_1)",
+    "net_id": 17,
+    "length_mm": 8.786,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      0.2
+    ],
+    "r20_mohm": 21.64,
+    "r85_mohm": 27.167
+  },
+  {
+    "label": "U7.OUT- -> J4.2",
+    "net": "Net-(J4-Pin_2)",
+    "net_id": 18,
+    "length_mm": 8.724,
+    "layers": [
+      "F.Cu",
+      "PAD"
+    ],
+    "widths_mm": [
+      0.2
+    ],
+    "r20_mohm": 21.487,
+    "r85_mohm": 26.975
+  }
+]

@@ -1,0 +1,60 @@
+* =====================================================================
+* BC558.lib -- BC558 PNP + BC547 NPN small-signal transistors (TO-92)
+* ---------------------------------------------------------------------
+* The BC558 is the low-noise member of the BC556/BC557/BC558 family.
+* LTspice does not ship a BC558 model; this simplified model uses the
+* BC557B process parameters from LTspice's standard.bjt, with internal
+* RB/RC/RE set to zero for robust switching convergence.  It is meant
+* for the gate-shunt / bias-sink application in this project, not for
+* noise or high-frequency RF work.
+*
+* BC547 is the NPN level shifter for the 3.3 V GPIO.  It is the
+* complement of the BC557 and has the same simplified process.
+*
+* Datasheet limits: VCEO = -30 V / 45 V, IC(max) = -100 mA, Ptot =
+* 500 mW, hFE group B = 200...450.  The models use BF=300.
+*
+* WARNING: not vendor models.  For production, use the NXP/onsemi
+* BC558 / BC547 SPICE models if available.
+* =====================================================================
+
+.model BC558 PNP(
++ Is=1e-14
++ Bf=300
++ Vaf=100
++ Ikf=0.1
++ Ise=1e-13
++ Ne=1.5
++ Br=10
++ Var=20
++ Rb=0
++ Rc=0
++ Re=0
++ Cje=20p
++ Cjc=10p
++ Tf=0.5n
++ Tr=50n
++ Vceo=30
++ Icrating=100m
++ mfg=fit)
+
+.model BC547 NPN(
++ Is=1e-14
++ Bf=300
++ Vaf=100
++ Ikf=0.1
++ Ise=1e-13
++ Ne=1.5
++ Br=10
++ Var=20
++ Rb=0
++ Rc=0
++ Re=0
++ Cje=20p
++ Cjc=10p
++ Tf=0.5n
++ Tr=50n
++ Vceo=45
++ Icrating=100m
++ mfg=fit)
+
