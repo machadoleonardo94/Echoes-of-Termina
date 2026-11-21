@@ -61,7 +61,7 @@ void setup()
   pinMode(latch, OUTPUT);
   digitalWrite(latch, HIGH); // Latch power on
 
-  //* Two-button input: PROG (GPIO0) + the external button on `button` (GPIO4).
+  //* Two-button input: PROG (GPIO0) + the external button on `button` (board-dependent, see pinout.h).
   //* buttons_begin() owns both pins' modes (pull-up for the active-LOW PROG
   //* button, pull-down for the active-HIGH external one) — see services/buttons.h
   //* for the gesture ladder and services/controls.h for what each gesture does.

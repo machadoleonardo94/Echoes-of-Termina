@@ -12,7 +12,7 @@
 //*!
 //*!  Wiring (see shared/pinout.h):
 //*!    BTN_PROG  prog_switch  GPIO0   pulled up,   press shorts to GND  (active LOW)
-//*!    BTN_EXT   button       GPIO4   pulled down, press feeds 3V3      (active HIGH)
+//*!    BTN_EXT   button       pinout.h pulled down, press feeds 3V3      (active HIGH)
 //*!
 //*!  Polled, not interrupt-driven. GPIO0 is the boot-strapping pin and shares a
 //*!  node with the USB adapter's auto-reset RC network (the 100 nF there makes an
@@ -63,7 +63,7 @@
 enum ButtonId : uint8_t
 {
     BTN_PROG = 0, // GPIO0  — onboard PROG/BOOT button, active LOW
-    BTN_EXT = 1,  // GPIO4  — external button on pin `button`, active HIGH
+    BTN_EXT = 1,  // pin `button` — external button, active HIGH
     BTN_COUNT = 2
 };
 enum ButtonEvent : uint8_t
