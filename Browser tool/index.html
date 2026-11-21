@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Echoes Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M20 3 37 20 20 37 3 20Z' fill='none' stroke='%23f0b429' stroke-width='3'/%3E%3Ccircle cx='15' cy='19' r='3' fill='%23f0b429'/%3E%3Ccircle cx='25' cy='19' r='3' fill='%23f0b429'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <path d="M20 3 37 20 20 37 3 20Z" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <path d="M20 9 31 20 20 31 9 20Z" fill="none" stroke="currentColor" stroke-width="1" opacity=".55"/>
+        <circle cx="15.5" cy="19" r="2.6" fill="currentColor"/>
+        <circle cx="24.5" cy="19" r="2.6" fill="currentColor"/>
+      </svg>
+      <div class="brand-type">
+        <span class="brand-name">ECHOES</span>
+        <span class="brand-sub">STUDIO <i>beta</i></span>
+      </div>
+    </div>
+
+    <label class="project-name">
+      <span class="sr-only">Project name</span>
+      <input id="projectName" value="Untitled" spellcheck="false" autocomplete="off">
+      <span id="dirtyDot" class="dirty-dot" title="Unsaved changes" hidden></span>
+    </label>
+
+    <nav class="top-actions" aria-label="Project actions">
+      <button id="btnOpenAudio" class="btn ghost" title="Open an audio track (MP3, WAV, AAC, FLAC)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h4l1.2 1.5H14v7.5H2Z" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6.5 10.5V7.2l3-0.6v3.1" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="5.7" cy="10.6" r="1.1" fill="currentColor"/><circle cx="8.7" cy="9.9" r="1.1" fill="currentColor"/></svg>
+        Audio
+      </button>
+      <button id="btnOpenScript" class="btn ghost" title="Open an existing .echoes project">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.5h6l3 3v10H3Z" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M9 1.5v3h3" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M5.2 8h5M5.2 10.4h5M5.2 12.4h3" stroke="currentColor" stroke-width="1"/></svg>
+        Open show
+      </button>
+      <span class="top-sep"></span>
+      <button id="btnSave" class="btn ghost" title="Save the project (.echoes)">Save</button>
+      <button id="btnExport" class="btn solid" title="Export a show for the mask">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M5 7l3 3 3-3M2.5 12.5h11" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+        Export
+      </button>
+      <button id="btnFirmware" class="btn ghost" title="Fetch the current release firmware">Firmware</button>
+      <button id="btnHelp" class="icon-btn" title="Help and shortcuts" aria-label="Help">?</button>
+    </nav>
+  </header>
+
+  <main class="app-grid">
+
+    <aside class="left-col">
+      <section class="panel mask-card">
+        <div class="panel-head">
+          <h2>Mask layout</h2>
+          <span class="panel-tag">28 zones</span>
+        </div>
+        <div class="mask-stage">
+          <canvas id="maskCanvas"></canvas>
+        </div>
+        <div class="mask-tools">
+          <button id="btnSelectAll" class="chip" title="Select every LED">All</button>
+          <button id="btnSelectNone" class="chip" title="Clear the selection">None</button>
+          <button id="btnLabels" class="chip" title="Show every zone number">Numbers</button>
+          <span class="mask-selection" id="selectionLabel">All LEDs</span>
+        </div>
+      </section>
+
+      <section class="panel inspector">
+        <div class="panel-head">
+          <h2 id="inspectorTitle">New cue</h2>
+          <span class="panel-tag" id="inspectorTag">at playhead</span>
+        </div>
+
+        <div class="segmented" id="typeTabs" role="tablist" aria-label="Cue type">
+          <button class="seg on" data-type="SET" role="tab" aria-selected="true">SET</button>
+          <button class="seg" data-type="FADE" role="tab" aria-selected="false">FADE</button>
+          <button class="seg" data-type="RAMP" role="tab" aria-selected="false">RAMP</button>
+        </div>
+
+        <div class="palette-inline">
+          <div id="swatches" class="swatches"></div>
+          <div class="color-pair">
+            <label class="color-field">
+              <span class="color-dot" id="dotA"></span>
+              <span class="color-meta"><b>Colour A</b><small id="hexA">#ff7a1a</small></span>
+              <input id="colorA" type="color" value="#ff7a1a" aria-label="Colour A">
+            </label>
+            <label class="color-field">
+              <span class="color-dot" id="dotB"></span>
+              <span class="color-meta"><b>Colour B</b><small id="hexB">#2ee6ff</small></span>
+              <input id="colorB" type="color" value="#2ee6ff" aria-label="Colour B">
+            </label>
+          </div>
+          <p class="micro palette-hint">Click a swatch for A, shift-click for B. B is the ramp target.</p>
+        </div>
+
+        <div class="fields">
+          <label class="field">
+            <span>Time</span>
+            <div class="inline">
+              <input id="fieldTime" value="0:00.00" spellcheck="false" autocomplete="off">
+              <button id="btnTimeNow" class="mini" title="Use the playhead">now</button>
+            </div>
+          </label>
+
+          <div class="field" id="rowDuration" hidden>
+            <span>Duration</span>
+            <div class="inline">
+              <input id="fieldDuration" value="0:01" spellcheck="false" autocomplete="off">
+              <button id="btnDurOne" class="mini" title="One second">1s</button>
+              <button id="btnDurFour" class="mini" title="Four seconds">4s</button>
+            </div>
+          </div>
+
+          <label class="field" id="rowPct" hidden>
+            <span>Decay <em>% / s</em></span>
+            <input id="fieldPct" type="number" min="1" max="99" step="1" value="50">
+          </label>
+
+          <div class="field">
+            <span>LEDs</span>
+            <div class="inline">
+              <input id="fieldSpec" value="*" spellcheck="false" autocomplete="off" title="LED spec: *, 7, 7-12, 4,11">
+              <button id="btnUseSelection" class="mini">selection</button>
+            </div>
+            <small class="field-hint" id="specHint">Empty selection targets all 28 LEDs.</small>
+          </div>
+        </div>
+
+        <div class="inspector-actions">
+          <button id="btnAdd" class="btn solid wide">Add cue at playhead</button>
+          <div class="row-2">
+            <button id="btnApply" class="btn ghost" disabled>Apply changes</button>
+            <button id="btnDelete" class="btn danger" disabled>Delete</button>
+          </div>
+        </div>
+        <p class="micro" id="inspectorHint">Pick zones on the mask, choose a type, then add.</p>
+      </section>
+    </aside>
+
+    <section class="center-col">
+      <div class="start-bar" id="startBar">
+        <div class="start-copy">
+          <b>Start with a track.</b>
+          <span>Drop an MP3 anywhere, or load a 24-second demo to try the editor.</span>
+        </div>
+        <div class="start-actions">
+          <button id="btnPickAudio" class="btn solid small">Choose audio</button>
+          <button id="btnDemo" class="btn ghost small">Load demo</button>
+        </div>
+      </div>
+
+      <div class="transport">
+        <div class="transport-main">
+          <button id="btnPlay" class="play-btn" title="Play / pause (Space)" aria-label="Play">
+            <svg class="icon-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.5 16 10 6 16.5Z" fill="currentColor"/></svg>
+            <svg class="icon-pause" viewBox="0 0 20 20" aria-hidden="true" hidden><path d="M5.5 3.5h3v13h-3zM11.5 3.5h3v13h-3z" fill="currentColor"/></svg>
+          </button>
+          <button id="btnStop" class="icon-btn" title="Stop and rewind" aria-label="Stop">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1" fill="currentColor"/></svg>
+          </button>
+          <div class="time-readout">
+            <b id="timeNow">0:00.00</b>
+            <span>/</span>
+            <span id="timeTotal">2:00.00</span>
+          </div>
+          <div class="audio-badge" id="audioBadge" title="No audio loaded">NO AUDIO</div>
+        </div>
+
+        <div class="tracks" id="trackTabs"></div>
+
+        <div class="transport-tools">
+          <button id="btnFollow" class="chip on" title="Keep the playhead in view">Follow</button>
+          <button id="btnZoomOut" class="icon-btn" title="Zoom out" aria-label="Zoom out">−</button>
+          <button id="btnFit" class="chip" title="Fit the whole show (double-click timeline)">Fit</button>
+          <button id="btnZoomIn" class="icon-btn" title="Zoom in" aria-label="Zoom in">+</button>
+        </div>
+      </div>
+
+      <div class="timeline-card">
+        <div class="timeline-canvas">
+          <canvas id="timeline"></canvas>
+        </div>
+        <div class="timeline-scroll" id="timelineScroll" aria-label="Timeline scroll">
+          <div class="timeline-thumb" id="timelineThumb"></div>
+        </div>
+        <div class="timeline-legend">
+          <span><i class="key set"></i>SET</span>
+          <span><i class="key fade"></i>FADE</span>
+          <span><i class="key ramp"></i>RAMP</span>
+          <label class="wave-gain" title="Waveform height">
+            <span>Wave</span>
+            <input id="waveGain" type="range" min="20" max="100" step="1" value="55" aria-label="Waveform height">
+          </label>
+          <span class="legend-hint">wheel zoom · shift/middle-drag pan · double-click fit</span>
+        </div>
+      </div>
+
+      <div class="v-splitter" id="cueSplitter" role="separator" aria-orientation="horizontal" title="Drag to resize the cue list"></div>
+
+      <section class="panel cues-card">
+        <div class="panel-head">
+          <h2>Cues <span class="count" id="cueCount">0</span></h2>
+          <div class="panel-actions">
+            <button id="btnClearTrack" class="link danger" title="Remove every cue in this track">Clear track</button>
+          </div>
+        </div>
+        <div class="cue-list" id="cueList"></div>
+      </section>
+    </section>
+
+    <aside class="right-col">
+      <section class="panel stats-card">
+        <div class="panel-head"><h2>Show</h2><span class="panel-tag" id="statTracks">1 track</span></div>
+        <dl class="stats">
+          <div><dt>Duration</dt><dd id="statDuration">2:00.00</dd></div>
+          <div><dt>Cues</dt><dd id="statCues">0</dd></div>
+          <div><dt>Zones lit</dt><dd id="statLit">—</dd></div>
+          <div><dt>Audio</dt><dd id="statAudio">none</dd></div>
+        </dl>
+        <div class="stats-actions">
+          <button id="btnExportFolder" class="btn ghost small">Export folder…</button>
+          <button id="btnSaveMerged" class="btn ghost small">Merged .echoes</button>
+        </div>
+        <p class="micro">The mask plays a <b>merged</b> stream. Project files keep one section per track; the merged export is what the card gets.</p>
+      </section>
+
+      <section class="panel device-card">
+        <div class="panel-head"><h2>Device</h2><span class="panel-tag">planned</span></div>
+        <p class="micro">No device connection yet. Firmware will be offered as a local <code>.bin</code> or fetched from the project release page; the preferred path is Wi-Fi staging through the portal, with SD as fallback.</p>
+        <button id="btnFirmware2" class="btn ghost small">Open firmware panel</button>
+      </section>
+    </aside>
+  </main>
+
+  <input id="fileAudio" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus" hidden>
+  <input id="fileScript" type="file" accept=".echoes,.txt,text/plain" hidden>
+  <input id="cueColorPicker" type="color" value="#ff7a1a" class="cue-color-picker" aria-label="Change cue colour">
+
+  <dialog id="exportDialog" class="dialog">
+    <form method="dialog" class="dialog-body">
+      <div class="dialog-head">
+        <div><h2>Export</h2><p>Everything the mask needs, or just the text.</p></div>
+        <button class="icon-btn" value="cancel" aria-label="Close">×</button>
+      </div>
+      <div class="export-grid">
+        <button id="expProject" class="export-option" type="button">
+          <b>Project .echoes</b>
+          <span>Every track, human-readable sections.</span>
+        </button>
+        <button id="expMerged" class="export-option" type="button">
+          <b>Merged .echoes</b>
+          <span>Flat, time-sorted stream for the card.</span>
+        </button>
+        <button id="expAudio" class="export-option" type="button">
+          <b>Audio file</b>
+          <span>Original lossy file, or WAV if it was not MP3.</span>
+        </button>
+        <button id="expFolder" class="export-option" type="button">
+          <b>Project folder…</b>
+          <span>Writes audio + shows into one folder (Chrome/Edge).</span>
+        </button>
+      </div>
+      <p class="micro">Folder target: <code>/Echoes/Lightshows/&lt;project&gt;/</code> on the card.</p>
+    </form>
+  </dialog>
+
+  <dialog id="firmwareDialog" class="dialog">
+    <div class="dialog-body">
+      <div class="dialog-head">
+        <div><h2>Firmware</h2><p>Fetch the current release image and verify its SHA-256.</p></div>
+        <button class="icon-btn" id="btnFwClose" aria-label="Close">×</button>
+      </div>
+      <div id="fwList" class="fw-list"><p class="micro">Loading release manifest…</p></div>
+      <div class="fw-note">
+        <b>These are app images.</b>
+        <span>They go on the SD card as <code>/firmware.bin</code> (applied at power-on) or over Wi-Fi OTA. A blank board still needs its bootloader and partition table from a first PlatformIO flash — a browser cannot create those.</span>
+      </div>
+      <label class="fw-local">
+        <span>Verify a local image:</span>
+        <input id="fwFile" type="file" accept=".bin">
+      </label>
+      <pre id="fwHash" class="hash" hidden></pre>
+    </div>
+  </dialog>
+
+  <dialog id="helpDialog" class="dialog">
+    <div class="dialog-body">
+      <div class="dialog-head">
+        <div><h2>Echoes Studio</h2><p>A browser sketch of the desktop editor.</p></div>
+        <button class="icon-btn" id="btnHelpClose" aria-label="Close">×</button>
+      </div>
+      <div class="help-grid">
+        <section>
+          <h3>Keys</h3>
+          <ul>
+            <li><kbd>Space</kbd> play / pause</li>
+            <li><kbd>←</kbd> <kbd>→</kbd> nudge 1 s (<kbd>Shift</kbd> 5 s)</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> undo · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> redo</li>
+            <li><kbd>Delete</kbd> remove selected cue</li>
+            <li><kbd>Ctrl</kbd>+<kbd>S</kbd> save project</li>
+          </ul>
+        </section>
+        <section>
+          <h3>Zones</h3>
+          <ul>
+            <li>Click a zone to toggle it; drag to paint.</li>
+            <li>Shift-click adds or removes one zone.</li>
+            <li>Empty selection means <code>*</code> — every LED.</li>
+            <li><code>*</code>, <code>7</code>, <code>7-12</code>, <code>4,11</code> are valid specs.</li>
+          </ul>
+        </section>
+        <section>
+          <h3>What is real</h3>
+          <ul>
+            <li>Audio decode, waveform, preview and <code>.echoes</code> round-trip.</li>
+            <li>Firmware fetch + SHA-256 verification.</li>
+            <li>All local — nothing is uploaded.</li>
+          </ul>
+        </section>
+        <section>
+          <h3>What is not wired</h3>
+          <ul>
+            <li>Device discovery and Wi-Fi upload.</li>
+            <li>USB flashing (the board has no USB data path as built).</li>
+            <li>MP3 transcoding (WAV export instead).</li>
+          </ul>
+        </section>
+      </div>
+      <p class="micro">The desktop editor remains the reference: <code>Executable/echoes/</code>.</p>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="dropOverlay" class="drop-overlay" hidden>
+    <div class="drop-card"><b>Drop to load</b><span>audio track or .echoes show</span></div>
+  </div>
+</div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
