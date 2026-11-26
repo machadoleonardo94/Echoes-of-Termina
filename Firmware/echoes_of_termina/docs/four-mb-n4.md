@@ -1,0 +1,249 @@
+# Echoes V1 on a 4 MB (N4) module
+
+Status: **development-only target.** The N4 profile exists to debug the single
+N4 bench device and exercise test functions; it is not a production SKU.
+Production boards are the N8R2 (8 MB) and N16 (16 MB) modules, which keep the
+dual-slot OTA path. This build is updated over UART only.
+
+The low-budget Echoes V1 replaces the 8 MB module with an **N4** part — 4 MB of
+flash, no PSRAM. This note records why the current firmware does not fit a 4 MB
+dual-slot OTA table, what the `echoes-v1-n4` target does instead, and how to
+flash it.
+
+---
+
+## 1. What "N4" actually changes
+
+| | ESP32-WROOM-32 N8 (today) | ESP32-WROOM-32 N4 (low budget) |
+|---|---|---|
+| Flash | 8 MB | **4 MB** |
+| PSRAM | 2 MB (module-dependent) | none |
+| Internal RAM | 320 KB | 320 KB (same) |
+| Pinout used by Echoes V1 | GPIO16/17/18 I2S | identical |
+
+The PSRAM difference costs nothing on this board: `src/shared/pinout.h` already
+sets `PINOUT_PSRAM_AVAILABLE 0` for Echoes V1 because the MAX98357A sits on
+GPIO16/17 — the pins the module's PSRAM chip uses for CS/CLK — and
+`testSPIRAM()` in `src/components/ESP32/setup.h` deliberately keeps the external
+heap off. V1 has always run without PSRAM, so the N4 module is a drop-in on the
+same PCB and the same pin map. **Only the flash budget changes.**
+
+Module ordering codes: `ESP32-WROOM-32U-N4` if the board keeps the U.FL antenna
+connector (the current BOM line is `ESP32-WROOM-32U-N8`), or
+`ESP32-WROOM-32E-N4` for the cheaper PCB-antenna part if the RF layout allows it.
+
+---
+
+## 2. Does the current firmware fit? No — not with dual-slot OTA
+
+Measured app images (platform `espressif32 @6.12.0`, Arduino core 3.20017):
+
+| Image | Bytes | MiB |
+|---|---|---|
+| `v0.8.0-pre` release, `echoes-v1` | 2,178,752 | 2.078 |
+| `echoes-v1` rebuilt 2026-11-25 | 2,178,784 | 2.078 |
+| `echoes-v1-n4` rebuilt 2026-11-25 (clock/alarm/standby) | **2,185,584** | **2.084** |
+| `echoes-v1-n4` rebuilt 2026-11-26 (build 19) | **2,213,553** | **2.111** |
+
+A 4 MB chip is 4,194,304 bytes. A dual-slot table needs the 64 KB system area,
+two equal app slots and (ideally) a 64 KB coredump:
+
+| Layout | Per-slot size | Image fits? |
+|---|---|---|
+| dual slot + coredump (`0x1F0000`) | 2,031,616 B (1.94 MiB) | no — short by 153,968 B |
+| dual slot, coredump dropped (`0x1F8000`) | 2,064,384 B (1.97 MiB) | no — short by 121,200 B |
+| **single `factory` slot (`0x3E0000`)** | **4,063,232 B (3.88 MiB)** | **yes — 1,877,648 B spare (46 %)** |
+
+Two things follow:
+
+1. Even after compiling out the OTA code itself the image is 2,185,584 B — still
+   153,968 B too big for the tighter dual-slot table (121,200 B without the
+   coredump). Keeping OTA would mean cutting real features (~110–140 KB) **and**
+   shipping with essentially zero headroom, so the next feature would break the
+   build again.
+2. With one slot there is 1.79 MiB of headroom, which is the point of the
+   low-budget board: the same firmware as the 8 MB board, minus the update paths
+   that need a second slot.
+
+**Decision: one app partition, no OTA.** This is the trade-off the earlier note
+pointed at. It is acceptable because the N4 board is a development/debug unit:
+every firmware change there is a bench UART flash, and no production unit
+depends on a Wi-Fi update path. The N8R2/N16 production boards are unchanged
+and keep `ArduinoOTA`, `/api/stage-firmware` and the `/firmware.bin` drop-in.
+
+---
+
+## 3. The partition table
+
+`partitions_4mb.csv`:
+
+```
+nvs,      data, nvs,      0x9000,   0x5000,
+factory,  app,  factory,  0x10000,  0x3E0000,
+coredump, data, coredump, 0x3F0000, 0x10000,
+```
+
+- No `otadata`, no `ota_0`/`ota_1`: the bootloader always boots `factory`.
+  `esp_ota_get_next_update_partition()` returns NULL, which is exactly why the
+  firmware-side update paths are compiled out rather than left to fail.
+- No SPIFFS/LittleFS: the web UI is an embedded string, Wi-Fi credentials live in
+  NVS and media lives on the SD card — same as the 8 MB table.
+- NVS stays at `0x9000` / `0x5000` (20 KB), the same as the 8 MB and 16 MB
+  tables, so stored settings and credentials keep working across the swap.
+
+---
+
+## 4. What the 4 MB build disables
+
+`-DECHOES_NO_OTA=1` (set by the `echoes-v1-n4` environment) defines
+`ECHOES_OTA 0` in `src/shared/dependencies.h`, which:
+
+| Path | 8 MB / 16 MB build | 4 MB build |
+|---|---|---|
+| ArduinoOTA (`espota`, port 3232) | on | not compiled; `[OTA] Disabled — single app partition (4 MB flash build)` |
+| `POST /api/stage-firmware` | writes `/firmware.bin` | answers **501**, writes nothing |
+| `/firmware.bin` on the card at boot | applied, reboots | reported once, renamed `/firmware.bad` |
+| `POST /api/reboot` | still reboots | still reboots (message says the image is ignored) |
+
+Everything else is unchanged: Wi-Fi portal and mDNS (`echoes.local`), FTP server,
+Bluetooth A2DP, SD playback, `.echoes` lightshows, LEDs, buttons and audio cues.
+The only lost capability is updating without a cable.
+
+**Consequence:** every future firmware change on an N4 board needs the UART.
+Budget for a pogo/programming header or keep the SD-card door accessible —
+flashing is now a bench operation, not a portal upload.
+
+---
+
+## 5. What changed in the tree
+
+| File | Change |
+|---|---|
+| `boards/esp32-n4.json` | new board: 4 MB flash, no PSRAM flags, `maximum_size` 4 MB |
+| `partitions_4mb.csv` | new: single `factory` app slot + coredump |
+| `platformio.ini` | new `[env:echoes-v1-n4]` (`esp32-n4`, 4 MB table, `-DECHOES_NO_OTA=1`, esptool @460800) |
+| `src/shared/dependencies.h` | `ECHOES_OTA` switch; `Update.h` and `ArduinoOTA.h` only included when OTA exists |
+| `src/components/ESP32/features/update_firmware_ota.h` | OTA body under `ECHOES_OTA`; no-OTA stubs (`ota_running()` false, one-line log) |
+| `src/components/SDCARD/setup.h` | `updatefromSD()` refuses and renames the image instead of failing inside `Update.begin()` |
+| `src/services/wifi_portal.h` | staging endpoint answers 501, reboot message adjusted |
+| `src/main.cpp` | OTA pump compiled out; comments point here |
+
+---
+
+## 6. Build
+
+```powershell
+cd Firmware\echoes_of_termina
+pio run -e echoes-v1-n4
+```
+
+Output: `.pio/build/echoes-v1-n4/`. The size check reports
+`Flash: 53.3% (used 2,178,993 bytes from 4,063,232 bytes)`; the app image itself
+(`firmware.bin`) is 2,185,584 bytes once the segment headers are added.
+
+Ready-to-flash artifacts at the project root:
+
+| File | Use |
+|---|---|
+| `firmware-4mb-n4-full.bin` | **merged image, write at `0x0`** — bootloader + partition table + app |
+| `firmware-4mb-n4.bin` | app image only, write at `0x10000` when the 4 MB table is already in place |
+
+---
+
+## 7. Flashing
+
+### Option A — PlatformIO over UART
+
+```powershell
+pio run -e echoes-v1-n4 -t upload --upload-port COM7
+```
+
+PlatformIO asks esptool for the merged image and writes bootloader, partition
+table and app in one session. 460800 baud is set in the environment because
+921600 is not reliable on every CH340/FTDI adapter.
+
+### Option B — esptool directly
+
+```powershell
+python -m esptool --chip esp32 --port COM7 -b 460800 write_flash 0x0 firmware-4mb-n4-full.bin
+```
+
+Add `--erase-all` for a clean slate (this also clears NVS: Wi-Fi credentials,
+volume, mode and LED settings). Without it, NVS at `0x9000` is preserved and the
+board rejoins the saved network on first boot.
+
+### COM7 on the bench
+
+COM7 is `\Device\VCP0` (a USB-serial VCP port). Two distinct failures happen here:
+
+**"Could not open COM7, the port is busy" / `PermissionError(13, 'Access is denied.')`**
+— the port exists but another process holds it. The usual holder is the serial
+monitor that was printing the boot log: VSCode's built-in **Serial Monitor** keeps
+the handle open even while its panel is hidden, and so does a PlatformIO
+**Monitor** task (`pio device monitor`). Close both (Serial Monitor → *Stop
+Monitoring*, and stop the Monitor terminal), then retry. If nothing appears to own
+it, unplug and replug the USB cable — a VCP handle left by a crashed monitor
+survives until the device is re-enumerated.
+
+**"No serial data received" / "Failed to connect"** — the port opened, but esptool
+could not sync. On this FT232 the DTR/RTS lines are not wired to EN/GPIO0
+(`platformio.ini`, `[env:echoes-v1]`), so esptool's reset sequence does nothing and
+the chip keeps running the app. Put it in download mode by hand: hold **BOOT**
+(GPIO0), tap **EN**/RST once, release **BOOT**. Then skip esptool's reset phase:
+
+```powershell
+python -m esptool --chip esp32 --port COM7 -b 460800 --before no_reset --after no_reset write_flash 0x0 firmware-4mb-n4-full.bin
+```
+
+Because `--after no_reset` also skips the reset *after* flashing, tap **EN** once
+when esptool finishes so the new image boots. The alternative is the USB-serial
+adapter on PORT1, where DTR/RTS are wired and the normal PlatformIO command works
+end to end.
+
+### Verify the boot log
+
+```
+[PINOUT] Echoes V1 — PSRAM disabled
+[HEAP] spiram free 0 KB of 0 KB | psramFound=0 psramSize=0 KB
+[OTA] Disabled — single app partition (4 MB flash build)
+[SD CARD] SETUP FINISHED!
+[WIFI] ---- WiFi Mode ----
+[PORTAL] Started at http://echoes.local (or http://<ip>/)
+```
+
+`psramFound=0` is expected on N4 (and was already the case on V1 with PSRAM
+disabled in software). `[OTA] Ready on port 3232` must **not** appear.
+
+---
+
+## 8. Bench note from the current device
+
+The log that came with the request shows `Brownout detector was triggered` right
+after `[WIFI] ---- WiFi Mode ----`, then a clean reboot that connects normally.
+That is a supply problem, not a flash problem: the radio's transmit bursts pull
+the 3.3 V rail down. On a low-budget board check, in this order:
+
+1. the USB supply / cable (a weak port or a long thin cable is the usual cause),
+2. the 3.3 V regulator and its bulk capacitance (the design has 2×220 µF polymer
+   plus 100 nF; a cheaper BOM must not drop below that),
+3. the battery/charger path if it browns out on battery too.
+
+It is worth fixing before shipping: a brownout during Wi-Fi association looks
+exactly like a firmware crash to the user.
+
+---
+
+## 9. If OTA has to come back later
+
+**Not planned.** The N4 is a development-only board; production uses the N8R2
+or N16 module and already has the dual-slot OTA table. These options are kept
+for completeness if that decision ever changes.
+
+In rising order of cost:
+
+1. **Keep 8 MB.** `echoes-v1` is unchanged; OTA and SD drop-in keep working.
+2. **Shrink the image by ~150 KB** and use the `0x1F0000` dual-slot table with a
+   64 KB coredump. Possible cuts: drop the unused SSD1306/GFX/BusIO stack, drop
+   FTP, or trim the portal page. That buys a build with ~0 headroom — every
+   later feature has to pay for itself again.
+3. **Move to N16** (`[env:esp32-N16]` exists) and keep the 16 MB dual-slot table.

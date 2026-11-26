@@ -5,14 +5,21 @@ void setup()
 {
   //* --- SERIAL BEGIN ---
   //* Begin serial communication with Serial Monitor.
-  Serial.begin(115200);
+  log_begin(115200);
 
-  Serial.println("\n---------------------------------------------------");
-  Serial.println("------------------ Void Setup  --------------------");
-  Serial.println("---------------------------------------------------\n");
+  LOG("\n---------------------------------------------------\n");
+  LOG("------------------ Void Setup  --------------------\n");
+  LOG("---------------------------------------------------\n");
+
+  //* Reset reason and boot counter, before anything else can reset the board.
+  //* The record itself waits in RAM until the clock and the SD card exist.
+  telemetry_boot_capture();
 
   setup_ESP32(); //* Enables watchdog
   heap_probe("setup_ESP32");
+  clock_begin(); //* Restore TZ and the last known time before anything logs timestamps
+  alarm_begin(); //* Load the persisted alarm (enabled, HH:MM, source)
+  power_saving_begin(); //* Arm the standby monitor (5 min radios, 30 min light sleep)
   setup_GPIOs(); //* Configures GPIOs
 
   majora.begin();
@@ -48,13 +55,13 @@ void setup()
   for (int i = 0; i < (int)majora_led_count; i++)
     majora.setPixelColor(i, 0);
   majora.show();
-  Serial.printf("[Boot] Strip self-test done on %u LEDs — free heap %u KB\n",
-                (unsigned)majora_led_count,
-                (unsigned)(ESP.getFreeHeap() / 1024));
+  LOG("[Boot] Strip self-test done on %u LEDs — free heap %u KB\n",
+      (unsigned)majora_led_count,
+      (unsigned)(ESP.getFreeHeap() / 1024));
   heap_probe("strip test");
 
   Wire.begin(i2c_sda, i2c_scl);
-  Serial.printf("I2C initialized (SDA=%d, SCL=%d)\n", i2c_sda, i2c_scl);
+  LOG("[I2C] initialized (SDA=%d, SCL=%d)\n", i2c_sda, i2c_scl);
   heap_probe("Wire.begin");
 
   rtc_gpio_hold_dis((gpio_num_t)latch); // Release any hold from previous restart
@@ -72,12 +79,15 @@ void setup()
 
   setup_SDCARD(); //* Initializes SD card
   heap_probe("setup_SDCARD");
+  telemetry_begin(); //* /Echoes/logs dir, enable flag, footprint (opt-in)
 
   //* A staged firmware image is applied here, before WiFi, I2S or the decoder
   //* have claimed any RAM (and before the ~1 s SD benchmark, which would be
   //* wasted work on the way to a reboot). Ignored when the file is absent, so
   //* the ordinary boot path never touches flash.
-  //* See updatefromSD() in components/SDCARD/setup.h.
+  //* See updatefromSD() in components/SDCARD/setup.h. The 4 MB build has no
+  //* inactive slot, so that function only reports the file and sets it aside
+  //* (see docs/four-mb-n4.md); the call site is the same on every board.
   if (SD_MMC.exists("/firmware.bin"))
     updatefromSD();
 
@@ -108,9 +118,9 @@ void setup()
   //* last thing setup() does.
   controls_begin();
 
-  Serial.println("\n---------------------------------------------------");
-  Serial.println("----------------  END OF SETUP --------------------");
-  Serial.println("---------------------------------------------------\n");
+  LOG("\n---------------------------------------------------\n");
+  LOG("----------------  END OF SETUP --------------------\n");
+  LOG("---------------------------------------------------\n");
   esp_task_wdt_reset();
 }
 
@@ -119,13 +129,26 @@ void loop()
   // Only pump OTA while its server is actually listening: in Bluetooth mode the
   // radio is off and ArduinoOTA was never started, and after a standalone show
   // tears WiFi down the UDP socket is gone (see stop_OTA()).
+  // The 4 MB build has no OTA slot at all, so the library is not even included
+  // (ECHOES_OTA, shared/dependencies.h) — see docs/four-mb-n4.md.
+#if ECHOES_OTA
   if (ota_running())
     ArduinoOTA.handle();
+#endif
 
   if (active_mode == MODE_WIFI)
   {
     handle_wifi_portal();
   }
+
+  // Time/alarm run outside the radio path: the clock keeps running while a
+  // standalone show has Wi-Fi down, and the alarm can interrupt a normal track.
+  clock_poll();
+  alarm_poll(active_mode == MODE_WIFI);
+
+  // Telemetry after the clock so a fix is visible in the same pass: writes the
+  // one BOOT record of this run and flushes whatever else is queued.
+  telemetry_poll();
 
   // Audio + lightshow pump — runs regardless of WiFi state, so a standalone
   // show keeps going after WiFi is torn down.
@@ -146,5 +169,6 @@ void loop()
   cue_wire_pump();
   // handle_led_scripts();
   read_adc();
+  power_saving();
   esp_task_wdt_reset();
 }

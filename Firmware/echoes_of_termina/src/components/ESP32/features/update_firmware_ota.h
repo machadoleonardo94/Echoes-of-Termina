@@ -3,6 +3,8 @@
 
 #include "shared/dependencies.h"
 
+#if ECHOES_OTA
+
 #include <ArduinoOTA.h>
 #include <WiFiUdp.h>
 
@@ -41,7 +43,7 @@ void setup_OTA()
     // Refuse rather than panic: no WiFi means no TCP/IP stack means no socket.
     if (WiFi.status() != WL_CONNECTED)
     {
-        Serial.println("[OTA] Skipped — WiFi not connected (lwIP would not be up)");
+        LOG("[OTA] Skipped — WiFi not connected (lwIP would not be up)\n");
         return;
     }
 
@@ -62,37 +64,58 @@ void setup_OTA()
       type = "filesystem";
 
     // NOTE: if updating FS this would be the place to unmount FS using FS.end()
-    Serial.println("[OTA] Start updating " + type); });
+    {
+        char kv[64];
+        snprintf(kv, sizeof(kv), "ev=ota_start,type=%s", type.c_str());
+        telemetry_event(TELEM_FW, kv);
+    }
+    LOG("[OTA] start updating %s\n", type.c_str()); });
 
     // No ESP.restart() here: the library reboots itself right after this
     // callback (_rebootOnSuccess defaults to true). Restarting from inside the
     // callback cuts the update flow short for no gain.
     ArduinoOTA.onEnd([]()
-                     { Serial.println("\n[OTA] End — rebooting"); });
+                     {
+    // The library reboots right after this callback, so the queue must go to
+    // the card now or the record is lost.
+    telemetry_event(TELEM_FW, "ev=ota_end");
+    telemetry_flush_now();
+    LOG("\n[OTA] end — rebooting\n"); });
 
     // The upload blocks the loop task for tens of seconds, and that task is on
     // the 180 s task watchdog (setup_ESP32). Kick it on every progress report so
     // a slow upload cannot be mistaken for a hung loop.
+    // log_raw, not LOG: this is a \r progress line, and a timestamp per tick
+    // would both corrupt the display and flood the port.
     ArduinoOTA.onProgress([](unsigned int progress, unsigned int total)
                           {
     esp_task_wdt_reset();
-    Serial.printf("[OTA] Progress: %u%%\r", (progress / (total / 100))); });
+    if (total > 0)
+        log_raw("[OTA] progress: %u%%\r", progress / (total / 100)); });
 
     ArduinoOTA.onError([](ota_error_t error)
                        {
-    Serial.printf("[OTA] Error[%u]: ", error);
-    if (error == OTA_AUTH_ERROR) Serial.println("Auth Failed");
-    else if (error == OTA_BEGIN_ERROR) Serial.println("Begin Failed");
-    else if (error == OTA_CONNECT_ERROR) Serial.println("Connect Failed");
-    else if (error == OTA_RECEIVE_ERROR) Serial.println("Receive Failed");
-    else if (error == OTA_END_ERROR) Serial.println("End Failed"); });
+    const char *reason = "unknown";
+    if (error == OTA_AUTH_ERROR) reason = "auth failed";
+    else if (error == OTA_BEGIN_ERROR) reason = "begin failed";
+    else if (error == OTA_CONNECT_ERROR) reason = "connect failed";
+    else if (error == OTA_RECEIVE_ERROR) reason = "receive failed";
+    else if (error == OTA_END_ERROR) reason = "end failed";
+    {
+        char kv[72];
+        snprintf(kv, sizeof(kv), "ev=ota_error,code=%u,why=%s",
+                 (unsigned)error, reason);
+        telemetry_event(TELEM_FW, kv);
+        telemetry_flush_now(); // the library may reboot on the error path
+    }
+    LOG("[OTA] error[%u]: %s\n", (unsigned)error, reason); });
 
     ArduinoOTA.begin();
     ota_started = true;
 
-    Serial.printf("[OTA] Ready on port 3232 at %s\n", WiFi.localIP().toString().c_str());
-    Serial.printf("[OTA] Upload: pio run -t upload --upload-port %s\n",
-                  WiFi.localIP().toString().c_str());
+    LOG("[OTA] Ready on port 3232 at %s\n", WiFi.localIP().toString().c_str());
+    LOG("[OTA] Upload: pio run -t upload --upload-port %s\n",
+        WiFi.localIP().toString().c_str());
 }
 
 // Call this before anything powers the radio down. ArduinoOTA.end() closes the
@@ -105,7 +128,37 @@ void stop_OTA()
 
     ArduinoOTA.end();
     ota_started = false;
-    Serial.println("[OTA] Stopped");
+    LOG("[OTA] Stopped\n");
 }
+
+#else // !ECHOES_OTA
+
+//? ---------------------------------------------------------------------------
+//*! Single-app-partition build (4 MB / N4 module). There is no inactive slot,
+//*  so Update.h has nowhere to write and both update routes are compiled out:
+//*  ArduinoOTA here, and updatefromSD() in components/SDCARD/setup.h.
+//*  The board is flashed over UART instead; see docs/four-mb-n4.md.
+//?
+//*  These stubs keep main.cpp, mode_manager.h and wifi_portal.h unchanged in
+//*  shape: main.cpp asks ota_running() before every ArduinoOTA.handle(), so
+//*  answering false is enough to keep the network path cold.
+//? ---------------------------------------------------------------------------
+
+bool ota_running() { return false; }
+
+void setup_OTA()
+{
+    // Called on every WiFi (re)connect; warn once per boot, not every time.
+    static bool warned = false;
+    if (!warned)
+    {
+        warned = true;
+        LOG("[OTA] Disabled — single app partition (4 MB flash build)\n");
+    }
+}
+
+void stop_OTA() {}
+
+#endif // ECHOES_OTA
 
 #endif // UPDATE_FIRMWARE_OTA_WIFI

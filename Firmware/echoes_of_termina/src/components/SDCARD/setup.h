@@ -12,7 +12,7 @@ void progresscallback(size_t currSize, size_t totalSize);
 bool setup_SDCARD()
 {
 
-    Serial.println("[SD CARD] SETUP STARTED!");
+    LOG("[SD CARD] SETUP STARTED!\n");
     sdcard = false;
 
     // 1-bit SDMMC on both boards: Echoes V1 wires only D0, Marajoara_V3 wires
@@ -23,19 +23,19 @@ bool setup_SDCARD()
     SD_MMC.setPins(SDMMC_CLK, SDMMC_CMD, SDMMC_D0);
     if (!SD_MMC.begin("/sdcard", true))
     {
-        Serial.println("Card Mount Failed");
+        LOG("[SD CARD] Card mount failed\n");
         return false;
     }
     uint8_t cardType = SD_MMC.cardType();
 
     if (cardType == CARD_NONE)
     {
-        Serial.println("No readable SD card attached");
+        LOG("[SD CARD] No readable SD card attached\n");
         return false;
     }
 
     uint64_t cardSize = SD_MMC.cardSize() / (1024 * 1024);
-    Serial.printf("SD Card Size: %lluMB\n", cardSize);
+    LOG("[SD CARD] size %llu MB\n", cardSize);
 
     // Dedicated top-level folders for the media library. Idempotent: only
     // create when missing so the log stays clean on subsequent boots.
@@ -45,9 +45,14 @@ bool setup_SDCARD()
         createDir(SD_MMC, "/Echoes/Music");
     if (!SD_MMC.exists("/Echoes/Lightshows"))
         createDir(SD_MMC, "/Echoes/Lightshows");
+    // Diagnostics log folder (services/telemetry.h). Created unconditionally: it
+    // stays empty until the user opts in, and the telemetry layer then never has
+    // to branch on its absence.
+    if (!SD_MMC.exists("/Echoes/logs"))
+        createDir(SD_MMC, "/Echoes/logs");
 
     sdcard = true;
-    Serial.println("[SD CARD] SETUP FINISHED!");
+    LOG("[SD CARD] SETUP FINISHED!\n");
     return true;
 }
 
@@ -67,59 +72,116 @@ bool setup_SDCARD()
 // /firmware.bak (the previous backup is dropped at the start of the next
 // attempt); failure -> /firmware.bad, which this function ignores and which can
 // be pulled off the card to inspect.
+// Log values must not contain commas; Update.errorString() sometimes does
+// ("Magic byte is wrong, not 0xE9").
+#if ECHOES_OTA
+static void _fw_err_text(const char *s, char *out, size_t n)
+{
+    if (s == nullptr)
+    {
+        snprintf(out, n, "-");
+        return;
+    }
+    size_t i = 0;
+    for (; s[i] != '\0' && i + 1 < n; i++)
+        out[i] = (s[i] == ',') ? ';' : s[i];
+    out[i] = '\0';
+}
+#endif // ECHOES_OTA
+
 void updatefromSD()
 {
-    Serial.printf("[SD-UPDATE] Current firmware build: %d\n", FIRMWARE_BUILD);
+#if !ECHOES_OTA
+    // 4 MB / N4 build: partitions_4mb.csv has one `factory` app partition, so
+    // Update.h has no inactive slot to write. Report rather than attempt (the
+    // attempt would fail with "no OTA partition" and rename the image anyway),
+    // and move the file aside so the message is printed once, not every boot.
+    LOG("[SD-UPDATE] Ignored — this build has one app partition (4 MB flash)\n");
+    LOG("[SD-UPDATE] Flash over UART; see docs/four-mb-n4.md\n");
+    SD_MMC.rename("/firmware.bin", "/firmware.bad");
+    telemetry_event(TELEM_FW, "ev=refused,why=no_ota_slot");
+    telemetry_flush_now();
+    return;
+#else
+    LOG("[SD-UPDATE] Current firmware build: %d\n", FIRMWARE_BUILD);
 
     File firmware = SD_MMC.open("/firmware.bin", FILE_READ);
     if (!firmware)
     {
-        Serial.println("[SD-UPDATE] No /firmware.bin on the SD card");
+        LOG("[SD-UPDATE] No /firmware.bin on the SD card\n");
         return;
     }
 
     size_t size = firmware.size();
-    Serial.printf("[SD-UPDATE] Found /firmware.bin: %u bytes\n", (unsigned)size);
+    LOG("[SD-UPDATE] Found /firmware.bin: %u bytes\n", (unsigned)size);
     if (size == 0)
     {
         firmware.close();
-        Serial.println("[SD-UPDATE] Empty image — ignoring");
+        LOG("[SD-UPDATE] Empty image — ignoring\n");
         SD_MMC.rename("/firmware.bin", "/firmware.bad");
+        telemetry_event(TELEM_FW, "ev=failed,step=empty");
+        telemetry_flush_now();
         return;
+    }
+
+    {
+        char kv[64];
+        snprintf(kv, sizeof(kv), "ev=start,from=%d,bytes=%lu",
+                 FIRMWARE_BUILD, (unsigned long)size);
+        telemetry_event(TELEM_FW, kv);
     }
 
     // Keep exactly one generation of backup.
     if (SD_MMC.remove("/firmware.bak"))
-        Serial.println("[SD-UPDATE] Old /firmware.bak removed");
+        LOG("[SD-UPDATE] Old /firmware.bak removed\n");
 
     if (!Update.begin(size, U_FLASH))
     {
         // Usual causes: the image is bigger than the target OTA slot, or the
         // partition table has no inactive slot to write.
-        Serial.printf("[SD-UPDATE] Update.begin failed: %s\n", Update.errorString());
+        LOG("[SD-UPDATE] Update.begin failed: %s\n", Update.errorString());
         firmware.close();
         SD_MMC.rename("/firmware.bin", "/firmware.bad");
-        Serial.println("[SD-UPDATE] Left as /firmware.bad — continuing to boot the current image");
+        LOG("[SD-UPDATE] Left as /firmware.bad — continuing to boot the current image\n");
+        char err[48], kv[96];
+        _fw_err_text(Update.errorString(), err, sizeof(err));
+        snprintf(kv, sizeof(kv), "ev=failed,step=begin,err=%s", err);
+        telemetry_event(TELEM_FW, kv);
+        telemetry_flush_now();
         return;
     }
 
     Update.onProgress(progresscallback);
     size_t written = Update.writeStream(firmware);
     firmware.close();
-    Serial.printf("[SD-UPDATE] Wrote %u of %u bytes\n", (unsigned)written, (unsigned)size);
+    LOG("[SD-UPDATE] Wrote %u of %u bytes\n", (unsigned)written, (unsigned)size);
 
     if (!Update.end())
     {
-        Serial.printf("[SD-UPDATE] Update.end failed: %s\n", Update.errorString());
+        LOG("[SD-UPDATE] Update.end failed: %s\n", Update.errorString());
         SD_MMC.rename("/firmware.bin", "/firmware.bad");
-        Serial.println("[SD-UPDATE] Left as /firmware.bad — NOT rebooting");
+        LOG("[SD-UPDATE] Left as /firmware.bad — NOT rebooting\n");
+        char err[48], kv[96];
+        _fw_err_text(Update.errorString(), err, sizeof(err));
+        snprintf(kv, sizeof(kv), "ev=failed,step=end,err=%s", err);
+        telemetry_event(TELEM_FW, kv);
+        telemetry_flush_now();
         return;
     }
 
     SD_MMC.rename("/firmware.bin", "/firmware.bak");
-    Serial.println("[SD-UPDATE] Update finished — rebooting into the new image");
+    LOG("[SD-UPDATE] Update finished — rebooting into the new image\n");
+    {
+        // The next BOOT line (new image) carries the new build number; this line
+        // records which build performed the flash.
+        char kv[64];
+        snprintf(kv, sizeof(kv), "ev=applied,from=%d", FIRMWARE_BUILD);
+        telemetry_event(TELEM_FW, kv);
+        telemetry_flush_now();
+    }
     delay(100); // let the serial lines above drain before the reset
     ESP.restart();
+#endif // ECHOES_OTA
 }
 
 // Update.onProgress fires per chunk, which would be hundreds of lines for a 2 MB
@@ -133,7 +195,7 @@ void progresscallback(size_t currSize, size_t totalSize)
     if (bucket != last_bucket)
     {
         last_bucket = bucket;
-        Serial.printf("[SD-UPDATE] %d%%\n", bucket * 10);
+        LOG("[SD-UPDATE] %d%%\n", bucket * 10);
     }
 }
 #endif // SETUP_SDCARD
