@@ -190,12 +190,14 @@ Each action answers back, because the two backends look identical from the outsi
   on (the audio-reactive modes otherwise look identical while silent); a triple-click
   gets three blocking white flashes before the reboot; the very-long Wi-Fi restore
   gets two green flashes.
-- **Serial log** — every gesture prints `[BTN] PROG/EXT <event> (<held> ms)`.
+- **Serial log** — every line is timestamped; gestures print
+  `[BTN] PROG/EXT <event> (<held> ms)`. The opt-in SD event log is documented in
+  [`docs/telemetry.md`](Firmware/echoes_of_termina/docs/telemetry.md).
 
-The diagnostic build (`echoes-v1-btn`, `-DBUTTON_TRACE=1`) logs every raw edge and a
-5-second idle-level census for both pins, so a dead wire or stuck button is visible
-immediately — and it refuses the destructive gestures (mode switch, standalone show)
-so a misread cannot cost the verification session.
+To trace the button pins, build a local copy with `-DBUTTON_TRACE=1` in
+`build_flags`: every raw edge and a 5-second idle-level census are logged, and the
+destructive gestures (mode switch, standalone show) are refused so a misread cannot
+cost the verification session. There is no separate diagnostic environment.
 
 The full evaluation, including measured press timings, the state diagrams and the
 design decisions behind the map, is in
@@ -206,10 +208,14 @@ design decisions behind the map, is in
 | Route | Purpose |
 |---|---|
 | `GET /api/status`, `/api/files` | device state, directory listing |
+| `GET /api/clock`, `POST /api/clock/sync`, `/api/clock/set` | clock and NTP/manual time |
+| `POST /api/alarm`, `/api/alarm/test`, `GET /api/alarm/sources` | alarm |
+| `GET /api/radio`, `POST /api/radio/play`, `/api/radio/pause`, `/api/radio/stop`, `/api/radio/favorite` | web radio |
+| `GET/POST /api/logs`, `POST /api/logs/erase` | telemetry log state/toggle, erase |
 | `POST /api/play`, `/api/stop`, `/api/pause`, `/api/next`, `/api/prev` | transport |
 | `POST /api/volume`, `/api/leds` | volume (persisted to NVS), strip length and brightness |
 | `POST /api/upload`, `/api/download`, `/api/delete`, `/api/rmdir`, `/api/mkdir`, `/api/rename` | file management |
-| `POST /api/stage-firmware`, `/api/reboot` | SD firmware update |
+| `POST /api/stage-firmware`, `/api/reboot` | SD firmware update (8 MB builds only) |
 
 ### Update paths
 
@@ -224,6 +230,9 @@ design decisions behind the map, is in
   partition table — and the base image on a blank board — come from a PlatformIO session
   over the UART0 console on GPIO1/GPIO3. There is no data path over the USB-C connector,
   and no bridge to the card, by design; see the storage limitation below.
+- **UART only (4 MB N4):** the N4 build has one app slot, so OTA and the SD drop-in are
+  compiled out. Flash it over the serial adapter at 460800; see
+  [`docs/four-mb-n4.md`](Firmware/echoes_of_termina/docs/four-mb-n4.md).
 - **USB-C:** charging only. The connector carries power and nothing else, so once the
   board has a runnable image there is no reason to reach for a cable.
 
@@ -238,13 +247,20 @@ pio run -e echoes-v1 -t upload     # flash the bench board over OTA
 
 | Environment | Board | Notes |
 |---|---|---|
-| `echoes-v1` | Echoes V1 | PSRAM disabled, 8 MB partitions |
-| `esp32-N16` | Echoes V1 | 16 MB flash, no PSRAM |
+| `echoes-v1` | Echoes V1 (N8) | 8 MB partitions, PSRAM disabled |
+| `echoes-v1-n4` | Echoes V1 (N4) | 4 MB single slot, UART only, dev board |
+| `echoes-v2` | Echoes V2 | 8 MB partitions, no PSRAM |
+| `esp32-N16` | Echoes V1 (N16) | 16 MB flash, no PSRAM |
 | `marajoara-v3` | Marajoara V3 | PSRAM enabled |
-| `echoes-v1-btn` | diagnostic | logs every button edge, refuses destructive gestures |
 | `marajoara-v3-bench` | diagnostic | one-shot microSD throughput benchmark |
 
-The two diagnostic environments are not release images.
+`marajoara-v3-bench` is not a release image; `echoes-v1-n4` is a development target,
+not a production SKU.
+
+The VS Code extension recommendation is **pioarduino**
+(`.vscode/extensions.json`); it drives the same `platformio.ini` and `pio` core, so
+the commands above do not change. The official PlatformIO IDE extension is marked
+unwanted to avoid two copies of the core.
 
 ---
 
@@ -362,20 +378,15 @@ from the tree; these photos are what is left.
 
 ## Status and known limitations
 
-- **Bluetooth and SD playback both work**, but the portal cannot decode MP3 in
-  parallel with serving the page. On a board without PSRAM the radio alone costs
-  about 45 KB of internal RAM, and the I2S DMA buffers need ~32 KB of DMA-capable
-  internal RAM before the decoder has any; below a free-heap threshold the portal
-  drops Wi-Fi and hands the track to the standalone player instead. Design the
-  feature around that rather than against it. The levers that should move it are in the
-  build, not in the chip: `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY` puts the BSS of
-  lwIP, net80211, pp and bt into PSRAM, `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP` prefers PSRAM
-  for the Wi-Fi and lwIP buffers, and `CONFIG_SPIRAM_SPEED_80M` raises the card clock.
-  **None of the three has been tried or measured** — they are the next experiment, on
-  Marajoara V3, the only board here with PSRAM switched on. PSRAM does not delete the
-  internal reserve even then: IDF holds back 32 KB of DMA-capable internal RAM regardless
-  (`CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL`, default 32768), because DMA into external RAM
-  has real limits.
+- **Bluetooth, SD playback and the console work without PSRAM.** The old limit — the
+  portal could not coexist with the decoder — was removed by serving the page from
+  flash with `send_P()` and by vendoring the audio library with an 8×512 I2S DMA ring.
+  PSRAM is still useful margin, and three IDF levers remain untried on Marajoara V3:
+  `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY` (lwIP/net80211/pp/bt BSS into PSRAM),
+  `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP` (prefer PSRAM for Wi-Fi buffers) and
+  `CONFIG_SPIRAM_SPEED_80M`. Even with PSRAM, IDF holds back 32 KB of DMA-capable
+  internal RAM (`CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL`), because DMA into external
+  RAM has real limits.
 - **The microphone is unbuilt.** The INMP441 is on the board and on its own I2S
   peripheral with its own pins, but there is no capture path in the firmware and
   nothing has been measured.
@@ -383,11 +394,22 @@ from the tree; these photos are what is left.
   module's internal flash, loaded into RAM wholesale rather than streamed, and the script
   dialect stopped at `SET` and `FADE`. The firmware project was removed from the tree and
   the photos in `Media/` are what remain; it is not a supported target.
+- **Web radio is experimental, not PSRAM-only.** With the 8×512 DMA patch the portal
+  idles at ~95 KB and a plain-HTTP stream starts above 75 KB free (45 KB after the player
+  exists). One AAC stream played on the N4 bench; on the PSRAM-less boards the 4.8 KB
+  internal input ring leaves little margin against Wi-Fi jitter, so expect stutter on a
+  busy network. Marajoara V3's PSRAM gives the library a 300 KB ring and the decoder and
+  lwIP more room, and is the recommended target. HTTPS needs ~60 KB
+  after the player and is effectively PSRAM-only. The firmware refuses below the gates
+  with the numbers instead of spending the heap and reporting "not a playable stream"
+  six seconds later.
 - If driving a large LED strip, the board cannot handle the FFT animation and audio gets choppy.
 - The MAX98357A channel-select resistors decide which amplifier carries which channel;
   verify them per board before trusting a stereo test. The default value is 1M for (L+R)/2. Swap for 10k for Left channel, and 220k for Right Channel
 - Marajoara V3 is routed and DRC-clean (155 footprints, 758 tracks, 185 vias, 0 unconnected). It adds a second LED channel and the PSRAM-safe pin remap, and its charger has no `CHRG#`/`STDBY#` taps to the MCU — charge state is inferred from the rail and cell ADC channels instead. The pin map, the deltas against `pinout.h`, and the pre-ship checklist are in `Hardware/PCBs/Marajoara_V3/Docs/Production review.md`; the two-button UI rules are in `Firmware/echoes_of_termina/docs/two-button-ui.md` §13.
-- FTP server would be a nice file management solution, but is also memory limited.
+- **FTP is compiled out by default** (`PORTAL_ENABLE_FTP=0`): the object alone costs
+  ~3 KB of static RAM and the portal covers file management. Add
+  `-DPORTAL_ENABLE_FTP=1` to a local build to re-enable it.
 - **The ESP32-S3 cannot carry this firmware as it stands, and the reason is the radio, not
   the RAM.** Espressif lists Bluetooth Classic (BR/EDR) as ESP32-only; the S3 is Bluetooth LE
   only, and A2DP — the profile the sink speaks — is a Classic one, so Bluetooth mode cannot be

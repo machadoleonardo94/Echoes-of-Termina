@@ -1,0 +1,275 @@
+# Web radio — feasibility and implementation
+
+**Status:** implemented, experimental · 2026-11-26 · build 19  
+**Question:** can Echoes play an internet radio stream, and can the console hold a
+custom URL plus three favorites?  
+**Short answer:** yes. The build-10 version of this note concluded “PSRAM only”;
+that is superseded. The vendored audio library (8×512 DMA) and the 75/45 KB
+preflight gates let a plain-HTTP stream start on the PSRAM-less boards too, and
+one AAC stream played on the N4 bench. PSRAM still decides how much jitter margin
+there is — the 4.8 KB internal ring stutters on a busy network — and HTTPS remains
+effectively PSRAM-only. The two URLs supplied for testing are web pages, not
+streams; neither can play.
+
+---
+
+## 0. Decision summary
+
+| Question | Answer |
+|---|---|
+| Can the console take a custom URL? | Yes: `POST /api/radio/play` with `url=` |
+| Play/pause from the console? | Yes: `/api/radio/pause` toggles; Wi-Fi stays up |
+| Store favorites? | Yes: three slots in NVS (`radio/fav0..2`), editable from the page |
+| Which boards? | **Marajoara V3** (PSRAM, 300 KB ring) is the robust target. V1/V2/N16/N4 start a plain-HTTP stream above 75 KB free, but their 4.8 KB internal ring makes stutter likely on a busy network |
+| HTTPS streams? | Only with ≥60 KB free after the player exists; in practice PSRAM-only |
+| `https://lofi.radio/` | **Not a stream** — a 140 KB web page with a JS jukebox of individual MP3s |
+| `https://studio.lofigirl.com/projects/medieval-lofi` | **Not a stream** — a web app page (YouTube-backed), 429 to non-browser clients |
+| Auto-reconnect | No. A dropped stream reports `stream ended`; press Play again |
+
+---
+
+## 1. What the two placeholders actually are
+
+Measured from the bench host on 2026-11-25 with an HTTP client that follows
+redirects (the same check the firmware's decoder effectively makes):
+
+| URL | HTTP result | What it is |
+|---|---|---|
+| `https://lofi.radio/` | `200 text/html`, 140,217 bytes | A player page. `<audio>` has no `src`; jQuery code builds `songs/<file>.mp3` from a JS array of ~200 titles and plays them one at a time. There is no continuous stream endpoint. |
+| `https://lofi.radio/stream` | `404 text/html` | — |
+| `https://lofi.radio/radio.mp3` | `404 text/html` | — |
+| `https://lofi.radio/songs/Radio.mp3` | `404 text/html` | Track names are full titles (`3 A.M. Radio.mp3`), not `Radio.mp3` |
+| `https://studio.lofigirl.com/projects/medieval-lofi` | `429 text/html` (Vercel security checkpoint) | A web-app project page. Even after the challenge it would be an HTML page/YouTube embed, not an audio stream. |
+
+So "add these two as favorites" cannot produce audio. The decoder will connect,
+read `Content-Type: text/html`, call `stopSong()` and leave `isRunning()` false;
+the console reports **"no audio — the URL is not a playable stream (a web page?)"**.
+
+Working direct streams found in the same test:
+
+| URL | HTTP result | Notes |
+|---|---|---|
+| `http://stream.laut.fm/lofi` | `200 audio/mpeg` | Redirects once to `lofi.stream.laut.fm/<station>?uuid=…`; plain HTTP, 24/7 |
+| `http://streams.ilovemusic.de/iloveradio17.mp3` | `200 audio/mpeg` | Redirects to `ilm.stream12.radiohost.de`, 192 kbps, plain HTTP |
+| `http://ice1.somafm.com/groovesalad-128-mp3` | `403 text/html` | Blocked from this network; not used as a default |
+
+A stream URL must be a **direct audio URL** (`http://…/stream.mp3`, `.aac`) or a
+playlist file (`.m3u`, `.pls`) that the audio library can parse. A station's
+home page is not one.
+
+---
+
+## 2. Why a stream is different from every other playback path
+
+Echoes normally plays SD audio with the radio **off**: `_play_standalone()` calls
+`wifi_disable_for_show()` to hand ~40 KB back before the decoder allocates its
+I2S DMA and decoder state, unless the strip is small and the heap leaves room
+(build 18). A web stream cannot do that — the bytes arrive over Wi-Fi — so the
+two biggest consumers have to coexist.
+
+Measured on Echoes V1 with the vendored 8×512 DMA library (builds 13–17; the
+build-10 figures were 16×512 and are kept in the memory review):
+
+| State | Free internal heap |
+|---|---|
+| Wi-Fi + portal, no player | ~95 KB |
+| `new Audio()` (8×512 DMA + object) | −33 KB → ~62 KB |
+| `connecttohost()` (4.8 KB InBuff + TCP) | −11 KB → ~51 KB |
+| MP3 decoder (nine blocks, 22.7 KB) | → ~28 KB |
+| Any TLS handshake (mbedTLS) | −30–40 KB (does not fit) |
+
+The input ring is **4,800 B usable** on the PSRAM-less boards because
+`_ensure_player()` calls `setBufsize(1600 * 4, -1)`. The `-1` leaves the PSRAM
+ring at its default, so Marajoara V3 still gets the library's 300,000 B external
+buffer; its jitter margin is the PSRAM advantage the build-10 note described.
+Raising the internal ring (1600 × 6) is the first experiment if a PSRAM-less
+board drops out.
+
+That is why the firmware gates on free heap, not PSRAM:
+
+- before `new Audio()`, `< 75 KB` free → refuse;
+- after the player exists, `< 45 KB` free → refuse;
+- `https://` with `< 60 KB` free → refuse and tell the user to use `http://`.
+
+On V1/N4 the heap can be above the gate and the stream can still stutter or abort
+inside lwIP. The console warns that the internal stream buffer is small, and the
+serial log prints the heap at open time.
+
+TLS is the second wall: `WiFiClientSecure` costs ~30–40 KB of internal RAM for
+the handshake, which no PSRAM-less board has alongside a decoder. The library
+calls `setInsecure()`, so certificates are not validated; this is a lab feature,
+not a trust boundary.
+
+---
+
+## 3. Firmware behaviour
+
+### 3.1 The play path
+
+1. Console `POST /api/radio/play` with `url=` → handler validates and answers
+   `202 {"queued":true}` immediately.
+2. `_service_pending_radio()` runs from `run_audio_lightshow()` after the reply
+   drains (900 ms), calls `_radio_open()`:
+   - `_release_audio()` stops any SD track / lightshow and frees the decoder;
+   - `_ensure_player()` rebuilds it against the live heap, with Wi-Fi up;
+   - heap/TLS gates run;
+   - `player->connecttohost(url)` performs the blocking TCP connect **in the
+     main loop**, never in the WebServer handler.
+3. `_radio_poll()` runs every 500 ms after `player->loop()`:
+   - `audio_eof_stream()` → `stream ended`;
+   - `!isRunning()` for 6 s after connect → `no audio — …` and the player is
+     released so the portal gets its heap back;
+   - `audio_showstation()` / `audio_showstreamtitle()` fill the ICY metadata.
+
+The radio is **not** torn down when the stream is paused. Pausing stops feeding
+I2S but keeps the TCP connection and buffers, exactly like the SD player.
+
+### 3.2 Interaction with the rest of the firmware
+
+| Area | Behaviour |
+|---|---|
+| `POST /api/play` (SD) | Stops the radio first (`_play_standalone`), then takes Wi-Fi down as before |
+| Button short-press (PROG) | Pauses/resumes the **stream** with Wi-Fi up (the SD `WiFi on` guard is bypassed only for radio) |
+| Button double-press | Queues a reconnect (`audio_restart_track`) |
+| Button next/previous | Logged no-op: a live stream has no next |
+| `audio_has_track()` | True while a stream is loaded, so an idle PROG press does not start a random show |
+| Alarm / standalone show | Stops the radio (`wifi_enable()` → `_release_audio()`) |
+| Standby | A playing/paused stream keeps the board awake (`audio_is_playing`/`audio_is_paused`) |
+| LED strip | Generated animations still run from the PCM tap; no `.echoes` show is attached |
+| Lightshow | Stopped when the stream opens; radio has no timeline |
+
+### 3.3 Limits
+
+- **No auto-reconnect.** A 24/7 stream that drops stays stopped until Play is
+  pressed. A retry loop needs a backoff and a bench-tested abort path; it is not
+  in this build.
+- **No station directory, no search.** Favorites are URLs.
+- **Favorites are URLs, not names.** A display name would need a second NVS key
+  per slot and a second input; the console shows the URL.
+- **No authentication.** The radio endpoint mutates audio state, like every
+  other mutating endpoint today (see the security section of
+  [`wifi-console-evaluation.md`](wifi-console-evaluation.md)).
+- **Seeding is one-time.** First boot writes one working stream and the two
+  requested test pages into the three slots. Clearing a slot later keeps it
+  cleared (`radio/seeded`).
+
+---
+
+## 4. API
+
+| Route | Body | Result |
+|---|---|---|
+| `GET /api/radio` | — | `{active, paused, starting, url, station, title, error, heap, psram, favorites:[3]}` |
+| `POST /api/radio/play` | `url=<http(s)://…>` | `202` queued, `400` bad/empty URL, `409` Wi-Fi down |
+| `POST /api/radio/pause` | — | `{paused:bool}`, `409` when no stream is loaded |
+| `POST /api/radio/stop` | — | `{"active":false}` |
+| `POST /api/radio/favorite` | `slot=0..2&url=<…>` | Saves; an empty `url` clears the slot |
+
+`GET /api/status` also carries a `radio` object (`active, paused, starting, url,
+station, title, error`) so the console's 3 s status poll stays a single request.
+
+NVS namespace `radio`:
+
+| Key | Value |
+|---|---|
+| `fav0`, `fav1`, `fav2` | Favorite URLs (strings, empty = unused) |
+| `seeded` | `true` once the first-boot defaults were written |
+
+---
+
+## 5. Console
+
+A new card between **Volume** and **Now Playing**:
+
+```
+Web Radio  [experimental]
+Stream URL  [ http://host:8000/stream.mp3 or .m3u        ]
+[ Play ]  [ Pause ]  [ Stop ]
+Streaming — ICY station / title, or the last error
+1. http://stream.laut.fm/lofi        [Play] [Save here] [×]
+2. https://lofi.radio/               [Play] [Save here] [×]
+3. https://studio.lofigirl.com/...   [Play] [Save here] [×]
+```
+
+- **Play** sends the field's URL; it does **not** set `stopPolling`, because the
+  radio stays reachable (the page keeps polling `/api/status` and `/api/radio`).
+- **Save here** stores the current field into that slot; **×** clears it.
+- While a stream plays, the status line shows the ICY station and title when the
+  server sends them.
+- On a PSRAM-less board the line adds the small-buffer warning.
+
+The page is embedded in `src/services/wifi_portal.h` (no build step), matching
+the rest of the console.
+
+---
+
+## 6. Bench test plan
+
+1. Flash `marajoara-v3` and open `http://echoes.local`.
+2. Click **Play** on slot 1 (`http://stream.laut.fm/lofi`). Expect serial:
+   ```
+   [RADIO] Opening http://stream.laut.fm/lofi (heap ~62 KB, psram 2048 KB)
+   [RADIO] Stream connected (free heap ~51 KB)
+   [AUDIO] rate=44100 ch=2 bits=16 running=1 ...
+   ```
+   Audio should start within a few seconds. `/api/radio` should show
+   `active:true`, the station name if the server sends `icy-name`, and the ICY
+   title in `title`.
+3. Click **Pause** → audio stops, `paused:true`, connection stays up. **Resume**
+   continues the same stream. Press PROG on the board: same result.
+4. Click **Play** on slot 2 (`https://lofi.radio/`). On a board with less than
+   ~60 KB free after the player exists, the TLS gate refuses at once:
+   ```
+   [RADIO] https needs ~60 KB free, 45 KB available — use an http:// stream
+   ```
+   If it gets past the gate, the page is rejected within ~6 s as
+   `no audio — the URL is not a playable stream (a web page?)`. Slot 3 is the
+   same case.
+5. Save a direct stream into slot 2, press **Stop**, reboot, reopen the page:
+   the saved URL is still there.
+6. On an N4 or V1, repeat step 2 with an `http://` stream. Build 17 played an
+   AAC stream on the N4, so expect it to start; record `free heap` from
+   `/api/radio` and the serial `[RADIO]`/`[AUDIO]` lines, then listen for
+   stutter. The 4.8 KB input ring is the limit, not a hard refusal.
+
+---
+
+## 7. Follow-ups
+
+- **Auto-reconnect** with backoff (3 attempts, then stop) for 24/7 streams.
+- **Preset names** (`name0..2`) so a slot reads "LoFi" instead of a URL.
+- **A station resolver** is deliberately *not* planned: scraping `lofi.radio`
+  would play one file, not a stream, and would rot with the page's JavaScript.
+- **HTTP redirect handling** already works inside the library; keep favorites on
+  `http://` until a PSRAM board proves HTTPS fits.
+- **Token/auth** before this endpoint ships on a LAN-exposed product.
+
+---
+
+## 8. Build note: the 8 MB images did not link
+
+While verifying the radio build, `echoes-v1` and `marajoara-v3` failed to link
+with `region 'iram0_0_seg' overflowed by 2808 bytes`; the N4 linked. The cause
+was unrelated to the radio: the clock code formatted its log lines with
+`strftime()`, and newlib's `__strftime` is linked into **IRAM** (2,794 bytes).
+The three fixed-format timestamps need no locale-aware formatter, so they now
+use `snprintf()`. Every production target builds again.
+
+IRAM headroom was then only **~381 bytes** on `echoes-v1`. The radio code itself
+contributes none (its functions are in flash at `0x400d…`, its state in `.bss`).
+The 2026-11-26 no-PSRAM board split lifted V1 to **5,128 B free**;
+`echoes-v2`/`marajoara-v3` measure **340 B free** at build 19, where the next
+change that pulls an IRAM-resident library object breaks the 8 MB link. If that happens, look at
+`xtensa-esp32-elf-nm -S` for symbols in `0x4008_0000–0x400a_0000` before adding code.
+
+## 9. Files touched
+
+| File | Change |
+|---|---|
+| `src/services/wifi_portal.h` | radio state, NVS favorites, play/stop/pause/poll, handlers, console card; clock/alarm; `send_P()`; `audio_info()` weak callback; `strftime` → `snprintf` |
+| `src/shared/dependencies.h` | `FIRMWARE_BUILD` 9 → 19 |
+| `src/shared/constants.h` | `ECHOES_TZ` / `ECHOES_TZ_NAME` defaults |
+| `lib/ESP32-audioI2S` | DMA 8×512 and the `~Audio()` flush clamp |
+| `tools/check_iram.py` | post-link IRAM guard |
+| `docs/web-radio.md` | this note |
+| `docs/webradio-memory-review.md` | measurements and patch rationale |

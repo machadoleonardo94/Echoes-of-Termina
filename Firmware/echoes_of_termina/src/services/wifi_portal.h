@@ -6,7 +6,7 @@
 //*!
 //*!  Routes:
 //*!    GET  /              → Media player + SD card file manager page
-//*!    GET  /api/status    → JSON { ip, sd, playing, pos, dur, track, volume }  (pos/dur in seconds)
+//*!    GET  /api/status    → JSON { ip, sd, playing, pos, dur, track, volume, radio }
 //*!    GET  /api/files     → ?path=/Echoes[/...] → { path, parent, entries:[{name,path,isDir,size,playable}] }
 //*!    POST /api/play      → body: path=<full SD path under /Echoes/>
 //*!                           Answers immediately, then hands the track to the
@@ -30,14 +30,25 @@
 //*!                           /firmware.bin on the SD root; applied on the next
 //*!                           boot by updatefromSD(), which runs before WiFi goes up
 //*!    POST /api/reboot    → restart the board (applies a staged /firmware.bin)
+//*!    GET  /api/clock     → JSON { epoch, local, source, synced, alarm:{...}, next_alarm }
+//*!    POST /api/clock/sync → ask NTP for a fix (409 when Wi-Fi is down)
+//*!    POST /api/clock/set  → manual time: year, month, day, hour, minute[, second]
+//*!    GET  /api/alarm/sources → playable files under /Echoes for the alarm picker
+//*!    POST /api/alarm      → enabled, hour, minute, source (one daily alarm)
+//*!    GET  /api/radio     → JSON { active, paused, url, station, title, error,
+//*!                           heap, psram, favorites[3] }
+//*!    POST /api/radio/play → body: url=http(s)://…  Queued, then connected
+//*!                           from the main loop; unlike /api/play the radio
+//*!                           stays UP, because the stream needs the network.
+//*!    POST /api/radio/pause → toggle pause/resume of the current stream
+//*!    POST /api/radio/stop  → stop the stream and free the decoder
+//*!    POST /api/radio/favorite → body: slot=0..2&url=…  (empty url clears it)
 //? ------------------------------------------------------------------------------------------
 
-// FTP server is off by default (the portal covers file management; FTP eats
-// heap + SD bandwidth the audio path needs). Enable with
-// -DPORTAL_ENABLE_FTP=1 in platformio.ini build_flags.
-#ifndef PORTAL_ENABLE_FTP
-#define PORTAL_ENABLE_FTP 0
-#endif
+// FTP is a build switch declared in shared/dependencies.h (PORTAL_ENABLE_FTP),
+// so the FtpServer instance in library_objects.h is compiled out with it.
+// Off by default: the portal covers file management, and FTP eats heap + SD
+// bandwidth the audio path needs.
 
 // Minimum free internal RAM before re-enabling WiFi. Measured on Echoes V1: a
 // WiFi off/on cycle costs ~45 KB, and the portal + mDNS need slack on top.
@@ -48,8 +59,16 @@
 #include "shared/dependencies.h"
 #include <WebServer.h>
 #include <vector>
+#include <esp_sntp.h>
+#include <sys/time.h>
 
 static WebServer portal_server(80);
+
+// Standby monitor hooks (services/power_saving.h is included after this file).
+void power_saving_note_http();
+void power_saving_note_page();
+void power_saving_note_poll();
+void power_saving_note_network_up();
 
 // ---------------------------------------------------------------------------
 // MP3 player state
@@ -69,6 +88,53 @@ static size_t playlist_index = 0;
 static String current_track = "";           // full SD path currently selected
 static volatile bool player_eof = false;
 
+// ---------------------------------------------------------------------------
+// Web radio state (experimental)
+// ---------------------------------------------------------------------------
+// A web stream is the one playback path that cannot drop the radio: the bytes
+// arrive over Wi-Fi while the decoder feeds I2S. That is the opposite of the SD
+// path (_play_standalone), so it gets its own queue instead of the pending_play
+// one. The blocking TCP connect happens in the main loop, never in a handler, so
+// the browser gets its reply and keeps polling /api/status.
+//
+// The favourite slots live in NVS namespace "radio" (fav0..fav2); they are the
+// only persisted part. There are exactly three because the console shows three,
+// and the array is what the API reads and writes.
+#define RADIO_FAVORITE_COUNT 3
+#define RADIO_URL_MAX_LEN 512
+#define RADIO_PENDING_DELAY_MS 900     // let the 202 reply drain before connecting
+#define RADIO_START_TIMEOUT_MS 6000    // "connected but no audio" verdict
+#define RADIO_TLS_MIN_HEAP_KB 60       // mbedTLS handshake does not fit below this
+#define RADIO_HTTP_MIN_HEAP_KB 18      // decoder + stream buffer headroom
+// Measured on Echoes V1 with the 8x512 I2S DMA patch (docs/webradio-memory-review.md):
+//   new Audio()            ~30 KB   (16 KB DMA ring + object)
+//   connecttohost()        ~11 KB   (8 KB input buffer + TCP)
+//   MP3 decoder buffers     22.7 KB (nine blocks, largest 8.7 KB)
+// so a stream needs ~64 KB from the pre-player point, not the ~120 KB the
+// 16x512 DMA version needed. These gates are that plus margin; they exist to
+// refuse early with numbers, not to encode a hard hardware limit.
+#define RADIO_START_MIN_HEAP_KB 75     // before new Audio(): player + stream buffers + decoder + margin
+#define RADIO_DECODE_MIN_HEAP_KB 45    // after new Audio(): stream buffers + decoder + margin
+
+static bool radio_active = false;      // a stream is loaded (playing or paused)
+static bool radio_paused = false;
+static bool radio_starting = false;    // a queued/connecting stream
+static String radio_url = "";          // last URL asked for (kept after a stop)
+static String radio_station = "";      // ICY station name, when the server sends one
+static String radio_title = "";        // ICY stream title / HTTP status line
+static String radio_error = "";        // last failure, shown by the console
+static uint32_t radio_started_ms = 0;
+static uint32_t radio_open_heap_kb = 0; // free heap when the stream opened (for the OOM verdict)
+static bool radio_eof_seen = false;    // audio_eof_stream() fired
+static bool radio_running_seen = false; // [MEM] probe: first decoded frame logged
+
+static bool radio_pending = false;
+static String radio_pending_url = "";
+static uint32_t radio_pending_at_ms = 0;
+
+static String radio_favorites[RADIO_FAVORITE_COUNT];
+static bool radio_favorites_loaded = false;
+
 // Pending "play this now" request from POST /api/play. Playback needs the radio
 // down (see _play_standalone), but the HTTP reply has to get out first, so the
 // handler only queues the path and the main loop acts on it a moment later.
@@ -79,11 +145,73 @@ static uint32_t pending_play_at_ms = 0;
 // bytes on a LAN, so this only has to cover one round trip.
 #define PENDING_PLAY_DELAY_MS 900
 
+// Forward declarations: the clock/alarm block sits above the player teardown
+// and the Wi-Fi restore, so it can be declared before the definitions below.
+static void _release_audio();
+void audio_stop_all();
+void wifi_enable();
+bool clock_request_ntp(bool force);
+void clock_set_manual_epoch(time_t epoch);
+static void _alarm_start_playback(const String &source);
+bool alarm_is_ringing();
+
 // Called by ESP32-audioI2S when an MP3 finishes. Only set a flag here — the
 // actual track advance happens after loop() returns, to avoid re-entrancy.
+static void _telem_media(uint8_t kind, const char *ev, const String &path); // defined below
+
 void audio_eof_mp3(const char *info)
 {
     player_eof = true;
+    if (telemetry_is_enabled())
+        _telem_media(TELEM_AUDIO, "eof", current_track);
+}
+
+// Web-stream metadata. The library calls these from inside loop(), so they only
+// copy into the radio state; nothing here may touch the decoder or the server.
+// The strings are capped because ICY titles can be arbitrarily long and this is
+// polled into /api/status.
+void audio_showstation(const char *info)
+{
+    radio_station = info ? String(info).substring(0, 96) : "";
+}
+
+void audio_showstreamtitle(const char *info)
+{
+    radio_title = info ? String(info).substring(0, 120) : "";
+}
+
+// The library declares audio_info() weak and calls it WITHOUT a null check from a
+// few paths — showCodecParams() for AAC/M4A (Audio.cpp:4003/4008/4012) and the
+// WAV error path (:1275). The examples define it; this firmware did not, so the
+// first AAC stream (antena1.newradio.it, ADIF) jumped to address 0:
+// InstrFetchProhibited, PC 0x00000000, EXCVADDR 0x0, right after "first frame".
+// Defining it makes those calls safe and puts the codec parameters in the log.
+// Serial trace of the library's own messages (connection, buffer sizing, codec
+// parameters, "slow stream" warnings). Off by default: several lines per
+// connection, and the [RADIO] lines already carry the negotiated format. Build
+// with -DECHOES_AUDIO_TRACE=1 when a stream misbehaves.
+#ifndef ECHOES_AUDIO_TRACE
+#define ECHOES_AUDIO_TRACE 0
+#endif
+
+void audio_info(const char *info)
+{
+#if ECHOES_AUDIO_TRACE
+    if (info != nullptr && info[0] != '\0')
+        LOG("[AUDIO] %s\n", info);
+#else
+    (void)info;
+#endif
+}
+
+// A webstream came to an end: a dropped connection, or a finite file served as a
+// stream. The poll turns this into a state change after player->loop() returns.
+void audio_eof_stream(const char *info)
+{
+    (void)info;
+    if (radio_active)
+        radio_eof_seen = true;
+    telemetry_event(TELEM_RADIO, "ev=eof");
 }
 
 // ---------------------------------------------------------------------------
@@ -122,6 +250,40 @@ static String _base_name(const String &path)
 {
     int slash = path.lastIndexOf('/');
     return slash < 0 ? path : path.substring(slash + 1);
+}
+
+// Media telemetry helpers. Basenames only (privacy D6): the directory says more
+// about the owner than is needed to debug "wrong song"/"went silent".
+static void _telem_media(uint8_t kind, const char *ev, const String &path)
+{
+    char kv[128];
+    String name = path.length() > 0 ? _base_name(path) : String("-");
+    snprintf(kv, sizeof(kv), "ev=%s,file=%s", ev, name.c_str());
+    telemetry_event(kind, kv);
+}
+
+// Host only, no path or query: enough to identify the station server, nothing
+// about the rest of the URL.
+static String _url_host(const String &url)
+{
+    int s = url.indexOf("://");
+    s = (s >= 0) ? s + 3 : 0;
+    int e = url.indexOf('/', s);
+    String host = (e >= 0) ? url.substring(s, e) : url.substring(s);
+    return host.substring(0, 48);
+}
+
+// Log values must not contain commas.
+static void _radio_telem_error(const String &error)
+{
+    char clean[72];
+    size_t i = 0;
+    for (; i < error.length() && i + 1 < sizeof(clean); i++)
+        clean[i] = (error[i] == ',') ? ';' : error[i];
+    clean[i] = '\0';
+    char kv[96];
+    snprintf(kv, sizeof(kv), "ev=fail,err=%s", clean);
+    telemetry_event(TELEM_RADIO, kv);
 }
 
 static String _parent_path(const String &path)
@@ -216,7 +378,7 @@ static void _save_volume(uint8_t percent)
     internal_storage.putUChar("volume", percent);
     internal_storage.end();
     volume_persisted_percent = percent;
-    Serial.printf("[PORTAL] Volume saved to NVS: %u%%\n", (unsigned)percent);
+    LOG("[PORTAL] Volume saved to NVS: %u%%\n", (unsigned)percent);
 }
 
 // The single writer for the local player's volume. Both the portal's slider and
@@ -251,7 +413,7 @@ static uint8_t _load_volume_percent()
         percent = 100;
     volume_persisted_percent = percent;
     _set_volume_percent(percent);
-    Serial.printf("[PORTAL] Volume loaded from NVS: %u%%\n", (unsigned)percent);
+    LOG("[PORTAL] Volume loaded from NVS: %u%%\n", (unsigned)percent);
     return percent;
 }
 
@@ -353,7 +515,7 @@ static void _build_lightshows_playlist()
             {
                 if (playlist.size() >= PLAYLIST_MAX_TRACKS)
                 {
-                    Serial.printf("[PORTAL] Playlist capped at %u tracks — the rest of the collection is not walked\n",
+                    LOG("[PORTAL] Playlist capped at %u tracks — the rest of the collection is not walked\n",
                                   (unsigned)PLAYLIST_MAX_TRACKS);
                     break;
                 }
@@ -416,7 +578,7 @@ static void _log_sd_file(const char *path)
     File f = SD_MMC.open(path, FILE_READ);
     if (!f || f.isDirectory())
     {
-        Serial.printf("[AUDIO] SD open FAILED: %s\n", path);
+        LOG("[AUDIO] SD open FAILED: %s\n", path);
         if (f)
             f.close();
         return;
@@ -426,7 +588,7 @@ static void _log_sd_file(const char *path)
     f.read(magic, sizeof(magic));
     bool id3 = (magic[0] == 'I' && magic[1] == 'D' && magic[2] == '3');
     bool sync = (magic[0] == 0xFF && (magic[1] & 0xE0) == 0xE0);
-    Serial.printf("[AUDIO] SD file %u bytes, first4=%02X %02X %02X %02X (ID3=%d MP3sync=%d)\n",
+    LOG("[AUDIO] SD file %u bytes, first4=%02X %02X %02X %02X (ID3=%d MP3sync=%d)\n",
                   (unsigned)f.size(), magic[0], magic[1], magic[2], magic[3], id3, sync);
     f.close();
 }
@@ -445,17 +607,19 @@ static void _log_player_state(const char *tag)
 {
     if (player == nullptr)
     {
-        Serial.println("[AUDIO] player not created");
+        LOG("%s\n", "[AUDIO] player not created");
         return;
     }
 
     uint32_t heap_kb = ESP.getFreeHeap() / 1024;
-    Serial.printf("[AUDIO] %s -> running=%d rate=%u ch=%u bits=%u dur=%u s size=%u heap=%u KB\n",
+    LOG("[AUDIO] %s -> running=%d rate=%u ch=%u bits=%u vol=%u/%u dur=%u s size=%u heap=%u KB\n",
                   tag,
                   player->isRunning() ? 1 : 0,
                   (unsigned)player->getSampleRate(),
                   (unsigned)player->getChannels(),
                   (unsigned)player->getBitsPerSample(),
+                  (unsigned)player->getVolume(),
+                  (unsigned)player_volume,
                   (unsigned)player->getAudioFileDuration(),
                   (unsigned)player->getFileSize(),
                   (unsigned)heap_kb);
@@ -466,46 +630,305 @@ static void _log_player_state(const char *tag)
     // headroom: ~45 KB in the old configuration where the portal played with the
     // radio up (the one that produced no audio), 86 KB after wifi_disable_for_show().
     if (!player->isRunning() && heap_kb < 64)
-        Serial.println("[AUDIO] NOTE: only " + String(heap_kb) +
-                       " KB internal RAM left — the I2S DMA + decoder buffers may not fit. "
-                       "The play path should have torn WiFi down first; check the [MEM] lines.");
-}
-
-// Internal-RAM census, including the figure that actually decides whether the
-// decoder can start: the LARGEST free DMA-capable block. The I2S driver asks for
-// 16 x 512 frames x 2ch x 16bit = 32 KB contiguous out of that pool, so a
-// healthy total with a fragmented pool still fails the install.
-static void _log_mem(const char *tag)
-{
-    Serial.printf("[MEM] %-20s free=%uK int=%uK dma=%uK dma_largest=%uK\n",
-                  tag,
-                  (unsigned)(ESP.getFreeHeap() / 1024),
-                  (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
-                  (unsigned)(heap_caps_get_free_size(MALLOC_CAP_DMA) / 1024),
-                  (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024));
+        LOG("%s\n", ("[AUDIO] NOTE: only " + String(heap_kb) +
+                     " KB internal RAM left — the I2S DMA + decoder buffers may not fit. "
+                     "The play path should have torn WiFi down first; check the [MEM] lines.").c_str());
 }
 
 // Creates the player if it does not exist yet.
 //
 // The Audio constructor is the ONLY place ESP32-audioI2S installs I2S_NUM_0, and
-// i2s_driver_install() is the only consumer of that 32 KB DMA block. Measured on
-// Echoes V1, that install DOES succeed with the radio up — 95 KB of contiguous
-// DMA-capable RAM is still free that early in setup — but it leaves the whole
-// system on a ~45 KB budget, which is not enough to then play anything.
-// Rebuilding after wifi_disable_for_show() puts the same install on a 132 KB heap.
+// i2s_driver_install() is the only consumer of the DMA block. With the vendored
+// 8x512 configuration that is 16 KB (see lib/ESP32-audioI2S), so the install fits
+// alongside the portal: measured 92 -> 62 KB free with Wi-Fi up. The old
+// 16x512 build needed a WiFi teardown for the same call.
 static void _ensure_player()
 {
     if (player != nullptr)
         return;
 
-    _log_mem("new Audio: before");
     player = new Audio();
+    if (player == nullptr)
+    {
+        LOG("%s\n", "[AUDIO] could not allocate the player");
+        return;
+    }
+    // The input ring defaults to 8 KB. Four MP3 frames plus the reserved tail is
+    // 6.4 KB, which is enough for a web stream and leaves ~1.6 KB more to the
+    // decoder. Must happen before the first connecttohost() — the library
+    // refuses a resize after the audio path is initialised.
+    player->setBufsize(1600 * 4, -1);
     player->setPinout(I2C_BCLK, I2C_LRC, I2C_DOUT);
     // Seeds player_volume_percent and player_volume from NVS, then hands the
     // derived step to the freshly built decoder.
     _load_volume_percent();
     player->setVolume(player_volume);
-    _log_mem("new Audio: after");
+}
+
+// ---------------------------------------------------------------------------
+// Web radio — persistence, open/stop/pause, polling and handlers
+// ---------------------------------------------------------------------------
+
+static String _radio_fav_key(uint8_t slot)
+{
+    return String("fav") + String((unsigned)slot);
+}
+
+static void _radio_save_favorite(uint8_t slot)
+{
+    if (slot >= RADIO_FAVORITE_COUNT)
+        return;
+    internal_storage.begin("radio", false);
+    internal_storage.putString(_radio_fav_key(slot).c_str(), radio_favorites[slot]);
+    internal_storage.end();
+    LOG("[RADIO] Favorite %u saved: %s\n", (unsigned)(slot + 1),
+                  radio_favorites[slot].c_str());
+}
+
+// Loads the three slots once. On the very first boot only, it seeds one working
+// stream plus the two URLs the bench asked to test. Those two are web pages, not
+// streams; they are here so the console can demonstrate what happens, and are
+// meant to be overwritten. `seeded` makes this a one-time act: clearing all three
+// slots later must stay cleared.
+static void _radio_load_favorites()
+{
+    if (radio_favorites_loaded)
+        return;
+    radio_favorites_loaded = true;
+
+    internal_storage.begin("radio", true);
+    bool seeded = internal_storage.getBool("seeded", false);
+    for (uint8_t i = 0; i < RADIO_FAVORITE_COUNT; i++)
+        radio_favorites[i] = internal_storage.getString(_radio_fav_key(i).c_str(), "");
+    internal_storage.end();
+
+    if (seeded)
+        return;
+
+    radio_favorites[0] = "http://stream.laut.fm/lofi";
+    radio_favorites[1] = "https://lofi.radio/";
+    radio_favorites[2] = "https://studio.lofigirl.com/projects/medieval-lofi";
+    for (uint8_t i = 0; i < RADIO_FAVORITE_COUNT; i++)
+        _radio_save_favorite(i);
+
+    internal_storage.begin("radio", false);
+    internal_storage.putBool("seeded", true);
+    internal_storage.end();
+}
+
+static bool _radio_url_valid(const String &url)
+{
+    return url.startsWith("http://") || url.startsWith("https://");
+}
+
+static void _radio_set_error(const String &error)
+{
+    radio_error = error;
+    _radio_telem_error(error);
+    LOG("[RADIO] %s\n", error.c_str());
+}
+
+// Stops the stream and releases the decoder. radio_url survives so the console
+// can show what was being played; the error does too, unless cleared here.
+static void _radio_stop(bool clear_error = true)
+{
+    radio_pending = false;
+    radio_pending_url = "";
+    radio_active = false;
+    radio_paused = false;
+    radio_starting = false;
+    radio_eof_seen = false;
+    radio_station = "";
+    radio_title = "";
+    if (clear_error)
+        radio_error = "";
+    _release_audio();
+}
+
+// Opens *url* with the radio already up. Returns with radio_active set when the
+// TCP connection was established; silence after that is caught by _radio_poll().
+static void _radio_open(const String &url)
+{
+    radio_pending = false;
+    radio_pending_url = "";
+    radio_eof_seen = false;
+    radio_station = "";
+    radio_title = "";
+    radio_error = "";
+
+    // The SD player and the stream share one decoder + I2S port. Drop whatever
+    // was loaded — including a paused SD track — before building the stream.
+    _release_audio();
+    radio_url = url;
+    radio_active = false;
+    radio_starting = true;
+
+    // Preflight the whole radio budget before touching the heap. With the
+    // 8x512 DMA patch, new Audio() costs ~30 KB (16 KB of it the DMA ring),
+    // connecttohost() adds ~11 KB (8 KB input buffer + TCP) and the helix MP3
+    // decoder needs 22.7 KB in nine blocks (largest 8.7 KB) — ~64 KB from here.
+    // With the portal up a V1 sits at ~95 KB; the gate keeps margin and refuses
+    // with numbers instead of spending the heap and reporting "not a playable
+    // stream" six seconds later.
+    uint32_t heap_kb = ESP.getFreeHeap() / 1024;
+    if (heap_kb < RADIO_START_MIN_HEAP_KB)
+    {
+        radio_starting = false;
+        _radio_set_error("only " + String(heap_kb) + " KB free — a stream needs ~" +
+                         String((unsigned)RADIO_START_MIN_HEAP_KB) +
+                         " KB for the I2S DMA ring and the decoder; play from the card instead");
+        return;
+    }
+
+    _ensure_player();
+    if (player == nullptr)
+    {
+        radio_starting = false;
+        _radio_set_error("could not create the audio player (out of RAM)");
+        return;
+    }
+
+    heap_kb = ESP.getFreeHeap() / 1024;
+    if (heap_kb < RADIO_DECODE_MIN_HEAP_KB)
+    {
+        radio_starting = false;
+        _radio_set_error("only " + String(heap_kb) + " KB left after the audio ring — the decode path needs ~" +
+                         String((unsigned)RADIO_DECODE_MIN_HEAP_KB) + " KB (input buffer + decoder)" +
+                         (url.startsWith("https://")
+                              ? " (https needs ~" + String((unsigned)RADIO_TLS_MIN_HEAP_KB) + " KB on top)"
+                              : ""));
+        _release_audio();
+        return;
+    }
+    radio_open_heap_kb = heap_kb;
+
+    LOG("[RADIO] Opening %s (heap %u KB, psram %u KB)\n", url.c_str(),
+                  (unsigned)heap_kb, (unsigned)(ESP.getPsramSize() / 1024));
+    radio_running_seen = false;
+    if (!player->connecttohost(url.c_str()))
+    {
+        radio_starting = false;
+        _radio_set_error("connect failed — DNS, port or timeout");
+        _release_audio();
+        return;
+    }
+
+    // TCP is up. Whether there is audio behind it is decided by the header parse
+    // in player->loop() and visible as isRunning() == false soon after. The timer
+    // starts after the blocking connect so a slow handshake is not counted as
+    // "connected but silent".
+    radio_started_ms = millis();
+    radio_active = true;
+    radio_starting = false;
+    radio_paused = false;
+    portal_paused = false;
+    LOG("[RADIO] Stream connected (free heap %u KB)\n",
+                  (unsigned)(ESP.getFreeHeap() / 1024));
+    {
+        char kv[80];
+        snprintf(kv, sizeof(kv), "ev=connected,host=%s", _url_host(radio_url).c_str());
+        telemetry_event(TELEM_RADIO, kv);
+    }
+}
+
+// Runs a queued /api/radio/play after its reply has drained, like _service_pending_play.
+static void _service_pending_radio()
+{
+    if (!radio_pending)
+        return;
+    if ((int32_t)(millis() - radio_pending_at_ms) < 0)
+        return;
+
+    String url = radio_pending_url;
+    radio_pending = false;
+    radio_pending_url = "";
+    _radio_open(url);
+}
+
+// Watches a connected stream: detects a URL that returned a web page, a dropped
+// connection, and a decoder that never started. Deletes the player on failure so
+// the heap goes back to the portal instead of being held by a dead stream.
+static void _radio_poll()
+{
+    if (!radio_active && !radio_starting)
+        return;
+
+    static uint32_t last_ms = 0;
+    uint32_t now = millis();
+    if (now - last_ms < 500)
+        return;
+    last_ms = now;
+
+    if (radio_starting || player == nullptr)
+        return;
+
+    // One line per stream: the decoder's negotiated format, which is what tells
+    // you whether an odd-sounding station is HE-AAC, mono or a low sample rate.
+    if (!radio_running_seen && player->isRunning())
+    {
+        radio_running_seen = true;
+        LOG("[RADIO] decoder running: rate=%u ch=%u bits=%u\n",
+                      (unsigned)player->getSampleRate(),
+                      (unsigned)player->getChannels(),
+                      (unsigned)player->getBitsPerSample());
+    }
+
+    if (radio_eof_seen)
+    {
+        radio_eof_seen = false;
+        radio_active = false;
+        _radio_set_error(radio_title.length() ? radio_title : "stream ended");
+        _release_audio();
+        return;
+    }
+
+    if (radio_paused)
+        return;
+
+    if (player->isRunning())
+        return;
+
+    if (now - radio_started_ms < RADIO_START_TIMEOUT_MS)
+        return;
+
+    radio_active = false;
+    if (radio_title.startsWith("HTTP/"))
+        _radio_set_error("server answered " + radio_title);
+    else if (radio_open_heap_kb < RADIO_DECODE_MIN_HEAP_KB ||
+             ESP.getFreeHeap() / 1024 < RADIO_HTTP_MIN_HEAP_KB)
+        _radio_set_error("no audio — the decoder could not allocate its buffers (" +
+                         String((unsigned)radio_open_heap_kb) + " KB free when the stream opened, ~" +
+                         String((unsigned)RADIO_DECODE_MIN_HEAP_KB) + " KB needed)");
+    else
+        _radio_set_error("no audio — no decodable frames (a web page, or a codec the stream does not announce)");
+    _release_audio();
+}
+
+static bool _radio_toggle_pause()
+{
+    if (!radio_active || player == nullptr)
+        return false;
+    if (!player->pauseResume())
+        return false;
+    radio_paused = !radio_paused;
+    // The lightshow playhead and the standby monitor both read portal_paused.
+    portal_paused = radio_paused;
+    LOG("[RADIO] %s\n", radio_paused ? "Paused" : "Resumed");
+    return true;
+}
+
+static void _json_radio(String &json)
+{
+    json += ",\"radio\":{\"active\":";
+    json += radio_active ? "true" : "false";
+    json += ",\"paused\":";
+    json += radio_paused ? "true" : "false";
+    json += ",\"starting\":";
+    json += (radio_starting || radio_pending) ? "true" : "false";
+    json += ",\"url\":\"" + _json_escape(radio_url) + "\"";
+    json += ",\"station\":\"" + _json_escape(radio_station) + "\"";
+    json += ",\"title\":\"" + _json_escape(radio_title) + "\"";
+    json += ",\"error\":\"" + _json_escape(radio_error) + "\"}";
 }
 
 static void _play_index(int idx)
@@ -522,9 +945,9 @@ static void _play_index(int idx)
     portal_paused = false;
     _log_sd_file(current_track.c_str());
     if (!player->connecttoFS(SD_MMC, current_track.c_str()))
-        Serial.printf("[AUDIO] connecttoFS FAILED for %s\n", current_track.c_str());
+        LOG("[AUDIO] connecttoFS FAILED for %s\n", current_track.c_str());
     player->setVolume(player_volume);
-    Serial.printf("[PORTAL] Playing: %s  (track %u/%u)\n", current_track.c_str(),
+    LOG("[PORTAL] Playing: %s  (track %u/%u)\n", current_track.c_str(),
                   (unsigned)(playlist_index + 1), (unsigned)playlist.size());
     _log_player_state("play_index");
     _sync_lightshow(current_track);
@@ -562,9 +985,10 @@ static void _play_path(const String &path)
     portal_paused = false;
     _log_sd_file(path.c_str());
     if (!player->connecttoFS(SD_MMC, path.c_str()))
-        Serial.printf("[AUDIO] connecttoFS FAILED for %s\n", path.c_str());
+        LOG("[AUDIO] connecttoFS FAILED for %s\n", path.c_str());
+    _telem_media(TELEM_AUDIO, player->isRunning() ? "start" : "error", path);
     player->setVolume(player_volume);
-    Serial.printf("[PORTAL] Playing: %s  (track %u/%u)\n", path.c_str(),
+    LOG("[PORTAL] Playing: %s  (track %u/%u)\n", path.c_str(),
                   (unsigned)(playlist_index + 1), (unsigned)playlist.size());
     _log_player_state("play_path");
     _sync_lightshow(path);
@@ -656,11 +1080,11 @@ static void _sync_lightshow(const String &audio_path)
     String show = _find_lightshow_for(audio_path);
     if (show.length() == 0)
     {
-        Serial.printf("[Lightshow] No .echoes found for %s\n", audio_path.c_str());
+        LOG("[Lightshow] No .echoes found for %s\n", audio_path.c_str());
         lightshow_stop();
         return;
     }
-    Serial.printf("[Lightshow] Attaching %s\n", show.c_str());
+    LOG("[Lightshow] Attaching %s\n", show.c_str());
     if (load_lightshow(show.c_str()))
         lightshow_play();
     else
@@ -694,7 +1118,7 @@ h2{color:#99ddff;font-size:0.8rem;margin-bottom:12px;text-transform:uppercase;le
 .del:hover{background:#cc335518}
 label{color:#aaa;font-size:0.85rem;display:block;margin-bottom:6px}
 input[type=range]{width:100%;accent-color:#88ccee;cursor:pointer}
-input[type=text],input[type=file],select{width:100%;background:#0d0d0d;border:1px solid #333;border-radius:4px;color:#ddd;padding:6px;margin-bottom:8px;font-size:0.85rem}
+input[type=text],input[type=file],input[type=time],input[type=datetime-local],select{width:100%;max-width:100%;background:#0d0d0d;border:1px solid #333;border-radius:4px;color:#ddd;padding:6px;margin-bottom:8px;font-size:0.85rem}
 .stat{font-size:0.82rem;color:#888;line-height:2}
 .empty{color:#444;font-style:italic;font-size:0.85rem}
 b{color:#bbb}
@@ -704,6 +1128,17 @@ b{color:#bbb}
 .ctl .btn{margin-left:0}
 .crumb{font-size:0.85rem;color:#99ddff;word-break:break-all}
 .note{font-size:0.75rem;color:#555;margin-top:6px}
+.clockrow{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.clock{font-size:2.1rem;line-height:1.1;font-weight:600;letter-spacing:.06em;color:#e8f4ff;font-variant-numeric:tabular-nums}
+.clockmeta{font-size:0.75rem;color:#777;margin-top:6px;line-height:1.6;overflow-wrap:anywhere}
+.alarmgrid{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:8px 10px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid #1e1e1e}
+.alarmgrid>*{min-width:0}
+.alarmgrid label{display:block;margin:0;font-size:0.8rem;color:#aaa}
+.alarmgrid input[type=time],.alarmgrid select{margin:0;min-width:0;max-width:100%}
+.switch{display:flex;align-items:center;gap:7px;color:#aaa;font-size:.85rem;margin:0}
+.switch input{width:auto;margin:0;accent-color:#88ccee}
+.note{overflow-wrap:anywhere}
+.tag{font-size:.62rem;color:#cc9a33;border:1px solid #55401c;border-radius:3px;padding:1px 5px;vertical-align:middle;letter-spacing:.03em;text-transform:none;margin-left:4px}
 </style></head>
 <body>
 <h1>&#9670; Echoes of Termina</h1>
@@ -714,9 +1149,62 @@ b{color:#bbb}
 </div>
 
 <div class="card">
+  <h2>Clock &amp; Alarm</h2>
+  <div class="clockrow">
+    <div>
+      <div id="clock" class="clock">--:--:--</div>
+      <div id="clockmeta" class="clockmeta">Time not set</div>
+    </div>
+    <div class="ctl">
+      <button class="btn" id="syncbtn">Sync now</button>
+      <button class="btn" id="manualbtn">Set time</button>
+    </div>
+  </div>
+
+  <div id="manualbox" hidden style="margin-top:10px">
+    <label for="manualtime">Manual date and time (device local time)</label>
+    <input type="datetime-local" id="manualtime" step="1">
+    <div class="ctl">
+      <button class="btn" id="manualsave">Set time</button>
+      <button class="btn" id="manualcancel">Cancel</button>
+    </div>
+  </div>
+
+  <div class="alarmgrid">
+    <label class="switch"><input type="checkbox" id="alarmenabled"><span>Alarm on</span></label>
+    <input type="time" id="alarmtime" value="07:00" aria-label="Alarm time">
+    <label for="alarmsource">Music</label>
+    <select id="alarmsource"><option value="">Loading&hellip;</option></select>
+    <span></span>
+    <div class="ctl"><button class="btn" id="alarmsave">Save alarm</button><button class="btn" id="alarmtest">Test</button></div>
+  </div>
+  <div class="note" id="alarmstatus">Alarm off</div>
+  <div class="note">The alarm plays the selected track on repeat until you press either
+    button. Wi-Fi turns off while it rings; this page comes back when you stop it.
+    The alarm rings in Wi-Fi mode only.</div>
+</div>
+
+<div class="card">
   <h2>Volume</h2>
   <label>Level: <span id="vol-val">100</span>%</label>
   <input type="range" id="vol" min="0" max="100" value="100">
+</div>
+
+<div class="card">
+  <h2>Web Radio <span class="tag">experimental</span></h2>
+  <label for="radio-url">Stream URL</label>
+  <input type="text" id="radio-url" placeholder="http://host:8000/stream.mp3 or .m3u" autocomplete="off" spellcheck="false">
+  <div class="ctl">
+    <button class="btn play" id="radio-play">Play</button>
+    <button class="btn" id="radio-pause">Pause</button>
+    <button class="btn" id="radio-stop">Stop</button>
+  </div>
+  <div id="radio-state" class="note">Idle</div>
+  <div id="radio-favs" style="margin-top:10px"></div>
+  <div class="note" id="radio-hint">Three favorites are stored on the board. Radio keeps
+    Wi-Fi on so this page stays reachable &mdash; a stream, unlike an SD track, cannot
+    drop the radio. Use a direct audio URL: a web page such as
+    lofi.radio or studio.lofigirl.com is not a stream.</div>
 </div>
 
 <div class="card">
@@ -731,6 +1219,24 @@ b{color:#bbb}
     <option value="2">FFT spread</option>
   </select>
   <div class="note">A song's own .echoes lightshow always takes priority. Changes apply from the next Play &mdash; pressing Play drops Wi-Fi so the decoder can get the RAM.</div>
+</div>
+
+<div class="card">
+  <h2>Diagnostics <span class="tag">opt-in</span></h2>
+  <label class="switch"><input type="checkbox" id="logs-enabled"><span>Write logs to the SD card</span></label>
+  <div class="note" id="logs-meta">Loading&hellip;</div>
+  <div class="ctl" style="margin-top:10px">
+    <button class="btn" id="logs-refresh">Refresh</button>
+    <button class="btn del" id="logs-erase">Erase logs</button>
+  </div>
+  <div class="note">One file per day in <b>/Echoes/logs</b>: boot reason, time fixes
+    and device state changes. Off by default &mdash; nothing is written until you
+    enable it. The files are ordinary entries in the SD browser above, so you can
+    download or delete a single day there. Serial timestamps are always on.</div>
+  <div class="note" style="margin-top:8px">This page polls the board from the
+    background, so it will <b>sleep after 10 minutes without a click</b> (5 minutes
+    when no page has been opened). Press either button to wake it; the page
+    reconnects on its own.</div>
 </div>
 
 <div class="card">
@@ -777,6 +1283,189 @@ var curPath='/Echoes';
 // RAM the decoder needs, so polling would only produce failed requests.
 var stopPolling=false;
 
+// ── Clock and alarm ────────────────────────────────────────────────────────
+var clockEpoch=0, clockAt=0, clockTz='America/Sao_Paulo';
+var clockSource='none', clockSynced=false;
+var alarmData=null, alarmLoaded=false, alarmSourcesLoaded=false;
+
+function pad2(n){return (n<10?'0':'')+n;}
+
+function formatClock(epoch){
+  var d=new Date(epoch*1000);
+  try{
+    return new Intl.DateTimeFormat('en-GB',{timeZone:clockTz,hour:'2-digit',
+      minute:'2-digit',second:'2-digit',hour12:false}).format(d);
+  }catch(e){ return d.toLocaleTimeString(); }
+}
+
+function tickClock(){
+  if(!clockEpoch) return;
+  var epoch=clockEpoch + (Date.now()-clockAt)/1000;
+  document.getElementById('clock').textContent=formatClock(epoch);
+  if(alarmData && alarmData.alarm){
+    var el=document.getElementById('alarmstatus');
+    if(!alarmData.alarm.enabled){
+      el.textContent='Alarm off';
+    } else if(alarmData.next_alarm){
+      var secs=Math.max(0,Math.round(alarmData.next_alarm-epoch));
+      var h=Math.floor(secs/3600), m=Math.floor((secs%3600)/60);
+      el.textContent='Next alarm '+(secs<=0?'now':(h>0?'in '+h+'h '+m+'m':'in '+m+'m'));
+    } else {
+      el.textContent='Alarm on - set the clock first';
+    }
+  }
+}
+
+function loadAlarmConfig(d){
+  document.getElementById('alarmenabled').checked=!!d.alarm.enabled;
+  document.getElementById('alarmtime').value=pad2(d.alarm.hour)+':'+pad2(d.alarm.minute);
+  var sel=document.getElementById('alarmsource');
+  var src=d.alarm.source||'';
+  sel.setAttribute('data-current',src);
+  for(var i=0;i<sel.options.length;i++){
+    if(sel.options[i].value===src){ sel.selectedIndex=i; break; }
+  }
+  if(!alarmSourcesLoaded) loadAlarmSources();
+}
+
+function renderClock(d){
+  clockEpoch=Number(d.epoch)||0;
+  clockAt=Date.now();
+  clockTz=d.tz_name||clockTz;
+  clockSource=d.source||'none';
+  clockSynced=!!d.synced;
+
+  var meta;
+  if(d.valid){
+    meta=d.local+' - '+(d.source==='ntp' ? (d.synced?'NTP synced':'NTP stale')
+      : d.source==='manual' ? 'manual time' : 'time set');
+    if(d.last_sync) meta+=' - last sync '+new Date(d.last_sync*1000).toLocaleString();
+  } else {
+    meta='Time not set - use Sync now or Set time';
+  }
+  document.getElementById('clockmeta').textContent=meta;
+
+  alarmData=d;
+  if(!alarmLoaded){ loadAlarmConfig(d); alarmLoaded=true; }
+  tickClock();
+}
+
+function refreshClock(){
+  if(stopPolling) return;
+  fetch('/api/clock').then(function(r){return r.json();}).then(renderClock).catch(function(){
+    document.getElementById('clockmeta').textContent='Clock unavailable';
+  });
+}
+
+function loadAlarmSources(){
+  fetch('/api/alarm/sources').then(function(r){return r.json();}).then(function(d){
+    var sel=document.getElementById('alarmsource');
+    var cur=sel.getAttribute('data-current')||sel.value||'';
+    sel.innerHTML='';
+    var found=false;
+    (d.sources||[]).forEach(function(s){
+      var o=document.createElement('option');
+      o.value=s.path; o.textContent=s.name+' - '+s.dir;
+      sel.appendChild(o);
+      if(s.path===cur) found=true;
+    });
+    if(!d.sources||!d.sources.length){
+      sel.innerHTML='<option value="">No music found - upload a song first</option>';
+    } else if(cur && !found){
+      var o=document.createElement('option');
+      o.value=cur; o.textContent='(missing) '+cur;
+      sel.appendChild(o);
+    }
+    if(cur) sel.value=cur;
+    alarmSourcesLoaded=true;
+  }).catch(function(){
+    document.getElementById('alarmsource').innerHTML='<option value="">Could not list music</option>';
+  });
+}
+
+function saveAlarm(){
+  var parts=(document.getElementById('alarmtime').value||'07:00').split(':');
+  var enabled=document.getElementById('alarmenabled').checked?1:0;
+  var source=document.getElementById('alarmsource').value||'';
+  if(enabled && !source){ alert('Choose a music file first.'); return; }
+  var body='enabled='+enabled+'&hour='+parseInt(parts[0],10)+
+           '&minute='+parseInt(parts[1],10)+'&source='+encodeURIComponent(source);
+  post('/api/alarm',body).then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    return r.json();
+  }).then(function(d){
+    alarmLoaded=false;
+    renderClock(d);
+    loadAlarmSources();
+    document.getElementById('alarmstatus').textContent='Alarm saved';
+    setTimeout(refreshClock,600);
+  }).catch(function(e){ alert('Could not save alarm: '+e.message); });
+}
+
+function testAlarm(){
+  var source=document.getElementById('alarmsource').value||'';
+  if(!source){ alert('Choose a music file first.'); return; }
+  if(!confirm('Play this alarm now? Wi-Fi will drop and the page will go offline.')) return;
+  post('/api/alarm/test','source='+encodeURIComponent(source)).then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    stopPolling=true;
+    document.getElementById('alarmstatus').textContent='Alarm test starting - press a button to stop';
+  }).catch(function(e){ alert('Could not test alarm: '+e.message); });
+}
+
+function syncNow(){
+  document.getElementById('clockmeta').textContent='Requesting NTP...';
+  post('/api/clock/sync','').then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    document.getElementById('clockmeta').textContent='NTP requested - waiting for a fix...';
+    setTimeout(refreshClock,1200);
+    setTimeout(refreshClock,3500);
+    setTimeout(refreshClock,7000);
+  }).catch(function(e){ alert('Sync failed: '+e.message); refreshClock(); });
+}
+
+function showManual(){
+  var s;
+  if(alarmData && alarmData.local){
+    s=alarmData.local.replace(' ','T');
+  } else {
+    var d=new Date(clockEpoch ? clockEpoch*1000 : Date.now());
+    try{
+      s=new Intl.DateTimeFormat('sv-SE',{timeZone:clockTz,year:'numeric',month:'2-digit',
+        day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})
+        .format(d).replace(' ','T');
+    }catch(e){ s=d.toISOString().slice(0,19); }
+  }
+  document.getElementById('manualtime').value=s;
+  document.getElementById('manualbox').hidden=false;
+}
+
+function saveManual(){
+  var v=document.getElementById('manualtime').value;
+  if(!v){ alert('Enter a date and time'); return; }
+  var date=v.slice(0,10).split('-');
+  var time=v.slice(11,19).split(':');
+  var body='year='+parseInt(date[0],10)+'&month='+parseInt(date[1],10)+
+           '&day='+parseInt(date[2],10)+'&hour='+parseInt(time[0],10)+
+           '&minute='+parseInt(time[1],10)+'&second='+parseInt(time[2]||'0',10);
+  post('/api/clock/set',body).then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    return r.json();
+  }).then(function(d){
+    document.getElementById('manualbox').hidden=true;
+    renderClock(d);
+  }).catch(function(e){ alert('Could not set time: '+e.message); });
+}
+
+document.getElementById('syncbtn').addEventListener('click',syncNow);
+document.getElementById('manualbtn').addEventListener('click',showManual);
+document.getElementById('manualcancel').addEventListener('click',function(){
+  document.getElementById('manualbox').hidden=true;
+});
+document.getElementById('manualsave').addEventListener('click',saveManual);
+document.getElementById('alarmsave').addEventListener('click',saveAlarm);
+document.getElementById('alarmtest').addEventListener('click',testAlarm);
+
 function refreshStatus(){
   if(stopPolling)return;
   fetch('/api/status').then(r=>r.json()).then(function(d){
@@ -785,7 +1474,12 @@ function refreshStatus(){
       'SD Card: '+(d.sd?'<span class="ok">Connected</span>':'<span class="err">Not found</span>')+'<br>'+
       'Mode: <b>WiFi</b>';
     var np=document.getElementById('np');
-    if(d.track){
+    var r=d.radio;
+    if(r && r.active){
+      np.innerHTML='<b>'+esc(r.station||base(r.url)||'Web radio')+'</b> '+
+        (r.paused?'<span class="empty">paused</span>':'<span class="ok">streaming</span>')+
+        ' <span class="empty">(web radio)</span>';
+    } else if(d.track){
       np.innerHTML='<b>'+esc(base(d.track))+'</b> '+(d.playing?'<span class="ok">playing</span>':'<span class="empty">paused/stopped</span>');
     } else {
       np.innerHTML='<span class="empty">Stopped</span>';
@@ -899,6 +1593,7 @@ function uploadFiles(files,dir,i){
     document.getElementById('upfile').value='';
     document.getElementById('upfolder').value='';
     loadFiles();
+    loadAlarmSources();   // a newly uploaded song is immediately selectable
     return;
   }
   var fd=new FormData();
@@ -956,9 +1651,166 @@ document.getElementById('anim').addEventListener('change',function(){
   });
 });
 
+// ── Diagnostics logs ───────────────────────────────────────────────────────
+function logsMeta(d){
+  var b=d.bytes||0;
+  var size=b>=1048576?(b/1048576).toFixed(1)+' MB':(b>=1024?Math.round(b/1024)+' KB':b+' B');
+  var s=(d.enabled?'on':'off')+' \u2014 '+d.files+' file(s), '+size;
+  if(d.oldest) s+=', oldest '+d.oldest;
+  if(d.free_kb!==undefined) s+=', '+d.free_kb+' KB free';
+  document.getElementById('logs-meta').textContent=s;
+  document.getElementById('logs-enabled').checked=!!d.enabled;
+}
+function refreshLogs(){
+  fetch('/api/logs').then(function(r){return r.json();}).then(logsMeta).catch(function(){
+    document.getElementById('logs-meta').textContent='Unavailable';
+  });
+}
+document.getElementById('logs-enabled').addEventListener('change',function(){
+  post('/api/logs','enabled='+(this.checked?1:0)).then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    return r.json();
+  }).then(logsMeta).catch(function(e){ alert('Could not change logging: '+e.message); refreshLogs(); });
+});
+document.getElementById('logs-refresh').addEventListener('click',refreshLogs);
+document.getElementById('logs-erase').addEventListener('click',function(){
+  if(!confirm('Delete every file in /Echoes/logs?')) return;
+  post('/api/logs/erase','').then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    return r.json();
+  }).then(function(d){ alert('Freed '+d.freed_kb+' KB'); refreshLogs(); })
+    .catch(function(e){ alert('Erase failed: '+e.message); });
+});
+refreshLogs();
+
+// ── Web radio ──────────────────────────────────────────────────────────────
+var radioFavs=[];
+
+function renderRadioFavs(){
+  var el=document.getElementById('radio-favs');
+  var html='';
+  for(var i=0;i<3;i++){
+    var u=radioFavs[i]||'';
+    var label=u?esc(u.length>52?u.slice(0,50)+'...':u):'<span class="empty">empty</span>';
+    html+='<div class="row"><span class="fname" title="'+esc(u)+'">'+(i+1)+'. '+label+'</span><span>'+
+      (u?'<button class="btn play" data-fav="play" data-slot="'+i+'">Play</button>':'')+
+      '<button class="btn" data-fav="save" data-slot="'+i+'">Save here</button>'+
+      (u?'<button class="btn del" data-fav="clear" data-slot="'+i+'">&times;</button>':'')+
+      '</span></div>';
+  }
+  el.innerHTML=html;
+}
+
+function renderRadio(d){
+  if(d.favorites) radioFavs=d.favorites;
+  var st=document.getElementById('radio-state');
+  if(d.active){
+    var line=d.station?d.station:'Streaming';
+    if(d.title && d.title!==d.station) line+=' - '+d.title;
+    if(d.paused) line+=' (paused)';
+    st.innerHTML='<span class="ok">'+esc(line)+'</span><br><span class="empty">'+esc(d.url)+
+      (d.heap?' &middot; '+Math.round(d.heap/1024)+' KB heap':'')+'</span>'+
+      (d.psram===false?'<br><span class="empty">No PSRAM: the stream buffer is 8 KB, so playback may stutter.</span>':'');
+  } else if(d.starting){
+    st.innerHTML='<span class="empty">Connecting...</span>';
+  } else if(d.error){
+    st.innerHTML='<span class="err">'+esc(d.error)+'</span>';
+  } else if(d.url){
+    st.innerHTML='<span class="empty">Stopped - '+esc(d.url)+'</span>';
+  } else {
+    st.innerHTML='<span class="empty">Idle</span>';
+  }
+  document.getElementById('radio-pause').textContent=d.paused?'Resume':'Pause';
+  document.getElementById('radio-play').disabled=!!d.starting;
+  renderRadioFavs();
+}
+
+function refreshRadio(){
+  if(stopPolling) return;
+  fetch('/api/radio').then(r=>r.json()).then(renderRadio).catch(function(){});
+}
+
+function radioPlay(url){
+  if(!url) url=document.getElementById('radio-url').value.trim();
+  if(!url){ alert('Enter a stream URL first.'); return; }
+  document.getElementById('radio-state').innerHTML='<span class="empty">Connecting...</span>';
+  document.getElementById('radio-play').disabled=true;
+  post('/api/radio/play','url='+encodeURIComponent(url)).then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    document.getElementById('radio-url').value=url;
+    setTimeout(refreshRadio,1200);
+    setTimeout(refreshRadio,3500);
+  }).catch(function(e){
+    document.getElementById('radio-play').disabled=false;
+    document.getElementById('radio-state').innerHTML='<span class="err">'+esc(e.message)+'</span>';
+  });
+}
+
+function radioPause(){
+  post('/api/radio/pause','').then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    refreshRadio();
+  }).catch(function(e){ alert('Pause failed: '+e.message); });
+}
+
+function radioStop(){
+  post('/api/radio/stop','').then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    refreshRadio();
+  }).catch(function(e){ alert('Stop failed: '+e.message); });
+}
+
+function radioSave(slot){
+  var u=document.getElementById('radio-url').value.trim();
+  if(!u){ alert('Type a URL in the field first.'); return; }
+  post('/api/radio/favorite','slot='+slot+'&url='+encodeURIComponent(u)).then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    return r.json();
+  }).then(function(){ refreshRadio(); })
+    .catch(function(e){ alert('Could not save: '+e.message); });
+}
+
+function radioClear(slot){
+  post('/api/radio/favorite','slot='+slot+'&url=').then(function(r){
+    if(r.ok) refreshRadio();
+    else r.text().then(function(t){alert('Could not clear: '+t);});
+  });
+}
+
+document.getElementById('radio-play').addEventListener('click',function(){radioPlay();});
+document.getElementById('radio-pause').addEventListener('click',radioPause);
+document.getElementById('radio-stop').addEventListener('click',radioStop);
+
+document.getElementById('radio-favs').addEventListener('click',function(e){
+  var t=e.target;
+  if(!t.getAttribute) return;
+  var act=t.getAttribute('data-fav');
+  if(!act) return;
+  var slot=parseInt(t.getAttribute('data-slot'),10);
+  if(act==='play'){
+    var u=radioFavs[slot]||'';
+    if(u){ document.getElementById('radio-url').value=u; radioPlay(u); }
+  } else if(act==='save'){ radioSave(slot); }
+  else if(act==='clear'){ radioClear(slot); }
+});
+
 loadFiles();
 refreshStatus();
+refreshClock();
+refreshRadio();
 setInterval(refreshStatus,3000);
+setInterval(tickClock,1000);
+setInterval(refreshClock,5000);
+setInterval(refreshRadio,5000);
+// Playback (and the alarm) take the radio down. While the page is in that
+// offline state, probe cheaply: the first successful status means the board is
+// back and the console can resume by itself instead of needing a reload.
+setInterval(function(){
+  if(!stopPolling) return;
+  fetch('/api/status').then(function(r){
+    if(r.ok){ stopPolling=false; refreshStatus(); refreshClock(); }
+  }).catch(function(){});
+},5000);
 </script>
 </body></html>
 )rawliteral";
@@ -969,11 +1821,34 @@ setInterval(refreshStatus,3000);
 
 static void _portal_root()
 {
-    portal_server.send(200, "text/html", PORTAL_HTML);
+    power_saving_note_page();
+
+    // The page is served straight from .rodata: send_P() runs strlen_P, sets
+    // Content-Length and writes the flash array without building a String (see
+    // docs/webradio-memory-review.md §5.6). Measured 92 -> 90 KB free around the
+    // call, all of it lwIP TX buffers, none of it a copy.
+    portal_server.send_P(200, "text/html", PORTAL_HTML);
 }
 
 static void _portal_status()
 {
+    // The page's own 3 s timer. It proves a console exists (longer quiet window)
+    // but is not user activity — see power_saving.h.
+    power_saving_note_poll();
+
+    // Name the client every five minutes at most, so an unexpected poller (a
+    // forgotten tab on another device) can be identified from the serial log.
+    {
+        static uint32_t last_client_log = 0;
+        uint32_t uptime_ms = millis();
+        if (uptime_ms - last_client_log > 300000)
+        {
+            last_client_log = uptime_ms;
+            LOG("[HTTP] /api/status from %s\n",
+                portal_server.client().remoteIP().toString().c_str());
+        }
+    }
+
     bool running = (player != nullptr) && player->isRunning();
     uint32_t pos = 0, dur = 0;
     if (player != nullptr)
@@ -996,12 +1871,155 @@ static void _portal_status()
                   ",\"leds\":" + String((unsigned)majora_led_count) +
                   ",\"anim\":" + String((unsigned)led_anim_mode_get()) +
                   ",\"cap\":" + String((unsigned)led_brightness_ceiling()) +
-                  ",\"ma\":" + String((unsigned)led_worst_case_ma()) + "}";
+                  ",\"ma\":" + String((unsigned)led_worst_case_ma()) +
+                  // Diagnostics flag only. The card's numbers (files, KB, free
+                  // space) come from /api/logs on demand: walking the directory
+                  // on every one-second status poll would be silly.
+                  ",\"logs\":{\"enabled\":" + String(telemetry_is_enabled() ? "true" : "false") + "}";
+    _json_radio(json);
+    json += "}";
+    portal_server.send(200, "application/json", json);
+}
+
+// ---------------------------------------------------------------------------
+// Web radio handlers
+// ---------------------------------------------------------------------------
+
+static void _portal_radio()
+{
+    // Polled by the page every 5 s: not activity.
+    power_saving_note_poll();
+    _radio_load_favorites();
+
+    String json = "{\"active\":";
+    json += radio_active ? "true" : "false";
+    json += ",\"paused\":";
+    json += radio_paused ? "true" : "false";
+    json += ",\"starting\":";
+    json += (radio_starting || radio_pending) ? "true" : "false";
+    json += ",\"url\":\"" + _json_escape(radio_url) + "\"";
+    json += ",\"station\":\"" + _json_escape(radio_station) + "\"";
+    json += ",\"title\":\"" + _json_escape(radio_title) + "\"";
+    json += ",\"error\":\"" + _json_escape(radio_error) + "\"";
+    json += ",\"heap\":" + String(ESP.getFreeHeap());
+    json += ",\"psram\":" + String(ESP.getPsramSize() > 0 ? "true" : "false");
+    json += ",\"favorites\":[";
+    for (uint8_t i = 0; i < RADIO_FAVORITE_COUNT; i++)
+    {
+        if (i)
+            json += ",";
+        json += "\"" + _json_escape(radio_favorites[i]) + "\"";
+    }
+    json += "]}";
+    portal_server.send(200, "application/json", json);
+}
+
+static void _portal_radio_play()
+{
+    power_saving_note_http();
+    if (WiFi.status() != WL_CONNECTED)
+    {
+        portal_server.send(409, "text/plain", "Wi-Fi is down");
+        return;
+    }
+
+    String url = portal_server.arg("url");
+    url.trim();
+    if (url.length() == 0)
+    {
+        portal_server.send(400, "text/plain", "url required");
+        return;
+    }
+    if (url.length() > RADIO_URL_MAX_LEN)
+    {
+        portal_server.send(400, "text/plain", "url too long");
+        return;
+    }
+    if (!_radio_url_valid(url))
+    {
+        portal_server.send(400, "text/plain", "url must start with http:// or https://");
+        return;
+    }
+
+    radio_error = "";
+    radio_pending = true;
+    radio_pending_url = url;
+    radio_pending_at_ms = millis() + RADIO_PENDING_DELAY_MS;
+
+    {
+        char kv[80];
+        snprintf(kv, sizeof(kv), "ev=start,host=%s", _url_host(url).c_str());
+        telemetry_event(TELEM_RADIO, kv);
+    }
+
+    String json = "{\"queued\":true,\"url\":\"" + _json_escape(url) + "\"}";
+    portal_server.send(202, "application/json", json);
+}
+
+static void _portal_radio_pause()
+{
+    power_saving_note_http();
+    if (!radio_active)
+    {
+        portal_server.send(409, "text/plain", "no stream loaded");
+        return;
+    }
+    if (!_radio_toggle_pause())
+    {
+        portal_server.send(409, "text/plain", "the stream cannot be paused yet");
+        return;
+    }
+    portal_server.send(200, "application/json",
+                       String("{\"paused\":") + (radio_paused ? "true" : "false") + "}");
+}
+
+static void _portal_radio_stop()
+{
+    power_saving_note_http();
+    _radio_stop();
+    portal_server.send(200, "application/json", "{\"active\":false}");
+}
+
+static void _portal_radio_favorite()
+{
+    power_saving_note_http();
+    _radio_load_favorites();
+
+    if (!portal_server.hasArg("slot"))
+    {
+        portal_server.send(400, "text/plain", "slot required");
+        return;
+    }
+    int slot = portal_server.arg("slot").toInt();
+    if (slot < 0 || slot >= RADIO_FAVORITE_COUNT)
+    {
+        portal_server.send(400, "text/plain", "slot must be 0..2");
+        return;
+    }
+
+    String url = portal_server.arg("url");
+    url.trim();
+    if (url.length() > RADIO_URL_MAX_LEN)
+    {
+        portal_server.send(400, "text/plain", "url too long");
+        return;
+    }
+    if (url.length() > 0 && !_radio_url_valid(url))
+    {
+        portal_server.send(400, "text/plain", "url must start with http:// or https://");
+        return;
+    }
+
+    radio_favorites[slot] = url;
+    _radio_save_favorite((uint8_t)slot);
+
+    String json = "{\"slot\":" + String(slot) + ",\"url\":\"" + _json_escape(url) + "\"}";
     portal_server.send(200, "application/json", json);
 }
 
 static void _portal_files()
 {
+    power_saving_note_http();
     String path = portal_server.hasArg("path") ? portal_server.arg("path") : String("/Echoes");
     if (!_valid_echoes_path(path))
     {
@@ -1058,6 +2076,7 @@ static void _portal_files()
 // response, short enough to feel immediate.
 static void _portal_play()
 {
+    power_saving_note_http();
     if (!portal_server.hasArg("path"))
     {
         portal_server.send(400, "text/plain", "Missing path");
@@ -1074,8 +2093,8 @@ static void _portal_play()
     pending_play_at_ms = millis() + PENDING_PLAY_DELAY_MS;
 
     portal_server.send(200, "text/plain",
-                       "Starting playback - Wi-Fi will drop so the decoder can claim the RAM");
-    Serial.printf("[PORTAL] /api/play queued: %s (dropping Wi-Fi in %d ms)\n",
+                       "Starting playback - handing over to the card player");
+    LOG("[PORTAL] /api/play queued: %s (handing over in %d ms)\n",
                   path.c_str(), PENDING_PLAY_DELAY_MS);
 }
 
@@ -1092,6 +2111,15 @@ static const char PORTAL_IDLE_MSG[] =
 
 static void _portal_stop()
 {
+    power_saving_note_http();
+    // A stream is stopped by the radio path, which owns its decoder and the
+    // heap release; stopSong() alone would leave the TCP client allocated.
+    if (radio_active || radio_starting || radio_pending)
+    {
+        _radio_stop();
+        portal_server.send(200, "text/plain", "OK");
+        return;
+    }
     if (player != nullptr)
         player->stopSong();
     current_track = "";
@@ -1127,6 +2155,17 @@ static void _audio_resume()
 
 static void _portal_pause()
 {
+    power_saving_note_http();
+    // Streams use pauseResume() in place. The SD path below re-seeks to a byte
+    // offset, which is meaningless for a live stream.
+    if (radio_active)
+    {
+        if (_radio_toggle_pause())
+            portal_server.send(200, "text/plain", "OK");
+        else
+            portal_server.send(409, "text/plain", "the stream cannot be paused yet");
+        return;
+    }
     if (!_playback_live())
     {
         portal_server.send(409, "text/plain", PORTAL_IDLE_MSG);
@@ -1162,6 +2201,12 @@ static void _portal_pause()
 
 static void _portal_next()
 {
+    power_saving_note_http();
+    if (radio_active)
+    {
+        portal_server.send(409, "text/plain", "a live stream has no next track");
+        return;
+    }
     if (!_playback_live())
     {
         portal_server.send(409, "text/plain", PORTAL_IDLE_MSG);
@@ -1173,6 +2218,12 @@ static void _portal_next()
 
 static void _portal_prev()
 {
+    power_saving_note_http();
+    if (radio_active)
+    {
+        portal_server.send(409, "text/plain", "a live stream has no previous track");
+        return;
+    }
     if (!_playback_live())
     {
         portal_server.send(409, "text/plain", PORTAL_IDLE_MSG);
@@ -1184,6 +2235,7 @@ static void _portal_prev()
 
 static void _portal_volume()
 {
+    power_saving_note_http();
     if (!portal_server.hasArg("v"))
     {
         portal_server.send(400, "text/plain", "Missing v");
@@ -1197,7 +2249,7 @@ static void _portal_volume()
     // Same writer the button ramp uses, so a slider move and a button hold can
     // never leave two different ideas of the current level behind.
     _set_volume_percent((uint8_t)v);
-    Serial.printf("[PORTAL] Volume set to %d%%\n", v);
+    LOG("[PORTAL] Volume set to %d%%\n", v);
     portal_server.send(200, "text/plain", "OK");
 }
 
@@ -1210,6 +2262,7 @@ static void _portal_volume()
 // A change made here therefore takes effect from the NEXT Play.
 static void _portal_leds()
 {
+    power_saving_note_http();
     bool changed = false;
 
     if (portal_server.hasArg("count"))
@@ -1220,6 +2273,11 @@ static void _portal_leds()
             portal_server.send(400, "text/plain", "count must be 1..200");
             return;
         }
+        // The show buffer is sized by the LED count now, so a running show has to
+        // end before the strip is resized; it would otherwise draw into a buffer
+        // sized for the old count.
+        if (is_lightshow_playing())
+            lightshow_stop();
         set_led_count((uint16_t)n);
         changed = true;
     }
@@ -1242,15 +2300,44 @@ static void _portal_leds()
         return;
     }
 
-    Serial.printf("[PORTAL] LEDs: count=%u anim=%s ceiling=%u/255 (~%u mA)\n",
+    LOG("[PORTAL] LEDs: count=%u anim=%s ceiling=%u/255 (~%u mA)\n",
                   (unsigned)majora_led_count, led_anim_mode_name(),
                   (unsigned)led_brightness_ceiling(),
                   (unsigned)led_worst_case_ma());
     portal_server.send(200, "text/plain", "OK");
 }
 
+// ---------------------------------------------------------------------------
+// Diagnostics logs (/api/logs)
+// ---------------------------------------------------------------------------
+// The feature itself lives in services/telemetry.h. This endpoint is the whole
+// console surface: read the summary, toggle the flag, erase the folder. The
+// files are ordinary entries under /Echoes, so browsing, downloading and
+// deleting a single day are the media browser's job.
+
+static void _portal_logs()
+{
+    power_saving_note_http();
+    if (portal_server.hasArg("enabled"))
+    {
+        String v = portal_server.arg("enabled");
+        bool on = (v == "1" || v.equalsIgnoreCase("true") || v.equalsIgnoreCase("on"));
+        telemetry_set_enabled(on);
+    }
+    portal_server.send(200, "application/json", telemetry_status_json());
+}
+
+static void _portal_logs_erase()
+{
+    power_saving_note_http();
+    uint32_t freed = telemetry_erase_all();
+    String json = "{\"freed_kb\":" + String((unsigned long)(freed / 1024UL)) + "}";
+    portal_server.send(200, "application/json", json);
+}
+
 static void _portal_delete()
 {
+    power_saving_note_http();
     if (!portal_server.hasArg("path"))
     {
         portal_server.send(400, "text/plain", "Missing path");
@@ -1270,7 +2357,7 @@ static void _portal_delete()
                 player->stopSong();
             current_track = "";
         }
-        Serial.printf("[PORTAL] Deleted: %s\n", path.c_str());
+        LOG("[PORTAL] Deleted: %s\n", path.c_str());
         portal_server.send(200, "text/plain", "OK");
     }
     else
@@ -1281,6 +2368,7 @@ static void _portal_delete()
 
 static void _portal_rmdir()
 {
+    power_saving_note_http();
     if (!portal_server.hasArg("path"))
     {
         portal_server.send(400, "text/plain", "Missing path");
@@ -1294,7 +2382,7 @@ static void _portal_rmdir()
     }
     if (SD_MMC.rmdir(path.c_str()))
     {
-        Serial.printf("[PORTAL] Removed dir: %s\n", path.c_str());
+        LOG("[PORTAL] Removed dir: %s\n", path.c_str());
         portal_server.send(200, "text/plain", "OK");
     }
     else
@@ -1305,6 +2393,7 @@ static void _portal_rmdir()
 
 static void _portal_mkdir()
 {
+    power_saving_note_http();
     if (!portal_server.hasArg("path"))
     {
         portal_server.send(400, "text/plain", "Missing path");
@@ -1318,7 +2407,7 @@ static void _portal_mkdir()
     }
     if (SD_MMC.mkdir(path.c_str()))
     {
-        Serial.printf("[PORTAL] Created dir: %s\n", path.c_str());
+        LOG("[PORTAL] Created dir: %s\n", path.c_str());
         portal_server.send(200, "text/plain", "OK");
     }
     else
@@ -1329,6 +2418,7 @@ static void _portal_mkdir()
 
 static void _portal_rename()
 {
+    power_saving_note_http();
     if (!portal_server.hasArg("from") || !portal_server.hasArg("to"))
     {
         portal_server.send(400, "text/plain", "Missing from/to");
@@ -1345,7 +2435,7 @@ static void _portal_rename()
     {
         if (current_track == from)
             current_track = to;
-        Serial.printf("[PORTAL] Renamed %s -> %s\n", from.c_str(), to.c_str());
+        LOG("[PORTAL] Renamed %s -> %s\n", from.c_str(), to.c_str());
         portal_server.send(200, "text/plain", "OK");
     }
     else
@@ -1356,6 +2446,7 @@ static void _portal_rename()
 
 static void _portal_download()
 {
+    power_saving_note_http();
     if (!portal_server.hasArg("path"))
     {
         portal_server.send(400, "text/plain", "Missing path");
@@ -1377,7 +2468,7 @@ static void _portal_download()
         return;
     }
 
-    Serial.printf("[PORTAL] Download: %s (%u bytes)\n", path.c_str(), (unsigned)file.size());
+    LOG("[PORTAL] Download: %s (%u bytes)\n", path.c_str(), (unsigned)file.size());
 
     portal_server.sendHeader("Content-Disposition", "attachment; filename=\"" + _base_name(path) + "\"");
     portal_server.setContentLength(file.size());
@@ -1406,6 +2497,7 @@ static bool _upload_file_open = false;
 
 static void _portal_upload_handler()
 {
+    power_saving_note_http();
     HTTPUpload &upload = portal_server.upload();
 
     if (upload.status == UPLOAD_FILE_START)
@@ -1443,7 +2535,7 @@ static void _portal_upload_handler()
         _upload_file = SD_MMC.open(_upload_path.c_str(), FILE_WRITE);
         _upload_file_open = (bool)_upload_file;
         if (!_upload_file)
-            Serial.printf("[PORTAL] Upload open failed: %s\n", _upload_path.c_str());
+            LOG("[PORTAL] Upload open failed: %s\n", _upload_path.c_str());
     }
     else if (upload.status == UPLOAD_FILE_WRITE)
     {
@@ -1456,13 +2548,14 @@ static void _portal_upload_handler()
         if (_upload_file)
         {
             _upload_file.close();
-            Serial.printf("[PORTAL] Uploaded: %s (%u bytes)\n", _upload_path.c_str(), (unsigned)upload.totalSize);
+            LOG("[PORTAL] Uploaded: %s (%u bytes)\n", _upload_path.c_str(), (unsigned)upload.totalSize);
         }
     }
 }
 
 static void _portal_upload_done()
 {
+    power_saving_note_http();
     // _upload_file_open remembers whether the target file was opened at START
     // (File::operator bool() is false after it is closed at END). A failed
     // open means the folder is missing or the SD rejected the write — report
@@ -1491,15 +2584,17 @@ static size_t _stage_bytes = 0;
 
 static void _portal_stage_fw_handler()
 {
+    power_saving_note_http();
     HTTPUpload &upload = portal_server.upload();
 
+#if ECHOES_OTA
     if (upload.status == UPLOAD_FILE_START)
     {
         _stage_bytes = 0;
         if (_stage_file)
             _stage_file.close();
         _stage_file = SD_MMC.open("/firmware.bin", FILE_WRITE);
-        Serial.printf("[PORTAL] Staging firmware to /firmware.bin (%s)\n",
+        LOG("[PORTAL] Staging firmware to /firmware.bin (%s)\n",
                       _stage_file ? "open" : "OPEN FAILED");
     }
     else if (upload.status == UPLOAD_FILE_WRITE)
@@ -1516,41 +2611,900 @@ static void _portal_stage_fw_handler()
         if (_stage_file)
         {
             _stage_file.close();
-            Serial.printf("[PORTAL] Firmware staged: %u bytes\n", (unsigned)_stage_bytes);
+            LOG("[PORTAL] Firmware staged: %u bytes\n", (unsigned)_stage_bytes);
         }
     }
+#else
+    // 4 MB build (-DECHOES_NO_OTA=1): no inactive slot exists, so don't write a
+    // 2 MB image onto the card that could never be applied. The chunks are
+    // drained (the handler still runs) and the refusal is sent in ..._done().
+    if (upload.status == UPLOAD_FILE_START)
+        LOG("%s\n", "[PORTAL] Firmware staging refused — 4 MB build has no OTA slot");
+#endif // ECHOES_OTA
 }
 
 static void _portal_stage_fw_done()
 {
+    power_saving_note_http();
+#if ECHOES_OTA
     // A truncated image is worse than none: updatefromSD() would flash it and the
     // board would reboot into something broken. An ESP32 app image here is ~2 MB,
     // so anything under 256 KB is a failed upload — delete it, do not leave a trap.
     if (_stage_bytes < 262144)
     {
         SD_MMC.remove("/firmware.bin");
-        Serial.printf("[PORTAL] Rejected staged firmware: %u bytes (removed)\n",
+        LOG("[PORTAL] Rejected staged firmware: %u bytes (removed)\n",
                       (unsigned)_stage_bytes);
+        char kv[64];
+        snprintf(kv, sizeof(kv), "ev=rejected,why=too_small,bytes=%lu",
+                 (unsigned long)_stage_bytes);
+        telemetry_event(TELEM_FW, kv);
         portal_server.send(400, "text/plain",
                            "Upload too small (" + String((unsigned)_stage_bytes) +
                            " bytes) - removed. Expected a ~2 MB firmware image.");
         return;
     }
 
+    // Flush now: the next thing the user does is usually POST /api/reboot, and a
+    // queued event would be lost by the restart.
+    char kv[64];
+    snprintf(kv, sizeof(kv), "ev=staged,build=%d,bytes=%lu",
+             FIRMWARE_BUILD, (unsigned long)_stage_bytes);
+    telemetry_event(TELEM_FW, kv);
+    telemetry_flush_now();
+
     portal_server.send(200, "text/plain",
                        "Staged " + String((unsigned)_stage_bytes) +
                        " bytes at /firmware.bin - POST /api/reboot to apply");
+#else
+    telemetry_event(TELEM_FW, "ev=refused,why=no_ota_slot");
+    telemetry_flush_now();
+    portal_server.send(501, "text/plain",
+                       "This build has one app partition (4 MB flash) and no OTA slot. "
+                       "Flash over UART instead — see docs/four-mb-n4.md.");
+#endif // ECHOES_OTA
 }
 
 // Restarts the board. Paired with staging above: updatefromSD() only runs during
 // setup(), so a staged image needs a reboot before it takes effect.
 static void _portal_reboot()
 {
-    Serial.println("[PORTAL] Reboot requested");
+    power_saving_note_http();
+    LOG("%s\n", "[PORTAL] Reboot requested");
+#if ECHOES_OTA
     portal_server.send(200, "text/plain",
                        "Rebooting - updatefromSD() will apply /firmware.bin if it is staged");
+#else
+    portal_server.send(200, "text/plain",
+                       "Rebooting - this 4 MB build has no OTA slot, so /firmware.bin is ignored");
+#endif
     delay(750); // let the reply drain; the reset is about to kill the radio
     ESP.restart();
+}
+
+// ---------------------------------------------------------------------------
+// Clock and alarm
+// ---------------------------------------------------------------------------
+//
+// Time is kept in the ESP32's system clock (UTC epoch) and displayed through the
+// compile-time TZ. It is set from one of two sources:
+//   • NTP on every Wi-Fi association, then once a day while associated;
+//   • manual time from the console, persisted so a reboot without Wi-Fi still
+//     has a usable clock (stale by the downtime — the console labels it).
+//
+// The alarm is a single daily HH:MM with one audio file. It plays through the
+// same standalone path as POST /api/play, so it takes the radio down; pressing
+// either button stops it and silently ignores button events for two seconds.
+
+enum ClockSource : uint8_t
+{
+    CLOCK_NONE = 0,
+    CLOCK_MANUAL = 1,
+    CLOCK_NTP = 2
+};
+
+static ClockSource clock_source = CLOCK_NONE;
+static bool clock_synced = false;             // true only after a live NTP fix
+static long clock_last_jump_s = 0;            // correction the last fix applied
+static uint32_t clock_last_sync_epoch = 0;    // wall-clock epoch of the last fix
+static bool clock_ntp_pending = false;
+static uint32_t clock_ntp_requested_ms = 0;
+static uint32_t clock_last_attempt_ms = 0;
+static volatile bool clock_ntp_flag = false;
+static bool clock_wifi_was_connected = false;
+
+static bool alarm_enabled = false;
+static uint8_t alarm_hour = 7;
+static uint8_t alarm_minute = 0;
+static String alarm_source = "";
+static uint32_t alarm_last_minute = 0;        // epoch/60 of the last trigger
+static bool alarm_ringing = false;
+static uint32_t alarm_guard_until_ms = 0;     // suppress events after exit
+static uint8_t alarm_saved_volume = 0;
+static bool alarm_volume_boosted = false;
+
+static bool _clock_epoch_valid(time_t t)
+{
+    // Anything before 2020 is the unset RTC (or a bad manual value).
+    return t > 1577836800;
+}
+
+static void _clock_ntp_cb(struct timeval *tv)
+{
+    (void)tv;
+    clock_ntp_flag = true;
+}
+
+static void _clock_set_tz()
+{
+    setenv("TZ", ECHOES_TZ, 1);
+    tzset();
+}
+
+static const char *_clock_source_name()
+{
+    switch (clock_source)
+    {
+    case CLOCK_NTP: return "ntp";
+    case CLOCK_MANUAL: return "manual";
+    default: return "none";
+    }
+}
+
+static void _clock_store()
+{
+    time_t now = time(nullptr);
+    internal_storage.begin("clock", false);
+    internal_storage.putULong("epoch", _clock_epoch_valid(now) ? (uint32_t)now : 0);
+    internal_storage.putUChar("source", (uint8_t)clock_source);
+    internal_storage.putULong("last_sync", clock_last_sync_epoch);
+    internal_storage.end();
+}
+
+// Applies the persisted epoch when it is actually better than what the running
+// clock already has. Returns true when the stored value was applied.
+//
+// Why not always restore: a software reset (mode switch, OTA) does NOT clear the
+// system clock — the new image starts with the previous session's time, which can
+// be minutes newer than the last epoch written to NVS (written only on an NTP fix
+// or a manual set). Restoring the older value moves time BACKWARDS: the boot log
+// jumps back, and the telemetry boot record's downtime comes out negative. The
+// captured 2026-11-25 log shows exactly that: boot printed 22:10:01, the restore
+// forced it to 22:08:18, and NTP then jumped +121 s.
+static bool _clock_load()
+{
+    clock_source = CLOCK_NONE;
+    clock_synced = false;
+    clock_last_sync_epoch = 0;
+
+    internal_storage.begin("clock", false);
+    uint32_t epoch = internal_storage.getULong("epoch", 0);
+    uint8_t source = internal_storage.getUChar("source", 0);
+    uint32_t last = internal_storage.getULong("last_sync", 0);
+    internal_storage.end();
+
+    if (!_clock_epoch_valid((time_t)epoch))
+        return false;
+
+    // A stored NTP fix is useful time, but it is not a live sync; the console
+    // says "NTP (stale)" until the network fixes it again.
+    clock_source = (source == CLOCK_NTP) ? CLOCK_NTP : CLOCK_MANUAL;
+    clock_last_sync_epoch = last;
+
+    time_t current = time(nullptr);
+    if (_clock_epoch_valid(current) && (time_t)epoch <= current)
+        return false; // the running clock is already newer; keep it
+
+    struct timeval tv;
+    tv.tv_sec = (time_t)epoch;
+    tv.tv_usec = 0;
+    settimeofday(&tv, nullptr);
+    return true;
+}
+
+void clock_begin()
+{
+    _clock_set_tz();
+    bool restored = _clock_load();
+    // Either way this is last-known time, NOT verified time: it is stale by the
+    // powered-off interval until clock_poll() sees a live NTP fix. Every stamp
+    // printed in between is shifted by that amount, so the line says so — the
+    // serial log is the only place a reader can notice before the fix arrives.
+    if (restored)
+        LOG("[CLOCK] restored, %s (stale until a live fix)\n", _clock_source_name());
+    else if (_clock_epoch_valid(time(nullptr)))
+        LOG("[CLOCK] kept the running clock, %s (unverified until a live fix)\n", _clock_source_name());
+    else
+        LOG("[CLOCK] not set, no time source\n");
+}
+
+static bool _alarm_source_ok(const String &path)
+{
+    if (path.length() == 0)
+        return false;
+    if (!path.startsWith("/Echoes/") || path.indexOf("..") >= 0)
+        return false;
+    return _is_playable(_base_name(path));
+}
+
+static void _alarm_store()
+{
+    internal_storage.begin("alarm", false);
+    internal_storage.putBool("enabled", alarm_enabled);
+    internal_storage.putUChar("hour", alarm_hour);
+    internal_storage.putUChar("minute", alarm_minute);
+    internal_storage.putString("source", alarm_source);
+    internal_storage.putULong("last", alarm_last_minute);
+    internal_storage.end();
+}
+
+void alarm_begin()
+{
+    // Open read-write so a blank device does not print
+    // "nvs_open failed: NOT_FOUND" for the not-yet-created namespace.
+    internal_storage.begin("alarm", false);
+    alarm_enabled = internal_storage.getBool("enabled", false);
+    alarm_hour = internal_storage.getUChar("hour", 7);
+    alarm_minute = internal_storage.getUChar("minute", 0);
+    alarm_source = internal_storage.getString("source", "");
+    alarm_last_minute = internal_storage.getULong("last", 0);
+    internal_storage.end();
+
+    if (alarm_hour > 23) alarm_hour = 7;
+    if (alarm_minute > 59) alarm_minute = 0;
+    LOG("[ALARM] %s at %02u:%02u, source=%s\n",
+        alarm_enabled ? "enabled" : "disabled",
+        (unsigned)alarm_hour, (unsigned)alarm_minute,
+        alarm_source.length() ? alarm_source.c_str() : "(none)");
+}
+
+static bool _alarm_find_first_playable(const String &dir, int depth, String &out)
+{
+    if (depth > 4 || out.length() > 0)
+        return out.length() > 0;
+
+    File d = SD_MMC.open(dir.c_str());
+    if (!d || !d.isDirectory())
+        return false;
+
+    File f = d.openNextFile();
+    while (f)
+    {
+        String path = String(f.path());
+        String name = _base_name(path);
+        if (name.length() == 0)
+        {
+            f = d.openNextFile();
+            continue;
+        }
+        if (f.isDirectory())
+        {
+            // The diagnostics folder is never a music library: an audio file
+            // dropped in /Echoes/logs must not become the alarm source.
+            if (name == "logs")
+            {
+                f = d.openNextFile();
+                continue;
+            }
+            if (name[0] != '.' && _alarm_find_first_playable(path, depth + 1, out))
+                break;
+        }
+        else if (_is_playable(name))
+        {
+            out = path;
+            break;
+        }
+        f = d.openNextFile();
+    }
+    d.close();
+    return out.length() > 0;
+}
+
+// The selected file, or a sensible fallback if it was deleted from the card.
+static bool _alarm_pick_source(String &out)
+{
+    out = "";
+    if (_alarm_source_ok(alarm_source) && SD_MMC.exists(alarm_source.c_str()))
+    {
+        out = alarm_source;
+        return true;
+    }
+
+    // The chosen file is gone. Find something playable rather than ringing
+    // silently; the log records why.
+    LOG("[ALARM] Source missing (%s) — falling back\n",
+                  alarm_source.length() ? alarm_source.c_str() : "(none)");
+    if (_alarm_find_first_playable("/Echoes/Music", 0, out))
+        return true;
+    if (_alarm_find_first_playable("/Echoes/Lightshows", 0, out))
+        return true;
+    return false;
+}
+
+static uint32_t _clock_next_alarm_epoch()
+{
+    if (!alarm_enabled)
+        return 0;
+    time_t now = time(nullptr);
+    if (!_clock_epoch_valid(now))
+        return 0;
+
+    struct tm t;
+    localtime_r(&now, &t);
+    t.tm_hour = alarm_hour;
+    t.tm_min = alarm_minute;
+    t.tm_sec = 0;
+    t.tm_isdst = -1;
+    time_t next = mktime(&t);
+    if (next <= now)
+    {
+        t.tm_mday += 1;
+        next = mktime(&t);
+    }
+    return next > 0 ? (uint32_t)next : 0;
+}
+
+static String _clock_json()
+{
+    time_t now = time(nullptr);
+    bool valid = _clock_epoch_valid(now);
+
+    char local[32] = "";
+    char date[16] = "";
+    char time_only[16] = "";
+    if (valid)
+    {
+        struct tm t;
+        localtime_r(&now, &t);
+        // NOT strftime(): newlib's __strftime is ~2.8 KB of IRAM, and the 8 MB
+        // build links ~2.8 KB past the IRAM limit because of it. These three
+        // fixed layouts do not need a locale-aware formatter.
+        snprintf(local, sizeof(local), "%04d-%02d-%02d %02d:%02d:%02d",
+                 t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+                 t.tm_hour, t.tm_min, t.tm_sec);
+        snprintf(date, sizeof(date), "%04d-%02d-%02d",
+                 t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+        snprintf(time_only, sizeof(time_only), "%02d:%02d:%02d",
+                 t.tm_hour, t.tm_min, t.tm_sec);
+    }
+
+    String json;
+    json.reserve(640);
+    json += "{\"epoch\":" + String(valid ? (uint32_t)now : 0);
+    json += ",\"valid\":" + String(valid ? "true" : "false");
+    json += ",\"local\":\"" + String(local) + "\"";
+    json += ",\"date\":\"" + String(date) + "\"";
+    json += ",\"time\":\"" + String(time_only) + "\"";
+    json += ",\"source\":\"" + String(_clock_source_name()) + "\"";
+    json += ",\"synced\":" + String(clock_synced ? "true" : "false");
+    json += ",\"last_sync\":" + String(clock_last_sync_epoch);
+    json += ",\"tz\":\"" + _json_escape(String(ECHOES_TZ)) + "\"";
+    json += ",\"tz_name\":\"" + _json_escape(String(ECHOES_TZ_NAME)) + "\"";
+    json += ",\"next_alarm\":" + String(_clock_next_alarm_epoch());
+    json += ",\"alarm\":{\"enabled\":" + String(alarm_enabled ? "true" : "false");
+    json += ",\"hour\":" + String((unsigned)alarm_hour);
+    json += ",\"minute\":" + String((unsigned)alarm_minute);
+    json += ",\"source\":\"" + _json_escape(alarm_source) + "\"";
+    json += ",\"ringing\":" + String(alarm_ringing ? "true" : "false");
+    json += ",\"last\":" + String(alarm_last_minute) + "}}";
+    return json;
+}
+
+static void _portal_clock()
+{
+    // Polled by the page every 5 s: not activity. POST /api/clock/* still counts.
+    power_saving_note_poll();
+    portal_server.send(200, "application/json", _clock_json());
+}
+
+static void _portal_clock_sync()
+{
+    power_saving_note_http();
+    if (WiFi.status() != WL_CONNECTED)
+    {
+        portal_server.send(409, "text/plain", "No Wi-Fi connection to sync from");
+        return;
+    }
+    if (!clock_request_ntp(true))
+    {
+        portal_server.send(503, "text/plain", "Could not start NTP");
+        return;
+    }
+    portal_server.send(200, "text/plain", "NTP sync requested");
+}
+
+static void _portal_clock_set()
+{
+    power_saving_note_http();
+    int year = portal_server.arg("year").toInt();
+    int month = portal_server.arg("month").toInt();
+    int day = portal_server.arg("day").toInt();
+    int hour = portal_server.arg("hour").toInt();
+    int minute = portal_server.arg("minute").toInt();
+    int second = portal_server.hasArg("second") ? portal_server.arg("second").toInt() : 0;
+
+    if (year < 2020 || year > 2100 || month < 1 || month > 12 ||
+        day < 1 || day > 31 || hour < 0 || hour > 23 ||
+        minute < 0 || minute > 59 || second < 0 || second > 59)
+    {
+        portal_server.send(400, "text/plain", "Invalid date or time");
+        return;
+    }
+
+    struct tm t = {};
+    t.tm_year = year - 1900;
+    t.tm_mon = month - 1;
+    t.tm_mday = day;
+    t.tm_hour = hour;
+    t.tm_min = minute;
+    t.tm_sec = second;
+    t.tm_isdst = -1;
+    time_t epoch = mktime(&t);
+    if (!_clock_epoch_valid(epoch))
+    {
+        portal_server.send(400, "text/plain", "That date is not valid");
+        return;
+    }
+
+    clock_set_manual_epoch(epoch);
+    portal_server.send(200, "application/json", _clock_json());
+}
+
+static void _portal_alarm()
+{
+    power_saving_note_http();
+    String en = portal_server.arg("enabled");
+    bool enabled = (en == "1" || en.equalsIgnoreCase("true") || en.equalsIgnoreCase("on"));
+    int hour = portal_server.arg("hour").toInt();
+    int minute = portal_server.arg("minute").toInt();
+    String source = portal_server.arg("source");
+
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59)
+    {
+        portal_server.send(400, "text/plain", "Alarm time must be HH:MM");
+        return;
+    }
+    if (enabled &&
+        (!_alarm_source_ok(source) || !SD_MMC.exists(source.c_str())))
+    {
+        portal_server.send(400, "text/plain",
+                           "Choose a playable audio file under /Echoes");
+        return;
+    }
+
+    alarm_enabled = enabled;
+    alarm_hour = (uint8_t)hour;
+    alarm_minute = (uint8_t)minute;
+    alarm_source = source;
+    _alarm_store();
+
+    {
+        char kv[64];
+        snprintf(kv, sizeof(kv), "ev=%s,hour=%u,minute=%u",
+                 alarm_enabled ? "armed" : "disarmed",
+                 (unsigned)alarm_hour, (unsigned)alarm_minute);
+        telemetry_event(TELEM_ALARM, kv);
+    }
+
+    LOG("[ALARM] %s at %02u:%02u, source=%s\n",
+        alarm_enabled ? "enabled" : "disabled",
+        (unsigned)alarm_hour, (unsigned)alarm_minute,
+        alarm_source.length() ? alarm_source.c_str() : "(none)");
+    portal_server.send(200, "application/json", _clock_json());
+}
+
+// Plays the current alarm source immediately, without waiting for HH:MM. This
+// exists to isolate "the alarm does not play" from "the selected file/output
+// does not play": the same path, the same button dismissal, no schedule.
+static void _portal_alarm_test()
+{
+    power_saving_note_http();
+    if (alarm_ringing || pending_play_path.length() > 0)
+    {
+        portal_server.send(409, "text/plain", "Playback already in progress");
+        return;
+    }
+
+    String source = portal_server.hasArg("source") ? portal_server.arg("source") : "";
+    if (source.length() > 0)
+    {
+        if (!_alarm_source_ok(source) || !SD_MMC.exists(source.c_str()))
+        {
+            portal_server.send(400, "text/plain", "Selected file is not playable");
+            return;
+        }
+    }
+    else if (!_alarm_pick_source(source))
+    {
+        portal_server.send(400, "text/plain", "No playable alarm source under /Echoes");
+        return;
+    }
+
+    _alarm_start_playback(source);
+    portal_server.send(200, "text/plain",
+                       "Alarm test starting - Wi-Fi will drop; press a button to stop");
+}
+
+static void _alarm_scan_sources(const String &dir, int depth, String &json, int &count)
+{
+    if (depth > 5 || count >= 100)
+        return;
+
+    File d = SD_MMC.open(dir.c_str());
+    if (!d || !d.isDirectory())
+        return;
+
+    File f = d.openNextFile();
+    while (f && count < 100)
+    {
+        String path = String(f.path());
+        String name = _base_name(path);
+        if (name.length() == 0)
+        {
+            f = d.openNextFile();
+            continue;
+        }
+        if (f.isDirectory())
+        {
+            // Same reason as _alarm_find_first_playable(): keep the log folder
+            // out of the alarm picker.
+            if (name == "logs")
+            {
+                f = d.openNextFile();
+                continue;
+            }
+            if (name[0] != '.')
+                _alarm_scan_sources(path, depth + 1, json, count);
+        }
+        else if (_is_playable(name))
+        {
+            if (count > 0)
+                json += ",";
+            json += "{\"path\":\"" + _json_escape(path) + "\"";
+            json += ",\"name\":\"" + _json_escape(name) + "\"";
+            json += ",\"dir\":\"" + _json_escape(_parent_path(path)) + "\"}";
+            count++;
+        }
+        f = d.openNextFile();
+    }
+    d.close();
+}
+
+static void _portal_alarm_sources()
+{
+    power_saving_note_http();
+    String json = "{\"sources\":[";
+    json.reserve(4096);
+    int count = 0;
+    if (sdcard)
+        _alarm_scan_sources("/Echoes", 0, json, count);
+    json += "]}";
+    portal_server.send(200, "application/json", json);
+}
+
+bool clock_request_ntp(bool force)
+{
+    if (WiFi.status() != WL_CONNECTED)
+    {
+        LOG("[CLOCK] NTP requested without Wi-Fi — ignored\n");
+        return false;
+    }
+    if (clock_ntp_pending && !force)
+        return false;
+
+    _clock_set_tz();
+    clock_ntp_flag = false; // a stale callback from the previous request must not count
+    sntp_set_time_sync_notification_cb(_clock_ntp_cb);
+    // The user asked for a once-a-day refresh; set the interval before the
+    // service starts so it is the one in force from the first packet.
+    sntp_set_sync_interval(24UL * 60UL * 60UL * 1000UL);
+    configTzTime(ECHOES_TZ, "pool.ntp.org", "time.nist.gov");
+
+    clock_ntp_pending = true;
+    clock_ntp_requested_ms = millis();
+    clock_last_attempt_ms = millis();
+    LOG("[CLOCK] NTP sync requested\n");
+    return true;
+}
+
+// One WIFI event per association: the RSSI a support reader needs, plus channel
+// and address. Called from clock_on_network_connected() (portal start) and from
+// clock_poll()'s reconnect path, which is why it must stay idempotent per
+// association rather than per loop pass.
+static void _telemetry_wifi_up()
+{
+    if (WiFi.status() != WL_CONNECTED)
+        return;
+    char kv[96];
+    snprintf(kv, sizeof(kv), "ev=up,rssi=%d,ch=%u,ip=%s",
+             (int)WiFi.RSSI(), (unsigned)WiFi.channel(),
+             WiFi.localIP().toString().c_str());
+    telemetry_event(TELEM_WIFI, kv);
+}
+
+void clock_on_network_connected()
+{
+    // Association is the trigger, not just boot: a board that roams or rejoins
+    // must not keep yesterday's time.
+    clock_wifi_was_connected = true;
+    _telemetry_wifi_up();
+    clock_request_ntp(true);
+}
+
+void clock_set_manual_epoch(time_t epoch)
+{
+    // The correction the user is applying, for the log line at the end.
+    time_t before = time(nullptr);
+
+    _clock_set_tz();
+    struct timeval tv;
+    tv.tv_sec = epoch;
+    tv.tv_usec = 0;
+    settimeofday(&tv, nullptr);
+
+    clock_source = CLOCK_MANUAL;
+    clock_synced = false;
+    clock_last_sync_epoch = 0;
+    clock_ntp_pending = false;
+    clock_ntp_flag = false;
+    // A manual set is an explicit override: stop a pending SNTP fix from
+    // replacing it a second later. The next association (or Sync now) restarts
+    // NTP through clock_request_ntp().
+    if (sntp_enabled())
+        sntp_stop();
+    _clock_store();
+
+    struct tm t;
+    localtime_r(&epoch, &t);
+    char buf[32];
+    // snprintf, not strftime: see _clock_json() for the IRAM budget note.
+    snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d",
+             t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+             t.tm_hour, t.tm_min, t.tm_sec);
+    LOG("[CLOCK] manual time set: %s (jumped %+ld s at +%lu s uptime)\n", buf,
+        _clock_epoch_valid(before) ? (long)(epoch - before) : 0L,
+        (unsigned long)(millis() / 1000UL));
+}
+
+void clock_poll(bool force = false)
+{
+    static uint32_t last_poll_ms = 0;
+    // Last epoch seen by the previous poll. SNTP applies the fix before this
+    // function runs, so the difference between this and `now` is the correction
+    // the clock just took — useful in the log, and the seed for the TIME
+    // telemetry event planned in phase 3.
+    static time_t clock_last_seen = 0;
+    uint32_t now_ms = millis();
+    if (!force && now_ms - last_poll_ms < 1000)
+        return;
+    last_poll_ms = now_ms;
+
+    time_t now = time(nullptr);
+
+    // Catch a reconnect that happened without start_wifi_portal() (router
+    // reboot, DHCP renewal, driver re-association): association is the trigger.
+    bool wifi_connected = (WiFi.status() == WL_CONNECTED);
+    if (wifi_connected && !clock_wifi_was_connected)
+    {
+        clock_wifi_was_connected = true;
+        _telemetry_wifi_up(); // re-association that never went through the portal
+        clock_request_ntp(true);
+    }
+    else if (!wifi_connected)
+    {
+        clock_wifi_was_connected = false;
+    }
+
+    bool fixed = clock_ntp_pending &&
+                 (clock_ntp_flag ||
+                  sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED);
+    if (fixed)
+    {
+        clock_ntp_flag = false;
+        clock_ntp_pending = false;
+        if (_clock_epoch_valid(now))
+        {
+            clock_source = CLOCK_NTP;
+            clock_synced = true;
+            clock_last_sync_epoch = (uint32_t)now;
+            _clock_store();
+            char buf[32];
+            struct tm t;
+            localtime_r(&now, &t);
+            // snprintf, not strftime: see _clock_json() for the IRAM budget note.
+            snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d",
+                     t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+                     t.tm_hour, t.tm_min, t.tm_sec);
+            long jump = _clock_epoch_valid(clock_last_seen)
+                            ? (long)(now - clock_last_seen)
+                            : 0L;
+            clock_last_jump_s = jump;
+            LOG("[CLOCK] NTP synced -> %s (jumped %+ld s at +%lu s uptime)\n", buf,
+                jump, (unsigned long)(now_ms / 1000UL));
+        }
+    }
+
+    if (clock_ntp_pending && now_ms - clock_ntp_requested_ms > 60000)
+    {
+        clock_ntp_pending = false;
+        LOG("[CLOCK] NTP sync timed out\n");
+    }
+
+    // The daily refresh. SNTP's own interval is set to 24 h as well; this check
+    // is the belt-and-braces path after a long uptime or a failed first attempt.
+    if (WiFi.status() == WL_CONNECTED && clock_source == CLOCK_NTP &&
+        clock_synced && clock_last_sync_epoch > 0 &&
+        _clock_epoch_valid(now) &&
+        (uint32_t)now >= clock_last_sync_epoch + 86400UL &&
+        !clock_ntp_pending &&
+        (millis() - clock_last_attempt_ms) > 3600000UL)
+    {
+        clock_request_ntp(false);
+    }
+
+    clock_last_seen = now;
+}
+
+// Read-only clock facts for the telemetry layer (services/telemetry.h is
+// included after this file). The clock internals stay static; only what a log
+// line needs is exposed.
+bool clock_synced_now() { return clock_synced; }
+const char *clock_source_name() { return _clock_source_name(); }
+// Seconds the last live fix moved the clock. The telemetry boot record may have
+// been written before that fix, against the stale restored epoch; the sync line
+// carries this value so the gap can be reconstructed: downtime + jumped.
+long clock_last_sync_jump() { return clock_last_jump_s; }
+
+bool alarm_is_ringing()
+{
+    return alarm_ringing;
+}
+
+bool alarm_guard_active()
+{
+    return (int32_t)(millis() - alarm_guard_until_ms) < 0;
+}
+
+static void _alarm_start_playback(const String &source)
+{
+    // Standby may have dropped the CPU to 80 MHz. The decoder and I2S path run
+    // at normal speed.
+    setCpuFrequencyMhz(240);
+
+    // An alarm at 0% is not an alarm. Raise a silent level for the duration
+    // without persisting it, and put it back when the button dismisses it.
+    alarm_saved_volume = _volume_percent();
+    alarm_volume_boosted = alarm_saved_volume < 50;
+    if (alarm_volume_boosted)
+    {
+        // Persisted on purpose: _ensure_player() reloads the level from NVS
+        // when the standalone player is rebuilt, so an in-RAM boost would be
+        // undone a second later. alarm_exit() writes the original back.
+        _set_volume_percent(50, true);
+        LOG("[ALARM] Volume boosted %u%% -> 50%% for the alarm\n",
+                      (unsigned)alarm_saved_volume);
+    }
+
+    alarm_ringing = true;
+    pending_play_path = source;
+    pending_play_at_ms = millis() + PENDING_PLAY_DELAY_MS;
+
+    LOG("[ALARM] Ringing: %s\n", source.c_str());
+    {
+        char kv[128];
+        snprintf(kv, sizeof(kv), "ev=ring,hour=%u,minute=%u,file=%s",
+                 (unsigned)alarm_hour, (unsigned)alarm_minute,
+                 _base_name(source).c_str());
+        telemetry_event(TELEM_ALARM, kv);
+    }
+}
+
+void alarm_poll(bool wifi_mode, bool force = false)
+{
+    if (!alarm_enabled)
+        return;
+
+    // Once a second is enough for a minute-resolution alarm; this runs from the
+    // main loop, so localtime_r()/mktime() must not run on every pass.
+    static uint32_t last_poll_ms = 0;
+    uint32_t now_ms = millis();
+    if (!force && now_ms - last_poll_ms < 1000)
+        return;
+    last_poll_ms = now_ms;
+
+    time_t now = time(nullptr);
+    if (!_clock_epoch_valid(now))
+        return;
+
+    struct tm t;
+    localtime_r(&now, &t);
+    if (t.tm_hour != alarm_hour || t.tm_min != alarm_minute)
+        return;
+
+    uint32_t minute = (uint32_t)(now / 60);
+    if (minute == alarm_last_minute || alarm_ringing)
+        return;
+
+    if (!wifi_mode)
+    {
+        // The SD player cannot share I2S with the A2DP sink, so an alarm in
+        // Bluetooth mode has no local audio path. Say it once per hour.
+        static uint32_t warned_hour = 0;
+        uint32_t hour = (uint32_t)(now / 3600);
+        if (warned_hour != hour)
+        {
+            warned_hour = hour;
+            LOG("%s\n", "[ALARM] Due, but the board is in Bluetooth mode — "
+                        "switch to Wi-Fi mode for the SD alarm");
+        }
+        return;
+    }
+
+    String source;
+    if (!_alarm_pick_source(source))
+    {
+        alarm_last_minute = minute;
+        _alarm_store();
+        LOG("%s\n", "[ALARM] No playable file under /Echoes — alarm skipped");
+        return;
+    }
+
+    alarm_last_minute = minute;
+    _alarm_store();
+    _alarm_start_playback(source);
+}
+
+static void _alarm_finish(bool by_button, bool wifi_mode)
+{
+    if (!alarm_ringing && pending_play_path.length() == 0)
+        return;
+
+    alarm_ringing = false;
+    pending_play_path = "";
+    telemetry_event(TELEM_ALARM, by_button ? "ev=dismiss" : "ev=finished");
+    audio_stop_all();
+    if (alarm_volume_boosted)
+    {
+        _set_volume_percent(alarm_saved_volume, true);
+        alarm_volume_boosted = false;
+        LOG("[ALARM] Volume restored to %u%%\n",
+                      (unsigned)alarm_saved_volume);
+    }
+
+    if (by_button)
+    {
+        alarm_guard_until_ms = millis() + 2000;
+        LOG("%s\n", "[ALARM] Stopped by button — ignoring events for 2 s");
+    }
+    else
+    {
+        LOG("%s\n", "[ALARM] Finished — one song, re-enabling WiFi");
+    }
+
+    if (wifi_mode)
+        wifi_enable();
+}
+
+void alarm_exit(bool wifi_mode)
+{
+    _alarm_finish(true, wifi_mode);
+}
+
+// Returns true when the event belonged to the alarm and must not reach the
+// normal gesture map.
+bool alarm_handle_button(bool wifi_mode)
+{
+    if (alarm_guard_active())
+    {
+        LOG("%s\n", "[ALARM] Button event ignored (post-alarm guard)");
+        return true;
+    }
+    if (alarm_ringing)
+    {
+        alarm_exit(wifi_mode);
+        return true;
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -1570,8 +3524,13 @@ void start_wifi_portal()
     // longer exists while the portal idles, but /api/status must still report the
     // stored level or the slider would snap back to 100% on every page load.
     player_volume = _volume_step(_load_volume_percent());
+    _radio_load_favorites();
 
     portal_server.on("/", HTTP_GET, _portal_root);
+    // Browsers ask for this unprompted; without a handler every page load logs
+    // "request handler not found" at [E] level.
+    portal_server.on("/favicon.ico", HTTP_GET, []()
+                     { portal_server.send(204); });
     portal_server.on("/api/status", HTTP_GET, _portal_status);
     portal_server.on("/api/files", HTTP_GET, _portal_files);
     portal_server.on("/api/play", HTTP_POST, _portal_play);
@@ -1581,6 +3540,9 @@ void start_wifi_portal()
     portal_server.on("/api/prev", HTTP_POST, _portal_prev);
     portal_server.on("/api/volume", HTTP_POST, _portal_volume);
     portal_server.on("/api/leds", HTTP_POST, _portal_leds);
+    portal_server.on("/api/logs", HTTP_GET, _portal_logs);
+    portal_server.on("/api/logs", HTTP_POST, _portal_logs);
+    portal_server.on("/api/logs/erase", HTTP_POST, _portal_logs_erase);
     portal_server.on("/api/delete", HTTP_POST, _portal_delete);
     portal_server.on("/api/rmdir", HTTP_POST, _portal_rmdir);
     portal_server.on("/api/mkdir", HTTP_POST, _portal_mkdir);
@@ -1589,18 +3551,36 @@ void start_wifi_portal()
     portal_server.on("/api/upload", HTTP_POST, _portal_upload_done, _portal_upload_handler);
     portal_server.on("/api/stage-firmware", HTTP_POST, _portal_stage_fw_done, _portal_stage_fw_handler);
     portal_server.on("/api/reboot", HTTP_POST, _portal_reboot);
+    portal_server.on("/api/clock", HTTP_GET, _portal_clock);
+    portal_server.on("/api/clock/sync", HTTP_POST, _portal_clock_sync);
+    portal_server.on("/api/clock/set", HTTP_POST, _portal_clock_set);
+    portal_server.on("/api/alarm", HTTP_POST, _portal_alarm);
+    portal_server.on("/api/alarm/test", HTTP_POST, _portal_alarm_test);
+    portal_server.on("/api/alarm/sources", HTTP_GET, _portal_alarm_sources);
+    portal_server.on("/api/radio", HTTP_GET, _portal_radio);
+    portal_server.on("/api/radio/play", HTTP_POST, _portal_radio_play);
+    portal_server.on("/api/radio/pause", HTTP_POST, _portal_radio_pause);
+    portal_server.on("/api/radio/stop", HTTP_POST, _portal_radio_stop);
+    portal_server.on("/api/radio/favorite", HTTP_POST, _portal_radio_favorite);
     portal_server.begin();
 
     // Advertise the portal via mDNS so it is reachable at http://echoes.local
     if (MDNS.begin("echoes"))
     {
         MDNS.addService("http", "tcp", 80);
-        Serial.println("[PORTAL] Started at http://echoes.local (or http://" + WiFi.localIP().toString() + "/)");
+        LOG("[PORTAL] started at http://echoes.local (or http://%s/)\n",
+            WiFi.localIP().toString().c_str());
     }
     else
     {
-        Serial.println("[PORTAL] mDNS failed — use http://" + WiFi.localIP().toString() + "/");
+        LOG("[PORTAL] mDNS failed — use http://%s/\n",
+            WiFi.localIP().toString().c_str());
     }
+
+    // The network is up: this is the "update the time source when it connects"
+    // trigger. clock_request_ntp() is non-blocking; the first fix lands in
+    // clock_poll() and is visible in the console's clock card.
+    clock_on_network_connected();
 
     // FTP server for power-user file management (serves the SD card).
     // Disabled by default: the portal covers file management, and FTP eats
@@ -1610,10 +3590,11 @@ void start_wifi_portal()
     if (sdcard)
     {
         ftpSrv.begin("echoes", "termina");
-        Serial.println("[FTP] Started on port 21 — user: echoes, pass: termina");
+        LOG("[FTP] started on port 21 — user: echoes, pass: termina\n");
     }
 #endif
     portal_running = true;
+    power_saving_note_network_up();
 }
 
 void handle_wifi_portal()
@@ -1636,6 +3617,10 @@ void run_audio_lightshow()
     // A queued POST /api/play is acted on here, outside the request handler, so
     // the Wi-Fi teardown happens after the HTTP reply has drained.
     _service_pending_play();
+    // A queued POST /api/radio/play, for the same reason — but this one keeps the
+    // radio up, and the blocking TCP connect happens here rather than in lwIP's
+    // request context.
+    _service_pending_radio();
 
     if (player != nullptr)
     {
@@ -1648,7 +3633,12 @@ void run_audio_lightshow()
         if (player_eof)
         {
             player_eof = false;
-            _play_next();
+            // An alarm is one song: no next track, no loop. Finish here, which
+            // stops the show, restores volume and re-enables WiFi.
+            if (alarm_is_ringing())
+                _alarm_finish(false, true);
+            else
+                _play_next();
         }
         // Drive the lightshow from the audio playhead
         if (is_lightshow_playing())
@@ -1663,7 +3653,7 @@ void run_audio_lightshow()
             // t = the decoder's own position in whole seconds; file = bytes read.
             // Both freeze if the decode/I2S pipeline stalls, whereas the lightshow
             // playhead keeps moving either way because it interpolates with millis().
-            Serial.printf("[AUDIO] rate=%u ch=%u bits=%u running=%d t=%u s file=%u heap=%u KB\n",
+            LOG("[AUDIO] rate=%u ch=%u bits=%u running=%d t=%u s file=%u heap=%u KB\n",
                           player->getSampleRate(),
                           player->getChannels(),
                           player->getBitsPerSample(),
@@ -1673,19 +3663,9 @@ void run_audio_lightshow()
                           (unsigned)(ESP.getFreeHeap() / 1024));
         }
     }
-    else if (portal_running)
-    {
-        // Portal up, no player — the normal idle state. With no [AUDIO] probe to
-        // print there would be no periodic trace at all, so report the headroom a
-        // Play press will have to work with. This is the figure the change to
-        // start_wifi_portal() was meant to lift (45 KB -> ~91 KB).
-        static uint32_t last_idle = 0;
-        if (millis() - last_idle > 10000)
-        {
-            last_idle = millis();
-            _log_mem("idle (portal)");
-        }
-    }
+    // After player->loop(): detects a stream that never produced audio, or one
+    // that ended, and releases the decoder so the portal gets its heap back.
+    _radio_poll();
     run_lightshow();
 
     // Generated animations. They yield to an authored show (checked inside) and
@@ -1698,7 +3678,7 @@ void run_audio_lightshow()
 // Frees the WiFi stack's heap so the audio path can allocate what it needs.
 void wifi_disable_for_show()
 {
-    Serial.printf("[MEM] Free heap before WiFi off: %u KB\n",
+    LOG("[MEM] Free heap before WiFi off: %u KB\n",
                   (unsigned)(ESP.getFreeHeap() / 1024));
     // OTA's UDP socket lives on the netif that is about to disappear. Close it
     // first — handle() would otherwise poll a socket with no TCP/IP stack
@@ -1710,16 +3690,26 @@ void wifi_disable_for_show()
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
     delay(300);
-    Serial.printf("[MEM] Free heap after WiFi off: %u KB\n",
+    LOG("[MEM] Free heap after WiFi off: %u KB\n",
                   (unsigned)(ESP.getFreeHeap() / 1024));
 }
 
 // Toggles pause/resume of the current track (button short-press).
 void audio_toggle_pause()
 {
+    // A web stream is the one case where resuming with Wi-Fi up is correct: the
+    // audio is arriving over the radio, so the "WiFi on means choppy" rule below
+    // does not apply. It has its own path so the two never mix.
+    if (radio_active)
+    {
+        if (!_radio_toggle_pause())
+            LOG("%s\n", "[BUTTON] Radio cannot pause yet");
+        return;
+    }
+
     if (player == nullptr)
     {
-        Serial.println("[BUTTON] No track to pause");
+        LOG("%s\n", "[BUTTON] No track to pause");
         return;
     }
     if (portal_paused)
@@ -1728,7 +3718,7 @@ void audio_toggle_pause()
         // (the 2-press WiFi action pauses playback for the same reason).
         if (WiFi.status() == WL_CONNECTED)
         {
-            Serial.println("[BUTTON] Resume blocked — WiFi is on");
+            LOG("%s\n", "[BUTTON] Resume blocked — WiFi is on");
             return;
         }
         _audio_resume();
@@ -1737,7 +3727,7 @@ void audio_toggle_pause()
     {
         _audio_pause();
     }
-    Serial.printf("[BUTTON] %s\n", portal_paused ? "Paused" : "Resumed");
+    LOG("[BUTTON] %s\n", portal_paused ? "Paused" : "Resumed");
 }
 
 // ---------------------------------------------------------------------------
@@ -1750,15 +3740,25 @@ void audio_toggle_pause()
 
 // True once a track is loaded in the local player (playing or paused). False in
 // Bluetooth mode, and false in WiFi mode while the portal idles with no track.
+// A live stream counts as loaded even though it has no SD path: otherwise the
+// button layer would treat a radio session as idle and start a random show.
 bool audio_has_track()
 {
-    return player != nullptr && current_track.length() > 0;
+    return player != nullptr && (current_track.length() > 0 || radio_active);
 }
 
 // True while the decoder is actually producing audio (not paused, not stopped).
 bool audio_is_playing()
 {
     return player != nullptr && player->isRunning();
+}
+
+// True while a track is loaded and explicitly paused. A player that exists but
+// has stopped (e.g. a finished track, or the portal's Stop) is not paused; the
+// standby monitor may release it.
+bool audio_is_paused()
+{
+    return player != nullptr && portal_paused;
 }
 
 uint8_t audio_volume_percent()
@@ -1782,9 +3782,14 @@ void audio_set_volume_percent(uint8_t percent, bool persist = true)
 
 void audio_next_track()
 {
+    if (radio_active)
+    {
+        LOG("%s\n", "[CTRL] next: a live stream has no next track");
+        return;
+    }
     if (playlist.empty())
     {
-        Serial.println("[CTRL] next: no playlist loaded");
+        LOG("%s\n", "[CTRL] next: no playlist loaded");
         return;
     }
     _play_next();
@@ -1792,9 +3797,14 @@ void audio_next_track()
 
 void audio_prev_track()
 {
+    if (radio_active)
+    {
+        LOG("%s\n", "[CTRL] previous: a live stream has no previous track");
+        return;
+    }
     if (playlist.empty())
     {
-        Serial.println("[CTRL] previous: no playlist loaded");
+        LOG("%s\n", "[CTRL] previous: no playlist loaded");
         return;
     }
     _play_prev();
@@ -1804,9 +3814,19 @@ void audio_prev_track()
 // restart the decoder handles cleanly — setFilePos(0) leaves the stream choppy).
 void audio_restart_track()
 {
+    if (radio_active)
+    {
+        // Same idea for a stream: reconnect, do not seek. Queued so the button
+        // handler never blocks on a TCP connect.
+        radio_pending = true;
+        radio_pending_url = radio_url;
+        radio_pending_at_ms = millis() + RADIO_PENDING_DELAY_MS;
+        LOG("%s\n", "[CTRL] radio: reconnect queued");
+        return;
+    }
     if (player == nullptr || playlist.empty())
     {
-        Serial.println("[CTRL] restart: no playlist loaded");
+        LOG("%s\n", "[CTRL] restart: no playlist loaded");
         return;
     }
     _play_index((int)playlist_index);
@@ -1827,71 +3847,114 @@ void audio_restart_track()
 // lock — abort() inside the mDNS task, then a reboot.
 static void _release_audio()
 {
+    // Stop the show even when the player is already gone: the alarm exits
+    // through this path, and a half-torn-down lightshow must not keep drawing.
+    lightshow_stop();
+    // Audio is over, so drop the analysis history too: otherwise the PCM ring
+    // keeps the last block and the [ENV] line reports a stale level forever.
+    led_pcm_reset();
+    player_eof = false;
+    portal_paused = false;
+    current_track = "";
+    playlist.clear();
+    radio_active = false;
+    radio_paused = false;
+    radio_starting = false;
+    radio_eof_seen = false;
+    radio_running_seen = false;
+
     if (player == nullptr)
         return;
 
     uint32_t before_kb = ESP.getFreeHeap() / 1024;
 
-    lightshow_stop();
     delete player; // ~Audio(): frees the I2S DMA buffers and the decoder
     player = nullptr;
 
-    portal_paused = false;
-    player_eof = false;
-    current_track = "";
-    playlist.clear();
     delay(50); // let the I2S/decoder teardown settle before the radio comes back
 
-    Serial.printf("[MEM] Audio path released: %u KB -> %u KB free\n",
+    LOG("[MEM] Audio path released: %u KB -> %u KB free\n",
                   (unsigned)before_kb, (unsigned)(ESP.getFreeHeap() / 1024));
+}
+
+// Public "stop everything now" for the alarm exit. _release_audio() is static
+// and also used by the radio re-enable path; this is the intentional name for a
+// gesture that must leave no audio running.
+void audio_stop_all()
+{
+    if (current_track.length() > 0)
+        _telem_media(TELEM_AUDIO, "stop", current_track);
+    _release_audio();
 }
 
 // ---------------------------------------------------------------------------
 // Standalone playback — the only playback path that works without PSRAM
 // ---------------------------------------------------------------------------
 
-// Plays *path* with the radio off, optionally attaching a specific lightshow.
+// Keep-Wi-Fi thresholds for standalone (SD) playback.
 //
-// POST /api/play used to call _play_path() directly, from inside the HTTP request
-// handler with the radio up. That produced no audio while still answering 200;
-// this is the path that replaced it, and it is the one the long-press show uses.
+// With the vendored 8x512 DMA the player is ~30 KB, the MP3 decoder ~23 KB, the
+// input ring 4.8 KB and a .echoes show 1.5 KB (28 LEDs) to 10.4 KB (200). That
+// fits with the portal up on a 28-LED mask, which is why the old unconditional
+// teardown is now a decision. A long strip still does not fit — its RMT frame is
+// 13.8-19.2 KB — and neither does a board that is already short on heap, so those
+// keep the old behaviour.
+#define SD_KEEP_WIFI_AUDIO_KB 70 // pre-player free, no show attached
+#define SD_KEEP_WIFI_SHOW_KB 85  // pre-player free, .echoes show attached
+#define SD_KEEP_WIFI_MAX_LEDS 56 // above this the RMT frame dominates
+
+// Plays *path*, optionally attaching a specific lightshow.
 //
-// Measured on Echoes V1 (no PSRAM), WiFi mode, portal up:
-//     idle (WiFi + portal + the portal's own player)  free  45 KB, dma_largest 37 KB
-//     after wifi_disable_for_show()                   free  86 KB, dma_largest 37 KB
-//     after _release_audio()                          free 132 KB
-//     after _ensure_player()                          free  86 KB, dma_largest 43 KB
-//     playing                                         free  51 KB, running=1, rate=48000
-//
-// So the transition is what matters, not the hardware: with the radio up the whole
-// system sits on ~45 KB and the I2S install itself succeeds (95 KB of contiguous
-// DMA RAM is free that early in setup). Which allocation the old in-handler call
-// actually lost was never isolated — do not re-derive it from isRunning() alone.
-//
-// Two changes carry the fix:
-//   1. wifi_disable_for_show() hands ~41 KB back before anything is allocated.
-//   2. The player is rebuilt rather than reused, so the I2S install happens against
-//      the post-teardown heap. This is defensive: rebuilding also guarantees no
-//      state survives from a previous attempt, and _ensure_player() keeps the
-//      construction in one place.
+// The radio (if one was live) is stopped first: a stream owns the decoder. What
+// changed with the DMA patch is that the SD path no longer needs the Wi-Fi stack
+// gone — with the player rebuilt against the current heap, a 28-LED show fits
+// alongside the portal. Keeping Wi-Fi up means the console stays reachable
+// during playback; dropping it is still the fallback for long strips and tight
+// heaps, and still hands ~40 KB back.
 static void _play_standalone(const String &path, const char *show_path)
 {
-    Serial.printf("[PLAY] Standalone: %s\n", path.c_str());
-    _log_mem("wifi off: before");
-    wifi_disable_for_show();
-    _log_mem("wifi off: after");
+    LOG("[PLAY] Standalone: %s\n", path.c_str());
 
-    _release_audio(); // drop the radio-era player and its (probably absent) I2S driver
-    _ensure_player(); // rebuild now that the heap is whole
+    if (radio_active || radio_starting || radio_pending)
+        _radio_stop(false); // frees the stream player
+
+    // Release before measuring: dropping a paused player first is what makes the
+    // free figure below the one the rebuild will actually see.
+    _release_audio();
+
+    const bool with_show = (show_path != nullptr && show_path[0] != '\0');
+    const uint32_t free_kb = ESP.getFreeHeap() / 1024;
+    const uint32_t need_kb = with_show ? SD_KEEP_WIFI_SHOW_KB : SD_KEEP_WIFI_AUDIO_KB;
+    const bool keep_wifi = (free_kb >= need_kb) && (majora_led_count <= SD_KEEP_WIFI_MAX_LEDS);
+
+    if (keep_wifi)
+    {
+        LOG("[PLAY] Wi-Fi %s: free %u KB (need %u), %u LEDs\n",
+            (WiFi.status() == WL_CONNECTED) ? "stays up" : "already off",
+            (unsigned)free_kb, (unsigned)need_kb, (unsigned)majora_led_count);
+    }
+    else
+    {
+        LOG("[PLAY] Wi-Fi off: free %u KB (need %u), %u LEDs\n",
+            (unsigned)free_kb, (unsigned)need_kb, (unsigned)majora_led_count);
+        wifi_disable_for_show();
+    }
+
+    _ensure_player();
+    if (player == nullptr)
+    {
+        LOG("%s\n", "[PLAY] could not allocate the audio player");
+        return;
+    }
 
     _play_path(path);
 
-    if (show_path != nullptr && show_path[0] != '\0' && !is_lightshow_playing())
+    if (with_show && !is_lightshow_playing())
     {
         if (load_lightshow(show_path))
             lightshow_play();
         else
-            Serial.println("[SHOW] Lightshow load failed");
+            LOG("%s\n", "[SHOW] Lightshow load failed");
     }
 }
 
@@ -1917,17 +3980,17 @@ void wifi_enable()
 {
     if (WiFi.status() == WL_CONNECTED && portal_running)
     {
-        Serial.println("[WIFI] Already up");
+        LOG("%s\n", "[WIFI] Already up");
         return;
     }
 
-    Serial.println("[WIFI] Re-enabling WiFi...");
+    LOG("%s\n", "[WIFI] Re-enabling WiFi...");
 
     // Give the radio back the RAM the decoder is holding. Without this the
     // re-init runs with ~6 KB free and aborts inside lwIP/newlib (see
     // _release_audio above). This stops playback — which is the intent anyway.
     if (player != nullptr)
-        Serial.println("[WIFI] Stopping playback to free the audio buffers");
+        LOG("%s\n", "[WIFI] Stopping playback to free the audio buffers");
     _release_audio();
 
     // Refuse rather than abort. Measured on Echoes V1: a WiFi off/on cycle costs
@@ -1936,7 +3999,7 @@ void wifi_enable()
     uint32_t heap_kb = ESP.getFreeHeap() / 1024;
     if (heap_kb < WIFI_MIN_HEAP_KB)
     {
-        Serial.printf("[WIFI] Only %u KB free (need ~%u KB) — not re-enabling WiFi\n",
+        LOG("[WIFI] Only %u KB free (need ~%u KB) — not re-enabling WiFi\n",
                       (unsigned)heap_kb, (unsigned)WIFI_MIN_HEAP_KB);
         return;
     }
@@ -1960,11 +4023,11 @@ void wifi_enable()
 
     if (WiFi.status() == WL_CONNECTED)
     {
-        Serial.printf("[WIFI] Reconnected: %s\n", WiFi.localIP().toString().c_str());
+        LOG("[WIFI] Reconnected: %s\n", WiFi.localIP().toString().c_str());
         if (!portal_running)
-            start_wifi_portal();   // re-registers routes, mDNS, FTP
+            start_wifi_portal();   // re-registers routes, mDNS, FTP (and starts NTP)
         setup_OTA();               // idempotent; re-binds port 3232 on the new netif
-        Serial.printf("[MEM] Free heap after WiFi on: %u KB\n",
+        LOG("[MEM] Free heap after WiFi on: %u KB\n",
                       (unsigned)(ESP.getFreeHeap() / 1024));
         // The gesture that got here is a 4 s hold, and until now its only answer was a
         // serial line plus a green double-flash. _release_audio() has just handed the
@@ -1973,7 +4036,7 @@ void wifi_enable()
     }
     else
     {
-        Serial.println("[WIFI] Reconnect failed — check saved credentials");
+        LOG("%s\n", "[WIFI] Reconnect failed — check saved credentials");
         cue_play_now(CUE_WIFI_FAIL);
     }
 }
@@ -1984,7 +4047,7 @@ void trigger_standalone_show()
 {
     if (!sdcard)
     {
-        Serial.println("[SHOW] No SD card");
+        LOG("%s\n", "[SHOW] No SD card");
         return;
     }
 
@@ -2004,7 +4067,7 @@ void trigger_standalone_show()
     }
     if (projects.empty())
     {
-        Serial.println("[SHOW] No projects in /Echoes/Lightshows");
+        LOG("%s\n", "[SHOW] No projects in /Echoes/Lightshows");
         return;
     }
     String dir = projects[esp_random() % projects.size()];
@@ -2031,14 +4094,14 @@ void trigger_standalone_show()
     }
     if (audio.length() == 0 || show.length() == 0)
     {
-        Serial.printf("[SHOW] Project %s needs an audio file and a .echoes\n",
+        LOG("[SHOW] Project %s needs an audio file and a .echoes\n",
                       dir.c_str());
         return;
     }
 
     // 3) Free RAM, rebuild the player against the whole heap, then play the audio
     //    with its lightshow (SD only). Same path the portal's Play button uses.
-    Serial.printf("[SHOW] Standalone: %s  +  %s\n", audio.c_str(), show.c_str());
+    LOG("[SHOW] Standalone: %s  +  %s\n", audio.c_str(), show.c_str());
     _play_standalone(audio, show.c_str());
 }
 
