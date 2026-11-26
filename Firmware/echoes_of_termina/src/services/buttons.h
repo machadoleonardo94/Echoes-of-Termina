@@ -118,6 +118,7 @@ struct ButtonRuntime
 {
     bool raw;               // most recent sample (may still be bouncing)
     bool stable;            // debounced level, true == pressed
+    bool from_boot;         // press was already down when the pin was configured
     uint32_t raw_change_ms; // when raw last changed
     uint32_t pressed_ms;    // when the settled press began
     uint32_t last_repeat_ms;
@@ -158,7 +159,7 @@ static const char *button_event_name(ButtonEvent event)
 
 static void button_emit(ButtonId id, ButtonEvent event, uint16_t held_ms)
 {
-    Serial.printf("[BTN] %s %s (%u ms)\n", button_id_name(id),
+    LOG("[BTN] %s %s (%u ms)\n", button_id_name(id),
                   button_event_name(event), (unsigned)held_ms);
     if (button_handler != nullptr)
         button_handler(id, event, held_ms);
@@ -184,10 +185,21 @@ void buttons_begin(ButtonHandler handler)
         b.raw = b.stable = (digitalRead(w.pin) == w.active_level);
         b.raw_change_ms = millis();
 
-        Serial.printf("[BTN] %s on GPIO%u, active %s — idle level %s\n",
+        // A button that is already down here is the press that powered the board
+        // on (or the one that woke it from light sleep). It is NOT a gesture:
+        // setup() does not poll, so this press is only observed seconds later,
+        // and without this flag the state machine measures `held` from
+        // `pressed_ms` — which was never set, i.e. from boot — and fabricates a
+        // multi-second HOLD followed by VERY_LONG. That is exactly the phantom
+        // "5 s press then volume-up + WiFi restore" seen on cold boots.
+        // Suppress it until it is released; the next press is a normal gesture.
+        b.pressed_ms = millis();
+        b.from_boot = b.stable;
+
+        LOG("[BTN] %s on GPIO%u, active %s — idle level %s\n",
                       w.name, (unsigned)w.pin,
                       (w.active_level == LOW) ? "LOW (press to GND)" : "HIGH (press to 3V3)",
-                      b.stable ? "PRESSED AT BOOT" : "released");
+                      b.stable ? "PRESSED AT BOOT (ignored until release)" : "released");
     }
 }
 
@@ -207,7 +219,7 @@ void buttons_poll()
             b.raw = raw;
             b.raw_change_ms = now;
 #if BUTTON_TRACE
-            Serial.printf("[BTN] %s raw -> %s @%u ms\n", w.name,
+            LOG("[BTN] %s raw -> %s @%u ms\n", w.name,
                           raw ? "PRESSED" : "released", (unsigned)now);
 #endif
         }
@@ -230,11 +242,20 @@ void buttons_poll()
             {
                 uint32_t held = now - b.pressed_ms;
 
-                if (held < BTN_MIN_PRESS_MS)
+                if (b.from_boot)
+                {
+                    // The press that started before setup (power-on or wake) ends
+                    // here. It was never a gesture; report it once and swallow it.
+                    b.from_boot = false;
+                    b.last_held_ms = (uint16_t)min(held, (uint32_t)0xFFFF);
+                    LOG("[BTN] %s release after boot press (%u ms) — ignored\n",
+                                  w.name, (unsigned)b.last_held_ms);
+                }
+                else if (held < BTN_MIN_PRESS_MS)
                 {
                     // Electrical blip, not a human. Leave the open burst alone:
                     // a real tap in progress must not be disturbed by noise.
-                    Serial.printf("[BTN] %s ignored %u ms blip\n", w.name, (unsigned)held);
+                    LOG("[BTN] %s ignored %u ms blip\n", w.name, (unsigned)held);
                 }
                 else if (b.hold_reported)
                 {
@@ -263,7 +284,9 @@ void buttons_poll()
         }
 
         // ── 3. While it is down: hold → very-long → repeat ──────────────────
-        if (b.stable)
+        // Not for a boot press: it is not a gesture, so it must not ramp the
+        // volume, trigger the very-long action or reboot the board.
+        if (b.stable && !b.from_boot)
         {
             uint32_t held = now - b.pressed_ms;
 
@@ -309,12 +332,15 @@ void buttons_poll()
     if (now - button_heartbeat_ms >= 5000)
     {
         button_heartbeat_ms = now;
-        Serial.print("[BTN] levels:");
-        for (uint8_t i = 0; i < BTN_COUNT; i++)
-            Serial.printf(" %s(GPIO%u)=%s", button_wiring[i].name,
+        // One line, not one LOG per button: the census is a single reading.
+        char line[96];
+        int n = snprintf(line, sizeof(line), "[BTN] levels:");
+        for (uint8_t i = 0; i < BTN_COUNT && n < (int)sizeof(line); i++)
+            n += snprintf(line + n, sizeof(line) - (size_t)n, " %s(GPIO%u)=%s",
+                          button_wiring[i].name,
                           (unsigned)button_wiring[i].pin,
                           digitalRead(button_wiring[i].pin) ? "HIGH" : "LOW");
-        Serial.println();
+        LOG("%s\n", line);
     }
 #endif
 }

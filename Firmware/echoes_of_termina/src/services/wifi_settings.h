@@ -45,16 +45,19 @@ void get_saved_wifi()
     char *password;
 
     // Gets saved values on preferences
-    Serial.println("Getting WiFi data...\n");
+    LOG("[WIFI] getting saved credentials\n");
 
     // Tries to connect to saved network
     WiFi.setSleep(false);
     WiFi.mode(WIFI_AP_STA);
-    Serial.print("Connecting to WiFi ..");
+    // A line under construction: raw dots, then one stamped line that closes it.
+    // log_raw() exists for exactly this — a prefix in the middle of the progress
+    // would break the "still trying" display.
+    log_raw("[WIFI] connecting to saved network ..");
     int dropCounter = 0;
     while (WiFi.status() != WL_CONNECTED)
     {
-        Serial.print('.');
+        log_raw(".");
         dropCounter++;
         delay(500);
         if (dropCounter > 8)
@@ -62,8 +65,7 @@ void get_saved_wifi()
     }
     if (WiFi.status() == WL_CONNECTED)
     {
-        Serial.println(WiFi.localIP());
-        Serial.println("Connected");
+        LOG("\n[WIFI] connected, ip %s\n", WiFi.localIP().toString().c_str());
         return;
     }
     else
@@ -77,16 +79,29 @@ bool setup_WIFI(bool portal_enabled)
 {
     bool connected = false;
 
-    WiFi.mode(WIFI_AP_STA);
+    // STA first, not AP_STA. The AP radio exists only for the configuration
+    // portal; starting it at boot adds beacon traffic to the same instant as the
+    // Wi-Fi calibration spike, which is where the V1 rail browns out. If the
+    // portal is actually needed, WiFiManager switches to AP_STA itself.
+    WiFi.mode(WIFI_STA);
+
+#if defined(ECHOES_WIFI_TX_DBM) && (ECHOES_WIFI_TX_DBM > 0)
+    // Bring-up knob (platformio.ini, N4 env). The driver's start calibration has
+    // already happened, but scan/associate/TX are the sustained part of the
+    // current draw; capping them for the association phase is what this buys.
+    // Full power is restored once connected.
+    WiFi.setTxPower((wifi_power_t)(ECHOES_WIFI_TX_DBM * 4));
+    LOG("[WIFI] TX power capped at %d dBm until connected\n", (int)ECHOES_WIFI_TX_DBM);
+#endif
 
     { // Scoped block so WiFiManager is destroyed before we start our own web server
         WiFiManager wifiManager;
 
         wifiManager.setAPCallback([](WiFiManager *myWiFiManager)
                                   {
-            Serial.println("Entered config mode");
-            Serial.println(WiFi.softAPIP());
-            Serial.println(myWiFiManager->getConfigPortalSSID());
+            LOG("[WIFI] config portal up — ssid=%s ip=%s\n",
+                myWiFiManager->getConfigPortalSSID().c_str(),
+                WiFi.softAPIP().toString().c_str());
             // The hotspot only exists when there is nothing to connect to, which is
             // exactly the state a user cannot see: the board looks dead, and the phone
             // in their hand is the thing that would fix it. A repeating two-note beacon
@@ -96,7 +111,7 @@ bool setup_WIFI(bool portal_enabled)
             cue_play_now(CUE_AP_UP); });
 
         wifiManager.setSaveConfigCallback([]()
-                                          { Serial.println("Should save config"); });
+                                          { LOG("[WIFI] credentials saved by the config portal\n"); });
 
         wifiManager.setConfigPortalTimeout(portal_enabled ? 60 : 1);
 
@@ -107,7 +122,7 @@ bool setup_WIFI(bool portal_enabled)
         // Config-portal AP name shown when the device needs initial WiFi setup.
         if (!wifiManager.autoConnect("Echoes of Termina"))
         {
-            Serial.println("Failed to connect and hit timeout");
+            LOG("[WIFI] no network — config portal timed out\n");
             connected = false;
         }
         else
@@ -126,8 +141,10 @@ bool setup_WIFI(bool portal_enabled)
         return false;
     }
 
-    Serial.println("Connected to WiFi");
-    Serial.println(WiFi.localIP());
+    LOG("[WIFI] connected, ip %s\n", WiFi.localIP().toString().c_str());
+#if defined(ECHOES_WIFI_TX_DBM) && (ECHOES_WIFI_TX_DBM > 0)
+    WiFi.setTxPower(WIFI_POWER_19_5dBm);
+#endif
     // The board is reachable now, which is the one piece of information the portal
     // address on a screen would have carried.
     cue_play_now(CUE_WIFI_OK);

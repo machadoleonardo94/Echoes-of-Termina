@@ -89,11 +89,11 @@ static void ctrl_volume_apply()
         // setup_bluetooth_mode() used to hard-code.
         uint8_t step = (uint8_t)(((uint16_t)percent * 127) / 100);
         a2dp_sink.set_volume(step);
-        Serial.printf("[CTRL] volume %u%% (A2DP step %u/127)\n", (unsigned)percent, (unsigned)step);
+        LOG("[CTRL] volume %u%% (A2DP step %u/127)\n", (unsigned)percent, (unsigned)step);
     }
     else
     {
-        Serial.printf("[CTRL] volume %u%% (player step %u/21)\n",
+        LOG("[CTRL] volume %u%% (player step %u/21)\n",
                       (unsigned)percent, (unsigned)player_volume);
     }
 }
@@ -117,7 +117,7 @@ static void ctrl_volume_step(int8_t direction)
         if (!ctrl_volume_limit_logged)
         {
             ctrl_volume_limit_logged = true;
-            Serial.printf("[CTRL] volume already at %s limit (%u%%)\n",
+            LOG("[CTRL] volume already at %s limit (%u%%)\n",
                           direction > 0 ? "upper" : "lower", (unsigned)current);
         }
         ui_show_volume((uint8_t)current);
@@ -158,7 +158,7 @@ static void ctrl_volume_step(int8_t direction)
 static bool ctrl_may_run(const char *what)
 {
 #if CTRL_SUPPRESS_DESTRUCTIVE
-    Serial.printf("[CTRL] %s — suppressed (diagnostic build; reboot/show disabled)\n", what);
+    LOG("[CTRL] %s — suppressed (diagnostic build; reboot/show disabled)\n", what);
     return false;
 #else
     (void)what;
@@ -181,7 +181,7 @@ static void ctrl_on_bt_play_status(esp_avrc_playback_stat_t status)
 {
     bt_play_status = status;
     bt_status_from_phone = true;
-    Serial.printf("[CTRL] phone playback status -> %d\n", (int)status);
+    LOG("[CTRL] phone playback status -> %d\n", (int)status);
 }
 
 // ---------------------------------------------------------------------------
@@ -194,7 +194,7 @@ static void ctrl_play_pause()
     {
         if (!a2dp_sink.is_connected())
         {
-            Serial.println("[CTRL] play/pause: no Bluetooth source connected");
+            LOG("%s\n", "[CTRL] play/pause: no Bluetooth source connected");
             cue_play(CUE_DENY);
             return;
         }
@@ -203,7 +203,7 @@ static void ctrl_play_pause()
         // exists in this mode. Each of them also blocks this task for ~100 ms
         // (execute_avrc_command's PRESSED/delay/RELEASED), which is why nothing
         // in this file calls them in a loop.
-        Serial.printf("[CTRL] play/pause: last known phone status %d (%s)\n",
+        LOG("[CTRL] play/pause: last known phone status %d (%s)\n",
                       (int)bt_play_status,
                       bt_status_from_phone ? "reported by phone" : "assumed");
         if (bt_play_status == ESP_AVRC_PLAYBACK_PLAYING)
@@ -211,14 +211,14 @@ static void ctrl_play_pause()
             a2dp_sink.pause();
             bt_play_status = ESP_AVRC_PLAYBACK_PAUSED;
             cue_play(CUE_PAUSE);
-            Serial.println("[CTRL] AVRCP pause");
+            LOG("%s\n", "[CTRL] AVRCP pause");
         }
         else
         {
             a2dp_sink.play();
             bt_play_status = ESP_AVRC_PLAYBACK_PLAYING;
             cue_play(CUE_PLAY);
-            Serial.println("[CTRL] AVRCP play");
+            LOG("%s\n", "[CTRL] AVRCP play");
         }
         return;
     }
@@ -244,18 +244,18 @@ static void ctrl_next_track()
     {
         if (!a2dp_sink.is_connected())
         {
-            Serial.println("[CTRL] next: no Bluetooth source connected");
+            LOG("%s\n", "[CTRL] next: no Bluetooth source connected");
             cue_play(CUE_DENY);
             return;
         }
         a2dp_sink.next();
         cue_play(CUE_NEXT);
-        Serial.println("[CTRL] AVRCP next");
+        LOG("%s\n", "[CTRL] AVRCP next");
         return;
     }
     if (!audio_has_track())
     {
-        Serial.println("[CTRL] next: nothing loaded");
+        LOG("%s\n", "[CTRL] next: nothing loaded");
         cue_play(CUE_DENY);
         return;
     }
@@ -273,18 +273,18 @@ static void ctrl_restart_track()
     {
         if (!a2dp_sink.is_connected())
         {
-            Serial.println("[CTRL] restart: no Bluetooth source connected");
+            LOG("%s\n", "[CTRL] restart: no Bluetooth source connected");
             cue_play(CUE_DENY);
             return;
         }
         a2dp_sink.previous();
         cue_play(CUE_NEXT);
-        Serial.println("[CTRL] AVRCP previous (restart approximation)");
+        LOG("%s\n", "[CTRL] AVRCP previous (restart approximation)");
         return;
     }
     if (!audio_has_track())
     {
-        Serial.println("[CTRL] restart: nothing loaded");
+        LOG("%s\n", "[CTRL] restart: nothing loaded");
         cue_play(CUE_DENY);
         return;
     }
@@ -296,7 +296,7 @@ static void ctrl_cycle_animation()
 {
     uint8_t next = (uint8_t)((led_anim_mode_get() + 1) % 3);
     set_led_anim_mode(next);
-    Serial.printf("[CTRL] LED animation -> %s\n", led_anim_mode_name());
+    LOG("[CTRL] LED animation -> %s\n", led_anim_mode_name());
 
     // This is the gesture that most needs an answer: the two audio-reactive modes
     // look identical (both dark) until music plays, so without a confirmation the
@@ -344,7 +344,7 @@ static void ctrl_play_from_idle()
         // Bluetooth mode has no local player to start: the Audio constructor
         // installs I2S_NUM_0, which the A2DP sink already owns. (The old code
         // allowed this and produced a silent, half-torn-down state instead.)
-        Serial.println("[CTRL] play: Bluetooth mode plays from the phone, not the SD card");
+        LOG("%s\n", "[CTRL] play: Bluetooth mode plays from the phone, not the SD card");
         cue_play(CUE_DENY);
         return;
     }
@@ -352,11 +352,11 @@ static void ctrl_play_from_idle()
         return;
     if (!sdcard)
     {
-        Serial.println("[CTRL] play: no SD card");
+        LOG("%s\n", "[CTRL] play: no SD card");
         cue_play(CUE_DENY);
         return;
     }
-    Serial.println("[CTRL] nothing loaded — starting a standalone show");
+    LOG("%s\n", "[CTRL] nothing loaded — starting a standalone show");
     cue_play(CUE_PLAY);
     trigger_standalone_show();
 }
@@ -371,7 +371,7 @@ static void ctrl_wifi_restore()
     {
         // In Bluetooth mode the radio belongs to the A2DP stack; bringing WiFi
         // up next to it is what wifi_enable() itself refuses to do.
-        Serial.println("[CTRL] WiFi restore: not in WiFi mode");
+        LOG("%s\n", "[CTRL] WiFi restore: not in WiFi mode");
         cue_play(CUE_DENY);
         return;
     }
@@ -409,7 +409,7 @@ static void ctrl_ramp_undo()
 {
     if (!ctrl_ramp_active || audio_volume_percent() == ctrl_ramp_start_percent)
         return;
-    Serial.printf("[CTRL] hold became a very-long gesture — volume restored to %u%%\n",
+    LOG("[CTRL] hold became a very-long gesture — volume restored to %u%%\n",
                   (unsigned)ctrl_ramp_start_percent);
     audio_set_volume_percent(ctrl_ramp_start_percent);
     ctrl_volume_apply();
@@ -419,6 +419,17 @@ static void ctrl_ramp_undo()
 void on_button_event(ButtonId id, ButtonEvent event, uint16_t held_ms)
 {
     (void)held_ms;
+
+    // Alarm dismissal owns the whole gesture. One press stops the alarm, and
+    // the next 2 s of events are swallowed so the same press cannot also
+    // play/pause, change volume, or advance a track. See alarm_exit().
+    if (alarm_handle_button(active_mode == MODE_WIFI))
+        return;
+
+    // A press that wakes the board from radio-off/light-sleep is a wake press,
+    // not a play/pause. Sleep only with the guard, never act on the same click.
+    if (power_saving_handle_button())
+        return;
 
     // BTN_EV_RELEASE ends a hold. The ramp has already re-levelled the audio on
     // every tick; this is where the level it stopped at gets written to NVS, so a
@@ -509,12 +520,12 @@ void controls_begin()
     // Tones go into the Bluetooth stream only; the strip answers in both modes.
     cues_begin();
 
-    Serial.printf("[CTRL] ready — mode %s, volume %u%%, cues %s\n",
-                  active_mode == MODE_BLUETOOTH ? "Bluetooth" : "WiFi",
-                  (unsigned)audio_volume_percent(),
-                  cues_available() ? "on" : "off (strip only)");
-    Serial.println("[CTRL] map: PROG click=play/pause hold=vol- very-long=restart");
-    Serial.println("[CTRL] map: EXT  click=play/next double=animation triple=mode hold=vol+ very-long=wifi");
+    LOG("[CTRL] ready — mode %s, volume %u%%, cues %s\n",
+        active_mode == MODE_BLUETOOTH ? "Bluetooth" : "WiFi",
+        (unsigned)audio_volume_percent(),
+        cues_available() ? "on" : "off (strip only)");
+    LOG("[CTRL] map: PROG click=play/pause hold=vol- very-long=restart\n");
+    LOG("[CTRL] map: EXT  click=play/next double=animation triple=mode hold=vol+ very-long=wifi\n");
 }
 
 #endif // SERVICE_CONTROLS

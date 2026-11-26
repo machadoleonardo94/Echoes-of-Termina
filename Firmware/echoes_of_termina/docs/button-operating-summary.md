@@ -88,6 +88,14 @@ Every event carries the press duration in ms.
 
 1. **Debounce.** A raw change only becomes the believed level after it has held for
    `DEBOUNCE_MS`. On a settled press, record its start time and clear the hold flags.
+   **Exception: a level that is already pressed when the pin is configured** (the
+   press that powered the board on, or the one that woke it from light sleep) is
+   marked `from_boot` and emits nothing at all until it is released. Setup does not
+   poll, so this press is first observed seconds later; without the flag the machine
+   measures its duration from boot and fabricates a multi-second HOLD, then
+   VERY_LONG — which is how a power-on click used to trigger volume-up and a WiFi
+   restore. Release of a boot press is reported once and swallowed;
+   `pressed_ms` is initialised so the duration is real, not `millis()`.
 2. **Release shorter than `MIN_PRESS_MS`** is a blip: discard it and leave any open
    burst untouched (noise must not disturb a real tap in progress).
 3. **Release after a HOLD** emits `RELEASE` (not a click).
