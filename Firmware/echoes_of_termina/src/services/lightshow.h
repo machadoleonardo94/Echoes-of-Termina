@@ -136,12 +136,14 @@ static uint32_t show_last_frame_ms = 0;
 // Per-LED working buffer, allocated LAZILY by lightshow_play() and released by
 // lightshow_stop().
 //
-// Sized for MAJORA_MAX_LEDS it is ~10.4 KB, which is why it is not a static
-// array: a .echoes show can only ever run when the SD player is up, so in
-// Bluetooth mode — where the reactive envelope/FFT animations need the RAM — a
-// never-used show buffer must not be resident. Measured cost of the static
-// version: +8.9 KB of .bss at boot, in every mode.
+// Sized by majora_led_count, not MAJORA_MAX_LEDS: at 52 B per LED the maximum
+// was ~10.4 KB, while a 12-LED mask needs 624 B and the 28-LED product 1.5 KB.
+// That is most of the difference between "a show fits with Wi-Fi up" and "the
+// radio has to be dropped". It is still not a static array: a .echoes show can
+// only run when the SD player is up, so in Bluetooth mode — where the reactive
+// animations need the RAM — it must not be resident.
 static wellerman_pixel_t *w_pixels = nullptr;
+static uint16_t w_pixels_count = 0; // LEDs the buffer was sized for
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -404,7 +406,7 @@ static bool _lightshow_validate(uint32_t *cmd_count, uint16_t *track_count, uint
 
         if (have_prev && ins.time_ms + LIGHTSHOW_BACKSTEP_TOLERANCE_MS < prev_ms)
         {
-            Serial.printf("[Lightshow] NOT time-sorted at command %u: %u ms follows %u ms\n",
+            LOG("[Lightshow] NOT time-sorted at command %u: %u ms follows %u ms\n",
                           count + 1, ins.time_ms, prev_ms);
             sorted = false;
             break;
@@ -484,9 +486,9 @@ static void _lightshow_resync(uint32_t ms)
     if (w_pixels == nullptr)
         return;
 
-    // The whole buffer, not just the configured count: the strip length can change
-    // at runtime, and a stale entry beyond the old count would light up on growth.
-    for (int i = 0; i < MAJORA_MAX_LEDS; i++)
+    // The whole buffer, not just the current command's targets: a resync replays
+    // every command up to *ms*, and stale entries from before a seek would show.
+    for (int i = 0; i < (int)w_pixels_count; i++)
         w_pixels[i] = wellerman_pixel_t();
 
     show_file.seek(0);
@@ -531,7 +533,7 @@ bool load_lightshow(const char *filepath)
 {
     if (!sdcard)
     {
-        Serial.println("[Lightshow] No SD card — cannot load lightshow");
+        LOG("%s\n", "[Lightshow] No SD card — cannot load lightshow");
         return false;
     }
     if (show_file)
@@ -540,7 +542,7 @@ bool load_lightshow(const char *filepath)
     show_file = SD_MMC.open(filepath, "r");
     if (!show_file)
     {
-        Serial.printf("[Lightshow] Cannot open %s\n", filepath);
+        LOG("[Lightshow] Cannot open %s\n", filepath);
         return false;
     }
 
@@ -550,16 +552,16 @@ bool load_lightshow(const char *filepath)
     uint16_t track_count = 0;
     if (!_lightshow_validate(&cmd_count, &track_count, &last_ms))
     {
-        Serial.println("[Lightshow] Refusing to play: re-export the project so the tracks are merged in time order");
+        LOG("%s\n", "[Lightshow] Refusing to play: re-export the project so the tracks are merged in time order");
         show_file.close();
         show_has_next = false;
         return false;
     }
-    Serial.printf("[Lightshow] %s: %u commands, %u track header(s), last at %u ms\n",
+    LOG("[Lightshow] %s: %u commands, %u track header(s), last at %u ms\n",
                   filepath, (unsigned)cmd_count, (unsigned)track_count, (unsigned)last_ms);
 
     _lightshow_rewind();
-    Serial.printf("[Lightshow] Streaming %s  (first command at %u ms, heap %u KB free)\n",
+    LOG("[Lightshow] Streaming %s  (first command at %u ms, heap %u KB free)\n",
                   filepath,
                   show_has_next ? show_next.time_ms : 0,
                   (unsigned)(esp_get_free_heap_size() / 1024));
@@ -569,22 +571,34 @@ bool load_lightshow(const char *filepath)
 // Starts playback, following the external playhead (audio position).
 void lightshow_play()
 {
+    // Re-allocate when the strip length changed since the last show: the buffer
+    // is sized by count now, and a stale, smaller allocation would be overrun by
+    // the frame loop. _portal_leds() stops a running show before changing the
+    // count, so this only reallocates between shows.
+    if (w_pixels != nullptr && w_pixels_count != majora_led_count)
+    {
+        free(w_pixels);
+        w_pixels = nullptr;
+        w_pixels_count = 0;
+    }
+
     if (w_pixels == nullptr)
     {
-        w_pixels = (wellerman_pixel_t *)malloc(MAJORA_MAX_LEDS * sizeof(wellerman_pixel_t));
+        const size_t bytes = (size_t)majora_led_count * sizeof(wellerman_pixel_t);
+        w_pixels = (wellerman_pixel_t *)malloc(bytes);
         if (w_pixels == nullptr)
         {
-            Serial.printf("[Lightshow] Cannot allocate the pixel buffer (%u bytes) — %u KB free\n",
-                          (unsigned)(MAJORA_MAX_LEDS * sizeof(wellerman_pixel_t)),
+            LOG("[Lightshow] Cannot allocate the pixel buffer (%u bytes) — %u KB free\n",
+                          (unsigned)bytes,
                           (unsigned)(ESP.getFreeHeap() / 1024));
             return; // leave show_playing false: the engine never ran
         }
-        Serial.printf("[Lightshow] Pixel buffer allocated: %u bytes for up to %u LEDs\n",
-                      (unsigned)(MAJORA_MAX_LEDS * sizeof(wellerman_pixel_t)),
-                      (unsigned)MAJORA_MAX_LEDS);
+        w_pixels_count = majora_led_count;
+        LOG("[Lightshow] Pixel buffer allocated: %u bytes for %u LEDs\n",
+                      (unsigned)bytes, (unsigned)majora_led_count);
     }
 
-    for (int i = 0; i < MAJORA_MAX_LEDS; i++)
+    for (int i = 0; i < (int)w_pixels_count; i++)
         w_pixels[i] = wellerman_pixel_t();
     show_playhead_ms = 0;
     show_last_pos_ms = 0;
@@ -595,7 +609,7 @@ void lightshow_play()
     show_last_frame_ms = millis();
     _lightshow_rewind();
     show_playing = true;
-    Serial.printf("[Lightshow] Playback attached (first command at %u ms)\n",
+    LOG("[Lightshow] Playback attached (first command at %u ms)\n",
                   show_has_next ? show_next.time_ms : 0);
 }
 
@@ -620,12 +634,13 @@ void lightshow_stop()
     {
         free(w_pixels);
         w_pixels = nullptr;
+        w_pixels_count = 0;
     }
 
     for (int i = 0; i < (int)majora_led_count; i++)
         majora.setPixelColor(i, 0);
     majora.show();
-    Serial.println("[Lightshow] Playback stopped");
+    LOG("%s\n", "[Lightshow] Playback stopped");
 }
 
 bool is_lightshow_playing() { return show_playing; }
@@ -698,7 +713,7 @@ void run_lightshow()
     if (elapsed / 1000 != last_beat)
     {
         last_beat = elapsed / 1000;
-        Serial.printf("[Lightshow] t=%u ms  fired=%u  next=%u ms  period=%u ms  leds=%u\n",
+        LOG("[Lightshow] t=%u ms  fired=%u  next=%u ms  period=%u ms  leds=%u\n",
                       elapsed, show_fired_count,
                       show_has_next ? show_next.time_ms : 0,
                       (unsigned)period, (unsigned)majora_led_count);

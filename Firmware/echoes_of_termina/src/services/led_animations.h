@@ -64,6 +64,16 @@ static int16_t led_pcm_ring[LED_PCM_RING];
 static volatile uint16_t led_pcm_head = 0; // next write index
 static volatile uint32_t led_pcm_total = 0; // cumulative mono samples, for activity detection
 
+// Drops the analysis history when audio stops. Without it the ring keeps the last
+// block forever, so the [ENV] line reports a stale mean ("silent mean|s|=6868,
+// -13.6 dBFS") long after the decoder was released.
+static void led_pcm_reset()
+{
+    memset(led_pcm_ring, 0, sizeof(led_pcm_ring));
+    led_pcm_head = 0;
+    led_pcm_total = 0;
+}
+
 // Format of the blocks the active tap will hand over. The SD tap cannot see the
 // decoder's channel count (its hook signature carries only the buffer and a frame
 // count), so run_audio_lightshow() refreshes this from the player each iteration.
@@ -480,7 +490,7 @@ static void _fft_build_band_plan()
         fft_band_count = 0;
         fft_plan_rate = led_pcm_rate;
         fft_plan_leds = majora_led_count;
-        Serial.printf("[LED] FFT plan unusable: rate %u gives %.0f Hz Nyquist\n",
+        LOG("[LED] FFT plan unusable: rate %u gives %.0f Hz Nyquist\n",
                       (unsigned)led_pcm_rate, hi);
         return;
     }
@@ -514,7 +524,7 @@ static void _fft_build_band_plan()
     fft_plan_rate = led_pcm_rate;
     fft_plan_leds = majora_led_count;
 
-    Serial.printf("[LED] FFT plan: %u bands, %.0f Hz..%.0f Hz, bin %.1f Hz (rate %u / %u decim)\n",
+    LOG("[LED] FFT plan: %u bands, %.0f Hz..%.0f Hz, bin %.1f Hz (rate %u / %u decim)\n",
                   (unsigned)bands, lo, hi, bin_hz,
                   (unsigned)led_pcm_rate, (unsigned)LED_FFT_DECIM);
 }
@@ -655,7 +665,7 @@ static void _fft_telemetry(bool audio_flowing)
         return;
 
     const uint16_t probes[] = {0, 4, 12, 24, 48, 72, 95};
-    Serial.printf("[FFTBAND] %s bands=%u:", audio_flowing ? "audio " : "silent",
+    LOG("[FFTBAND] %s bands=%u:", audio_flowing ? "audio " : "silent",
                   (unsigned)fft_band_count);
     for (uint8_t i = 0; i < sizeof(probes) / sizeof(probes[0]); i++)
     {
@@ -670,9 +680,9 @@ static void _fft_telemetry(bool audio_flowing)
                 best = m;
         }
         float db = best > 0.0f ? 20.0f * log10f(best / LED_FFT_MAG_REF) : -99.0f;
-        Serial.printf(" b%u=%.0fdB/%.2f", (unsigned)b, db, led_fft_level[b]);
+        LOG(" b%u=%.0fdB/%.2f", (unsigned)b, db, led_fft_level[b]);
     }
-    Serial.printf("  (floor %.0f ceil %.0f dB)\n", LED_FFT_FLOOR_DB, LED_FFT_CEIL_DB);
+    LOG("  (floor %.0f ceil %.0f dB)\n", LED_FFT_FLOOR_DB, LED_FFT_CEIL_DB);
 }
 #endif
 
@@ -765,17 +775,23 @@ static void led_anim_render_fft()
 // against 5 s averages from the [BTTAP] line, but this detector reads a 12 ms
 // window, and the two distributions are not the same shape. With these numbers the
 // FLOOR/CEIL/GAMMA triple can be set from data rather than by eye.
+#ifndef LED_ENV_TELEMETRY_MS
+#define LED_ENV_TELEMETRY_MS 10000 // was 1000: one line per second is unreadable in a
+                                   // long capture and the level only changes on a
+                                   // timescale of seconds
+#endif
+
 static void _env_telemetry(uint32_t mean_abs, float level, bool audio_flowing)
 {
     static uint32_t last = 0;
     uint32_t now = millis();
-    if (now - last < 1000)
+    if (now - last < LED_ENV_TELEMETRY_MS)
         return;
     last = now;
 
     float raw = (float)mean_abs / 32768.0f;
     float db = raw > 0.0f ? 20.0f * log10f(raw) : -99.0f;
-    Serial.printf("[ENV] %s mean|s|=%u (%.1f dBFS) level=%.3f peak=%.3f bar=%.1f/%u%s\n",
+    LOG("[ENV] %s mean|s|=%u (%.1f dBFS) level=%.3f peak=%.3f bar=%.1f/%u%s\n",
                   audio_flowing ? "audio " : "silent",
                   (unsigned)mean_abs, db, level, led_env_peak,
                   level * (float)(majora_led_count / 2), (unsigned)(majora_led_count / 2),
@@ -869,6 +885,12 @@ void run_led_animation()
     }
     bool audio_flowing = (now - last_pcm_change_ms) < LED_PCM_ACTIVE_TIMEOUT_MS;
 
+    // The renderers only paint the LEDs they light. Without clearing first, a
+    // silent frame leaves the previous frame's pixels in the buffer and show()
+    // keeps transmitting them — the strip stays lit after playback stops.
+    // Clear the buffer, render, then show once.
+    majora.clear();
+
     if (led_anim_mode == LED_ANIM_ENVELOPE)
     {
         uint32_t mean_abs = 0, peak = 0;
@@ -888,9 +910,14 @@ void run_led_animation()
         norm = powf(norm, LED_ENV_GAMMA);
 
         // Nothing arriving (paused, stopped, disconnected) reads as silence, so
-        // the bar falls to zero rather than freezing lit.
+        // the bar falls to zero rather than freezing lit. The peak marker is
+        // dropped immediately as well: it is a peak-hold for live audio, not a
+        // keepsake that leaves two LEDs lit after the song ends.
         if (!audio_flowing)
+        {
             norm = 0.0f;
+            led_env_peak = 0.0f;
+        }
 
         // Frame-rate independent smoothing: the per-frame step is derived from the
         // real elapsed time, so 66 fps and 200 fps behave the same.
@@ -967,7 +994,7 @@ void save_led_anim_mode(uint8_t m)
     internal_storage.begin(LED_NVS_NAMESPACE, false);
     internal_storage.putUChar(LED_ANIM_NVS_KEY, m);
     internal_storage.end();
-    Serial.printf("[LED] Saved animation: %u\n", (unsigned)m);
+    LOG("[LED] Saved animation: %u\n", (unsigned)m);
 }
 
 // Runtime setter for the web UI: persist, then apply. The FFT band plan is built
@@ -980,7 +1007,7 @@ void set_led_anim_mode(uint8_t m)
         return;
     save_led_anim_mode(m);
     led_anim_mode = (led_anim_mode_t)m;
-    Serial.printf("[LED] Animation -> %s\n", _led_anim_mode_name(m));
+    LOG("[LED] Animation -> %s\n", _led_anim_mode_name(m));
 }
 
 // Read-only accessors for the web UI / status JSON.
@@ -992,11 +1019,11 @@ const char *led_anim_mode_name() { return _led_anim_mode_name((uint8_t)led_anim_
 void apply_led_anim_config()
 {
     load_led_anim_mode();
-    Serial.printf("[LED] Animation: %s (default %s)\n",
-                  _led_anim_mode_name((uint8_t)led_anim_mode),
-                  _led_anim_mode_name((uint8_t)LED_ANIM_DEFAULT));
+    LOG("[LED] Animation: %s (default %s)\n",
+        _led_anim_mode_name((uint8_t)led_anim_mode),
+        _led_anim_mode_name((uint8_t)LED_ANIM_DEFAULT));
     if (led_anim_mode != LED_ANIM_NONE)
-        Serial.println("[LED] Note: 8-bit WAV sources have no PCM tap (the library packs two frames per word); MP3/AAC/FLAC are 16-bit and work");
+        LOG("[LED] Note: 8-bit WAV sources have no PCM tap (the library packs two frames per word); MP3/AAC/FLAC are 16-bit and work\n");
 }
 
 #endif // SERVICE_LED_ANIMATIONS

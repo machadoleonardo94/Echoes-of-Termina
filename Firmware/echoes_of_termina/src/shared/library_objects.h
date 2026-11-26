@@ -9,8 +9,12 @@
 // Bluetooth A2DP sink (receives audio from a paired device)
 BluetoothA2DPSink a2dp_sink;
 
-// FTP server (power-user file management over the network)
+// FTP server (power-user file management over the network). Compiled out with
+// PORTAL_ENABLE_FTP=0 (the default): the object alone costs ~3 KB of .bss even
+// when it is never started. See shared/dependencies.h.
+#if PORTAL_ENABLE_FTP
 FtpServer ftpSrv;
+#endif
 
 //* Preferences (NVS)
 Preferences internal_storage;
@@ -27,6 +31,11 @@ Preferences internal_storage;
 //   MAJORA_LED_COUNT_DEFAULT boot default when NVS holds no setting; also the
 //                            constructor argument below, which only seeds the
 //                            initial allocation (updateLength() replaces it).
+//                            28 is Majora, the product. The 144/200 strip is the
+//                            special case and sets its count through NVS/UI: the
+//                            boot self-test calls show() at this default, and
+//                            Adafruit's RMT buffer never shrinks, so a 144
+//                            default would commit 13.8 KB on every 28-LED unit.
 //   majora_led_count         the live count (shared/variables.h). This is what
 //                            every loop, bound check and wildcard must use.
 //
@@ -38,7 +47,7 @@ Preferences internal_storage;
 // length matches the hardware actually attached.
 #define MAJORA_MAX_LEDS 200
 #ifndef MAJORA_LED_COUNT_DEFAULT
-#define MAJORA_LED_COUNT_DEFAULT 144
+#define MAJORA_LED_COUNT_DEFAULT 28
 #endif
 Adafruit_NeoPixel majora(MAJORA_LED_COUNT_DEFAULT, LED_output, NEO_RGB + NEO_KHZ800); // 5mm PTH LEDs on Majora's Mask
 
