@@ -39,7 +39,7 @@ void save_mode(DeviceMode mode)
     internal_storage.begin("device", false);
     internal_storage.putUChar("mode", (uint8_t)mode);
     internal_storage.end();
-    Serial.printf("[MODE] Saved: %s\n", mode == MODE_WIFI ? "WiFi" : "Bluetooth");
+    LOG("[MODE] Saved: %s\n", mode == MODE_WIFI ? "WiFi" : "Bluetooth");
 }
 
 DeviceMode load_mode()
@@ -48,7 +48,7 @@ DeviceMode load_mode()
     uint8_t m = internal_storage.getUChar("mode", (uint8_t)MODE_BLUETOOTH);
     internal_storage.end();
     DeviceMode mode = (m == (uint8_t)MODE_WIFI) ? MODE_WIFI : MODE_BLUETOOTH;
-    Serial.printf("[MODE] Loaded: %s\n", mode == MODE_WIFI ? "WiFi" : "Bluetooth");
+    LOG("[MODE] Loaded: %s\n", mode == MODE_WIFI ? "WiFi" : "Bluetooth");
     return mode;
 }
 
@@ -58,7 +58,14 @@ DeviceMode load_mode()
 
 void switch_mode(DeviceMode new_mode)
 {
-    Serial.printf("[MODE] Switching to %s — restarting...\n", new_mode == MODE_WIFI ? "WiFi" : "Bluetooth");
+    LOG("[MODE] Switching to %s — restarting...\n", new_mode == MODE_WIFI ? "WiFi" : "Bluetooth");
+    // The restart is 300 ms away: flush before it, or the event never lands.
+    char kv[72];
+    snprintf(kv, sizeof(kv), "from=%s,to=%s,why=gesture",
+             active_mode == MODE_WIFI ? "wifi" : "bluetooth",
+             new_mode == MODE_WIFI ? "wifi" : "bluetooth");
+    telemetry_event(TELEM_MODE, kv);
+    telemetry_flush_now();
     save_mode(new_mode);
     delay(300);
     rtc_gpio_hold_en((gpio_num_t)latch); // Hold latch HIGH through CPU reset
@@ -71,7 +78,7 @@ void switch_mode(DeviceMode new_mode)
 
 void setup_bluetooth_mode()
 {
-    Serial.println("[BT] ---- Bluetooth Mode ----");
+    LOG("[BT] ---- Bluetooth Mode ----\n");
     heap_probe("bt: entry");
 
     WiFi.mode(WIFI_OFF);
@@ -96,7 +103,7 @@ void setup_bluetooth_mode()
     // independent of the volume set here. Registered before start() so no audio
     // block is missed.
     a2dp_sink.set_raw_stream_reader(led_audio_bt_stream);
-    Serial.println("[BT] Raw stream reader registered (LED animation tap)");
+    LOG("[BT] Raw stream reader registered (LED animation tap)\n");
 
     // Reconnect to the last paired device (a few attempts) and start the sink.
     a2dp_sink.set_auto_reconnect(true, 3);
@@ -123,7 +130,7 @@ void setup_bluetooth_mode()
     // scale this used to hard-code at boot. See services/controls.h.
     heap_probe("bt: volume deferred to controls_begin");
 
-    Serial.println("[BT] Ready — pair with: Echoes_of_Termina");
+    LOG("[BT] Ready — pair with: Echoes_of_Termina\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -132,7 +139,7 @@ void setup_bluetooth_mode()
 
 void setup_wifi_mode()
 {
-    Serial.println("[WIFI] ---- WiFi Mode ----");
+    LOG("[WIFI] ---- WiFi Mode ----\n");
 
     bool connected = setup_WIFI(); // Connects or opens captive portal; false on timeout
     if (connected)
@@ -146,7 +153,9 @@ void setup_wifi_mode()
     }
     else
     {
-        Serial.println("[WIFI] Could not connect — falling back to Bluetooth mode");
+        LOG("[WIFI] Could not connect — falling back to Bluetooth mode\n");
+        telemetry_event(TELEM_MODE, "from=wifi,to=bluetooth,why=no_network");
+        telemetry_flush_now();
         active_mode = MODE_BLUETOOTH;
         setup_bluetooth_mode();
     }

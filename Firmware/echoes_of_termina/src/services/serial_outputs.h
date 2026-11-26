@@ -9,7 +9,7 @@ void serial_outputs()
 
     if (millis() - loopTimer > 10000)
     {
-        Serial.printf("\n\nTotal main loops per 10 seconds: %d \n", loopCounter);
+        LOG("[LOOP] %ld main loops in 10 s\n", (long)loopCounter);
         loopTimer = millis();
         loopCounter = 0;
 
@@ -21,9 +21,7 @@ void serial_outputs()
                  macAdress[0], macAdress[1], macAdress[2],
                  macAdress[3], macAdress[4], macAdress[5]);
 
-        Serial.printf("\n\n");
-        Serial.printf("->| HARDWARE | IP: %s | MAC: %s | RSSI: %d | \n", tempIP, macBuf, wifi_rssi);
-        Serial.printf("\n\n");
+        LOG("[HARDWARE] ip=%s mac=%s rssi=%d\n", tempIP.c_str(), macBuf, (int)wifi_rssi);
     }
 }
 

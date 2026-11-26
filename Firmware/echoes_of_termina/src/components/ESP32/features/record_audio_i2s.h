@@ -27,7 +27,7 @@ static bool mic_running = false;
 
 void setup_MIC_I2S()
 {
-    Serial.println("[MIC] SETUP STARTED!");
+    LOG("%s\n", "[MIC] SETUP STARTED!");
 
     const i2s_config_t mic_cfg = {
         .mode                 = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_RX),
@@ -54,21 +54,21 @@ void setup_MIC_I2S()
     esp_err_t err = i2s_driver_install(MIC_I2S_PORT, &mic_cfg, 0, NULL);
     if (err != ESP_OK)
     {
-        Serial.printf("[MIC] i2s_driver_install failed: %s\n", esp_err_to_name(err));
+        LOG("[MIC] i2s_driver_install failed: %s\n", esp_err_to_name(err));
         return;
     }
 
     err = i2s_set_pin(MIC_I2S_PORT, &mic_pins);
     if (err != ESP_OK)
     {
-        Serial.printf("[MIC] i2s_set_pin failed: %s\n", esp_err_to_name(err));
+        LOG("[MIC] i2s_set_pin failed: %s\n", esp_err_to_name(err));
         i2s_driver_uninstall(MIC_I2S_PORT);
         return;
     }
 
     mic_running = true;
-    Serial.println("[MIC] INMP441 ready on I2S_NUM_1 @ 16 kHz");
-    Serial.println("[MIC] SETUP FINISHED!");
+    LOG("%s\n", "[MIC] INMP441 ready on I2S_NUM_1 @ 16 kHz");
+    LOG("%s\n", "[MIC] SETUP FINISHED!");
 }
 
 // Reads up to num_samples from the INMP441 into buffer as 24-bit values
@@ -98,7 +98,7 @@ void stop_MIC_I2S()
     if (!mic_running) return;
     i2s_driver_uninstall(MIC_I2S_PORT);
     mic_running = false;
-    Serial.println("[MIC] INMP441 stopped");
+    LOG("%s\n", "[MIC] INMP441 stopped");
 }
 
 #endif // RECORD_AUDIO_I2S_H

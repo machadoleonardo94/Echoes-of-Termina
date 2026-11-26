@@ -110,11 +110,11 @@ void sd_benchmark()
 {
     if (!sdcard)
     {
-        Serial.println("[SDBENCH] no card mounted — skipped");
+        LOG("%s\n", "[SDBENCH] no card mounted — skipped");
         return;
     }
 
-    Serial.printf("[SDBENCH] card type %d, %llu MB — writing %u KB test file\n",
+    LOG("[SDBENCH] card type %d, %llu MB — writing %u KB test file\n",
                   (int)SD_MMC.cardType(),
                   SD_MMC.cardSize() / (1024ULL * 1024ULL),
                   (unsigned)(SDBENCH_WRITE_CHUNKS * SDBENCH_CHUNK / 1024));
@@ -124,7 +124,7 @@ void sd_benchmark()
     File f = SD_MMC.open(SDBENCH_PATH, FILE_WRITE);
     if (!f)
     {
-        Serial.printf("[SDBENCH] cannot open %s for writing — is the card write-protected?\n",
+        LOG("[SDBENCH] cannot open %s for writing — is the card write-protected?\n",
                       SDBENCH_PATH);
         return;
     }
@@ -136,7 +136,7 @@ void sd_benchmark()
 
     uint32_t dt_us = micros() - t0;
     uint32_t kb = (uint32_t)(written / 1024);
-    Serial.printf("[SDBENCH] write      %4u KB in %5u ms = %5u KB/s%s\n",
+    LOG("[SDBENCH] write      %4u KB in %5u ms = %5u KB/s%s\n",
                   kb, dt_us / 1000,
                   dt_us ? (uint32_t)(((uint64_t)written * 1000ULL) / dt_us) : 0,
                   written ? "" : "  (FAILED)");
@@ -152,9 +152,9 @@ void sd_benchmark()
     uint32_t r4k = sdbench_read(SDBENCH_PATH, SDBENCH_CHUNK, 0, &n4k);
     uint32_t r512 = sdbench_read(SDBENCH_PATH, SDBENCH_SMALL_CHUNK, 0, &n512);
 
-    Serial.printf("[SDBENCH] read 4KB   %4u KB           = %5u KB/s\n",
+    LOG("[SDBENCH] read 4KB   %4u KB           = %5u KB/s\n",
                   (unsigned)(n4k / 1024), r4k);
-    Serial.printf("[SDBENCH] read 512B  %4u KB           = %5u KB/s\n",
+    LOG("[SDBENCH] read 512B  %4u KB           = %5u KB/s\n",
                   (unsigned)(n512 / 1024), r512);
 
     // ── real media file, if the card has one ────────────────────────────────
@@ -165,12 +165,12 @@ void sd_benchmark()
     {
         size_t nm = 0;
         uint32_t rm = sdbench_read(media, SDBENCH_CHUNK, SDBENCH_MEDIA_MAX, &nm);
-        Serial.printf("[SDBENCH] media      %4u KB (%s) = %5u KB/s\n",
+        LOG("[SDBENCH] media      %4u KB (%s) = %5u KB/s\n",
                       (unsigned)(nm / 1024), media, rm);
     }
     else
     {
-        Serial.println("[SDBENCH] media      no file found under /Echoes");
+        LOG("%s\n", "[SDBENCH] media      no file found under /Echoes");
     }
 
     SD_MMC.remove(SDBENCH_PATH);
@@ -180,11 +180,11 @@ void sd_benchmark()
     if (r512 && (!slowest || r512 < slowest))
         slowest = r512;
     if (slowest)
-        Serial.printf("[SDBENCH] %u kbps MP3 needs %u KB/s — headroom %ux (slowest read %u KB/s)\n",
+        LOG("[SDBENCH] %u kbps MP3 needs %u KB/s — headroom %ux (slowest read %u KB/s)\n",
                       (unsigned)SDBENCH_MP3_KBPS, (unsigned)(SDBENCH_MP3_KBPS / 8),
                       (unsigned)(slowest / (SDBENCH_MP3_KBPS / 8)), (unsigned)slowest);
     else
-        Serial.println("[SDBENCH] reads failed — no throughput figure");
+        LOG("%s\n", "[SDBENCH] reads failed — no throughput figure");
 }
 
 #else

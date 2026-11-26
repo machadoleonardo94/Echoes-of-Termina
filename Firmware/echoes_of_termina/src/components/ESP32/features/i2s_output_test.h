@@ -59,18 +59,18 @@ void i2s_output_test()
     esp_err_t err = i2s_driver_install(I2S_TEST_PORT, &cfg, 0, NULL);
     if (err != ESP_OK)
     {
-        Serial.printf("[BEEP] i2s_driver_install failed: %s\n", esp_err_to_name(err));
+        LOG("[BEEP] i2s_driver_install failed: %s\n", esp_err_to_name(err));
         return;
     }
     err = i2s_set_pin(I2S_TEST_PORT, &pins);
     if (err != ESP_OK)
     {
-        Serial.printf("[BEEP] i2s_set_pin failed: %s\n", esp_err_to_name(err));
+        LOG("[BEEP] i2s_set_pin failed: %s\n", esp_err_to_name(err));
         i2s_driver_uninstall(I2S_TEST_PORT);
         return;
     }
 
-    Serial.printf("[BEEP] %d Hz tone for %d ms on BCLK=%d LRC=%d DOUT=%d — listen now\n",
+    LOG("[BEEP] %d Hz tone for %d ms on BCLK=%d LRC=%d DOUT=%d — listen now\n",
                   I2S_TEST_FREQ, I2S_TEST_MS, I2C_BCLK, I2C_LRC, I2C_DOUT);
 
     static int16_t buf[I2S_TEST_FRAMES * 2];
@@ -110,7 +110,7 @@ void i2s_output_test()
 
     i2s_zero_dma_buffer(I2S_TEST_PORT);
     i2s_driver_uninstall(I2S_TEST_PORT);
-    Serial.println("[BEEP] done");
+    LOG("%s\n", "[BEEP] done");
 }
 
 #else

@@ -33,7 +33,7 @@ extern "C" bool testSPIRAM(void) { return false; }
 
 void setup_ESP32()
 {
-    Serial.println("[ESP32] SETUP STARTED!");
+    LOG("[ESP32] SETUP STARTED!\n");
 
 #if !PINOUT_PSRAM_AVAILABLE
     //* Belt and braces: with testSPIRAM() overridden, psramInit() never reaches
@@ -44,19 +44,19 @@ void setup_ESP32()
     heap_caps_malloc_extmem_enable((size_t)-1);
 #endif
 
-    Serial.printf("[PINOUT] %s — PSRAM %s\n", PINOUT_NAME,
-                  PINOUT_PSRAM_AVAILABLE ? "enabled" : "disabled");
+    LOG("[PINOUT] %s — PSRAM %s\n", PINOUT_NAME,
+        PINOUT_PSRAM_AVAILABLE ? "enabled" : "disabled");
 
     //* Heap census — deliberately only calls that never dereference a TLSF
     //* control block, so this stays safe even if a heap handle is corrupt.
-    Serial.printf("[HEAP] malloc-visible %u KB | internal %u KB\n",
-                  (unsigned)(heap_caps_get_free_size(MALLOC_CAP_DEFAULT) / 1024),
-                  (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
-    Serial.printf("[HEAP] spiram free %u KB of %u KB | psramFound=%d psramSize=%u KB\n",
-                  (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
-                  (unsigned)(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024),
-                  (int)psramFound(),
-                  (unsigned)(ESP.getPsramSize() / 1024));
+    LOG("[HEAP] malloc-visible %u KB | internal %u KB\n",
+        (unsigned)(heap_caps_get_free_size(MALLOC_CAP_DEFAULT) / 1024),
+        (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+    LOG("[HEAP] spiram free %u KB of %u KB | psramFound=%d psramSize=%u KB\n",
+        (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+        (unsigned)(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024),
+        (int)psramFound(),
+        (unsigned)(ESP.getPsramSize() / 1024));
 
     //* Setup Watchdog
     esp_task_wdt_init(180, true);
@@ -72,16 +72,16 @@ void setup_ESP32()
     adc1_config_channel_atten(ADC1_CHANNEL_0, ADC_ATTEN_DB_12);
     esp_adc_cal_characterize(ADC_UNIT_1, ADC_ATTEN_DB_12, ADC_WIDTH_BIT_12, 1100, &adc_cal);
 
-    Serial.println("[ESP32] SETUP FINISHED!");
+    LOG("[ESP32] SETUP FINISHED!\n");
 }
 
 void setup_GPIOs()
 {
-    Serial.println("[GPIO] SETUP STARTED!");
+    LOG("[GPIO] SETUP STARTED!\n");
 
     // prog_switch (GPIO 0) is configured in setup_button_interrupt()
 
-    Serial.println("[GPIO] SETUP FINISHED!");
+    LOG("[GPIO] SETUP FINISHED!\n");
 }
 
 #endif // SETUP_ESP32

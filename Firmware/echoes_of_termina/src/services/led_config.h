@@ -126,7 +126,7 @@ void save_led_count(uint16_t n)
     internal_storage.begin(LED_NVS_NAMESPACE, false);
     internal_storage.putUShort(LED_NVS_KEY_COUNT, n);
     internal_storage.end();
-    Serial.printf("[LED] Saved count: %u\n", (unsigned)n);
+    LOG("[LED] Saved count: %u\n", (unsigned)n);
 }
 
 // ---------------------------------------------------------------------------
@@ -144,11 +144,11 @@ static void _led_apply(uint16_t count)
     uint8_t ceiling = _led_ceiling_for(majora_led_count);
     majora.setBrightness(ceiling);
 
-    Serial.printf("[LED] count=%u (max %u) ceiling=%u/255 (~%u%% , ~%u mA worst case)\n",
-                  (unsigned)majora_led_count, (unsigned)MAJORA_MAX_LEDS,
-                  (unsigned)ceiling,
-                  (unsigned)((uint32_t)(ceiling + 1) * 100UL / 256UL),
-                  (unsigned)_led_estimate_ma(majora_led_count, ceiling));
+    LOG("[LED] count=%u (max %u) ceiling=%u/255 (~%u%% , ~%u mA worst case)\n",
+        (unsigned)majora_led_count, (unsigned)MAJORA_MAX_LEDS,
+        (unsigned)ceiling,
+        (unsigned)((uint32_t)(ceiling + 1) * 100UL / 256UL),
+        (unsigned)_led_estimate_ma(majora_led_count, ceiling));
 }
 
 // Boot path: read the persisted count and apply it. MUST run before the first

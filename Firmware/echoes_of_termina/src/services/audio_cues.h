@@ -323,7 +323,7 @@ void cue_play(CueKind kind, uint8_t param)
         // WiFi mode: state cues are played where they happen, by cue_play_now(), and a
         // gesture cue has no output path at all (the decoder owns I2S when it runs).
 #if BUTTON_TRACE
-        Serial.printf("[CUE] %s (no wire in this mode)\n",
+        LOG("[CUE] %s (no wire in this mode)\n",
                       (kind < CUE_KIND_COUNT) ? cue_patterns[kind].name : "?");
 #endif
         return;
@@ -538,14 +538,14 @@ bool cue_play_now(CueKind kind)
 
     if (!cue_wire_free())
     {
-        Serial.printf("[CUE] %s skipped — the audio path is busy\n", name);
+        LOG("[CUE] %s skipped — the audio path is busy\n", name);
         return false;
     }
 
     uint32_t rate = cue_wire_open();
     if (rate == 0)
     {
-        Serial.printf("[CUE] %s skipped — no I2S wire available\n", name);
+        LOG("[CUE] %s skipped — no I2S wire available\n", name);
         return false;
     }
 
@@ -557,14 +557,14 @@ bool cue_play_now(CueKind kind)
         cue_wire_write_chunk(cue_wire_voice, portMAX_DELAY);
         if ((int32_t)(millis() - deadline) >= 0)
         {
-            Serial.printf("[CUE] %s cut short (wire timeout)\n", name);
+            LOG("[CUE] %s cut short (wire timeout)\n", name);
             cue_voice_stop(cue_wire_voice);
             break;
         }
     }
 
     cue_wire_close(true);
-    Serial.printf("[CUE] %s (%u Hz on the wire)\n", name, (unsigned)rate);
+    LOG("[CUE] %s (%u Hz on the wire)\n", name, (unsigned)rate);
     return true;
 }
 
@@ -630,14 +630,14 @@ void cue_on_bt_connection_state(esp_a2d_connection_state_t state, void *obj)
     switch (state)
     {
     case ESP_A2D_CONNECTION_STATE_CONNECTED:
-        Serial.println("[CUE] Bluetooth source connected");
+        LOG("%s\n", "[CUE] Bluetooth source connected");
         cue_play(CUE_BT_PAIRED);
         break;
     case ESP_A2D_CONNECTION_STATE_DISCONNECTED:
         // Deliberately silent: the owner asked for ONE "waiting" announcement at boot,
         // and auto-reconnect cycles through DISCONNECTED up to three times, which would
         // turn a status cue into a stutter.
-        Serial.println("[CUE] Bluetooth source disconnected (no cue, by design)");
+        LOG("%s\n", "[CUE] Bluetooth source disconnected (no cue, by design)");
         break;
     default:
         break;
@@ -660,7 +660,7 @@ void cues_begin()
     cue_build_sine();
     if (active_mode != MODE_BLUETOOTH)
     {
-        Serial.println("[CUE] Local playback mode — stream mixer off (the strip answers instead)");
+        LOG("%s\n", "[CUE] Local playback mode — stream mixer off (the strip answers instead)");
         return;
     }
 
@@ -668,7 +668,7 @@ void cues_begin()
     // switch, and false would silence the DAC.
     a2dp_sink.set_stream_reader(cue_mix, true);
     cue_registered = true;
-    Serial.println("[CUE] Mixer registered post-volume (cues are volume-independent)");
+    LOG("%s\n", "[CUE] Mixer registered post-volume (cues are volume-independent)");
 }
 
 #endif // SERVICE_AUDIO_CUES

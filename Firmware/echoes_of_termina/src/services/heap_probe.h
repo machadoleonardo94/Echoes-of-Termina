@@ -31,12 +31,12 @@ void heap_probe(const char *tag)
         snprintf(tlsf, sizeof(tlsf), "--none--");
     }
 
-    Serial.printf("[PROBE] %-18s int=%uK default=%uK psram=%uK tlsf=%s\n",
-                  tag,
-                  (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
-                  (unsigned)(heap_caps_get_free_size(MALLOC_CAP_DEFAULT) / 1024),
-                  (unsigned)(spi_total / 1024),
-                  tlsf);
+    LOG("[PROBE] %-18s int=%uK default=%uK psram=%uK tlsf=%s\n",
+        tag,
+        (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+        (unsigned)(heap_caps_get_free_size(MALLOC_CAP_DEFAULT) / 1024),
+        (unsigned)(spi_total / 1024),
+        tlsf);
 }
 
 #endif // SERVICE_HEAP_PROBE
