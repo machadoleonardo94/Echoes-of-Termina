@@ -22,3 +22,8 @@ firmware/*/
 # (tools/collect_firmware.py, docs/four-mb-n4.md). Same rule as releases/: the
 # binaries are published to the bucket, never committed.
 firmware-*.bin
+
+# Cue assets converted from the masters (tools/make_cue_assets.py). The masters in
+# assets/ are the source; the PCM under build/sounds/ is an artefact copied to the
+# card, and it is regenerable, so it is not committed.
+build/

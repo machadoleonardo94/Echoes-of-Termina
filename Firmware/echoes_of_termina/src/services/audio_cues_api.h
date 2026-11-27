@@ -49,6 +49,8 @@ enum CueKind : uint8_t
     CUE_WIFI_OK,    // WiFi mode, associated and addressed
     CUE_WIFI_FAIL,  // WiFi mode, no network (portal timeout / reconnect failed)
     CUE_LOW_BATTERY,// rail sagging: playback suspended, entering standby
+    CUE_POWER_OFF,  // the last thing the device says before it goes quiet
+    CUE_STANDBY,    // 3 s countdown, going to sleep
     CUE_VOLUME_TICK,
     CUE_KIND_COUNT
 };
@@ -73,6 +75,38 @@ void cue_play(CueKind kind, uint8_t param = 0);
 // Blocks for the length of the cue — ~0.3 s — so it is for boot and mode transitions,
 // never for a gesture response. See audio_cues.h for the wire rules.
 bool cue_play_now(CueKind kind);
+
+// ── Voice packs (docs/gesture-map-v3.md §8.6) ──────────────────────────────
+//
+// Packs are DISCOVERED, not declared: every directory under CUE_SOUNDS_DIR is a pack,
+// named by the directory, and the console lists whatever is actually on the card. The
+// alternative — a hardcoded list of pack numbers — has to agree with the card by
+// faith, and the first time it disagrees the symptom is "silent pack", which reads
+// like a hardware fault. It did exactly that once.
+//
+// "" means the built-in tones, and it is the DEFAULT: a card with nothing in
+// /Echoes/Messages behaves exactly like a build without any of this.
+#define CUE_SOUNDS_DIR "/Echoes/Messages"
+#define CUE_VOICE_MAX 8      // directories listed; more than a character set is a bug
+#define CUE_VOICE_NAME_LEN 32
+
+// The selected pack, or "" for tones.
+const char *cue_voice_get();
+// Selects a pack by directory name ("" = tones). False when that pack is not on the
+// card, so the console can refuse instead of storing a name that will never resolve.
+bool cue_voice_set(const char *name);
+// Re-reads the directory. The console calls this on every Sounds request, so a folder
+// dropped onto the card appears without a reboot.
+void cue_voice_rescan();
+uint8_t cue_voice_count();
+const char *cue_voice_at(uint8_t index);
+
+// Plays the cue whose ASSET name is `name` ("ap-up", "bt-paired", …). False when the
+// name is not one of the recorded cues; the card's test button uses this so the
+// console never needs to know the enum.
+bool cue_play_named(const char *name);
+// True when the active pack actually has that recording on the card.
+bool cue_asset_present(const char *name);
 
 // One short tick whose pitch rises with the level (volume ramp).
 void cue_volume_tick(uint8_t percent);

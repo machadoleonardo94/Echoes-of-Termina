@@ -2205,6 +2205,21 @@ code{font-family:ui-monospace,monospace;font-size:.72rem;color:#aadcff;overflow-
 </div>
 
 <div class="card">
+  <h2>Sounds</h2>
+  <div id="snd-state" class="stat">Loading&hellip;</div>
+  <div class="ctl" style="margin-top:10px" id="snd-voices"></div>
+  <div class="ctl" style="margin-top:10px">
+    <button class="btn" id="snd-test">Test cue</button>
+  </div>
+  <div class="note" id="snd-note">&nbsp;</div>
+  <div class="note">Every directory under <b>/Echoes/Messages/</b> is a pack, listed here as it
+    is found — nothing needs rebuilding to add one. Each holds <b>&lt;cue&gt;.pcm</b>,
+    44.1 kHz mono 16-bit. A cue a pack does not have falls back to its tone, so a partial
+    pack is always usable. Convert masters with
+    <code>python tools/make_cue_assets.py</code>; nothing on this board decodes MP3 for a cue.</div>
+</div>
+
+<div class="card">
   <h2>Technical data</h2>
   <div id="tech" class="kv">
     <div class="k">Status</div><div class="v">Loading&hellip;</div>
@@ -3086,8 +3101,82 @@ document.getElementById('pwr-cue').addEventListener('click', function () {
   }).catch(function () { note.textContent = 'Cue request failed.'; });
 });
 
+// ── Sounds ─────────────────────────────────────────────────────────────────
+// The list comes from the card. 'None (tones)' is index 0 and the default, so a device
+// with an empty /Echoes/Messages folder is never left without a way to speak.
+var sndInfo = {};
+
+function sndPick(name) {
+  // The pack name travels as a form field: spaces and brackets are legal in a FAT
+  // directory and encodeURIComponent keeps them intact.
+  post('/api/sounds', 'voice=' + encodeURIComponent(name)).then(function (r) {
+    return r.text().then(function (t) {
+      document.getElementById('snd-note').textContent = r.ok ? ('Pack: ' + t) : t;
+      refreshSounds();
+    });
+  });
+}
+
+function renderSounds(d) {
+  sndInfo = d;
+  var host = document.getElementById('snd-voices');
+  host.innerHTML = '';
+
+  var choices = [{ name: '', label: 'None (tones)' }].concat(
+    (d.voices || []).map(function (v) { return { name: v, label: v }; })
+  );
+  choices.forEach(function (c) {
+    var lbl = document.createElement('label');
+    lbl.className = 'switch';
+    var radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'snd-voice';
+    radio.value = c.name;
+    radio.checked = (c.name === (d.voice || ''));
+    radio.onchange = function () { sndPick(c.name); };
+    lbl.appendChild(radio);
+    var span = document.createElement('span');
+    span.textContent = c.label;
+    lbl.appendChild(span);
+    host.appendChild(lbl);
+  });
+
+  var state = document.getElementById('snd-state');
+  if (!d.sd) {
+    state.textContent = 'No SD card: only the built-in tones are available.';
+    return;
+  }
+  if (!(d.voices || []).length) {
+    state.textContent = 'No packs found in ' + d.dir + ' — tones only.';
+    return;
+  }
+  var have = (d.cues || []).filter(function (c) { return c.present; }).map(function (c) { return c.name; });
+  var miss = (d.cues || []).filter(function (c) { return !c.present; }).map(function (c) { return c.name; });
+  state.textContent = (d.voice || '(no pack selected)') + ': ' +
+    (have.length ? have.length + ' of ' + d.cues.length + ' cues recorded' : 'nothing recorded in this pack');
+  if (miss.length) {
+    state.textContent += ' · tones for: ' + miss.join(', ');
+  }
+}
+
+function refreshSounds() {
+  fetch('/api/sounds').then(function (r) { return r.json(); }).then(renderSounds).catch(function () {
+    document.getElementById('snd-state').textContent = 'Board unreachable';
+  });
+}
+
+document.getElementById('snd-test').addEventListener('click', function () {
+  var note = document.getElementById('snd-note');
+  note.textContent = 'Playing…';
+  // ap-up is the cue every pack records, so it is the honest test of a pack.
+  post('/api/cue', 'kind=ap-up').then(function (r) {
+    return r.text().then(function (t) { note.textContent = t; });
+  }).catch(function () { note.textContent = 'Cue request failed.'; });
+});
+
 refreshStatus();
 refreshNet();
+refreshSounds();
 refreshFirmware();
 refreshLogs();
 refreshLogFiles();
@@ -4112,18 +4201,83 @@ static void _portal_power_off()
     power_saving_power_off(); // does not return
 }
 
-// POST /api/cue — play the confirmation cue now.
+// POST /api/cue — play one cue now.
 //
-// A bench tool, not a feature: it answers "can this board be heard in WiFi mode?"
-// without walking through a gesture and a reboot. The reply says which sink took it,
+// A bench tool, not a feature: it answers "can this board be heard?" without walking
+// through a gesture and a reboot. With `kind=<asset name>` it plays that specific cue,
+// which is how the Sounds card tests a voice pack. The reply says which sink took it,
 // and the cue itself logs the frame count it pushed to the wire.
 static void _portal_cue()
 {
     power_saving_note_http();
-    bool ok = cue_play_now(CUE_CONFIRM);
+    bool ok;
+    if (portal_server.hasArg("kind"))
+        ok = cue_play_named(portal_server.arg("kind").c_str());
+    else
+        ok = cue_play_now(CUE_CONFIRM);
     portal_server.send(ok ? 200 : 409, "text/plain",
                        ok ? "Played on the I2S wire"
                           : "No wire: the decoder or the stream owns I2S right now");
+}
+
+// ---------------------------------------------------------------------------
+// Sounds: the voice packs (docs/gesture-map-v3.md §8.6)
+// ---------------------------------------------------------------------------
+//
+// Packs are whatever directories exist under CUE_SOUNDS_DIR — this endpoint never
+// invents a name. That is the whole point: the console reports the card, instead of
+// offering options that have to match it by faith.
+
+static const char *const _sounds_cues[] = {
+    "ap-up", "bt-paired", "wifi-ok", "wifi-fail", "standby", "low-battery", "power-off"};
+
+static void _portal_sounds()
+{
+    power_saving_note_poll();
+    cue_voice_rescan(); // a folder dropped on the card shows up without a reboot
+
+    String json = "{\"voice\":\"" + _json_escape(String(cue_voice_get())) + "\",\"dir\":\"" +
+                  _json_escape(String(CUE_SOUNDS_DIR)) + "\",\"sd\":" + (sdcard ? "true" : "false") +
+                  ",\"voices\":[";
+    const uint8_t voices = cue_voice_count();
+    for (uint8_t v = 0; v < voices; v++)
+    {
+        if (v)
+            json += ",";
+        json += "\"" + _json_escape(String(cue_voice_at(v))) + "\"";
+    }
+    json += "],\"cues\":[";
+    for (size_t i = 0; i < sizeof(_sounds_cues) / sizeof(_sounds_cues[0]); i++)
+    {
+        if (i)
+            json += ",";
+        json += "{\"name\":\"" + _json_escape(String(_sounds_cues[i])) + "\",\"present\":" +
+                (cue_asset_present(_sounds_cues[i]) ? "true" : "false") + "}";
+    }
+    json += "]}";
+    portal_server.send(200, "application/json", json);
+}
+
+static void _portal_sounds_set()
+{
+    power_saving_note_http();
+    // No argument, or an empty one, means the built-in tones. That is also the default,
+    // so a device with nothing in /Echoes/Messages can never be left silent by mistake.
+    //
+    // The name is COPIED, not held as a pointer into the request: arg() returns a
+    // String by value, and taking .c_str() from it left `name` dangling past the end of
+    // the declaration statement. cue_voice_rescan() then allocated and reused that
+    // memory, so the setter received recycled bytes — the bench saw "no pack called
+    // /Echoes/Messages/Distorted_Echo" (a path the scan itself had just built) and
+    // "no pack called <garbage>", and the click silently did nothing.
+    String want = portal_server.hasArg("voice") ? portal_server.arg("voice") : String();
+    cue_voice_rescan();
+    if (!cue_voice_set(want.c_str()))
+    {
+        portal_server.send(404, "text/plain", "No such pack on the card");
+        return;
+    }
+    portal_server.send(200, "text/plain", *cue_voice_get() ? cue_voice_get() : "None (tones)");
 }
 
 // ---------------------------------------------------------------------------
@@ -5691,6 +5845,8 @@ void start_wifi_portal()
     portal_server.on("/api/mode", HTTP_POST, _portal_mode);
     portal_server.on("/api/power/off", HTTP_POST, _portal_power_off);
     portal_server.on("/api/cue", HTTP_POST, _portal_cue);
+    portal_server.on("/api/sounds", HTTP_GET, _portal_sounds);
+    portal_server.on("/api/sounds", HTTP_POST, _portal_sounds_set);
     portal_server.on("/api/logs", HTTP_GET, _portal_logs);
     portal_server.on("/api/logs", HTTP_POST, _portal_logs);
     portal_server.on("/api/logs/erase", HTTP_POST, _portal_logs_erase);

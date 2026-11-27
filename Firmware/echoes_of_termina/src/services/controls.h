@@ -409,7 +409,9 @@ static void ctrl_power_off()
     if (led_off_override_active())
         set_led_off_override(false);
 
-    ctrl_cue(CUE_CONFIRM); // the mixer when a player is loaded, the wire when it is not
+    // Its own cue: this is the last thing the device says, and a voice pack records it
+    // separately from the generic acknowledgement.
+    ctrl_cue(CUE_POWER_OFF);
 
     // Red fade, ~0.5 s. Blocking on purpose: nothing else is going to run.
     for (int16_t s = 32; s >= 0; s--)
@@ -455,9 +457,10 @@ static void ctrl_standby_begin()
     ctrl_standby_at_ms = millis() + CTRL_STANDBY_GRACE_MS;
 
     // Three blinks over the grace: the strip is the countdown, so the user can see
-    // what is about to happen and cancel it.
+    // what is about to happen and cancel it. Its own cue, not the generic confirm:
+    // "going quiet in 3 s" is a warning, and a voice pack records it as one.
     ui_flash(3, CTRL_BLUE);
-    ctrl_cue(CUE_CONFIRM);
+    ctrl_cue(CUE_STANDBY);
     LOG("%s\n", "[CTRL] standby in 3 s — a new press cancels");
 }
 

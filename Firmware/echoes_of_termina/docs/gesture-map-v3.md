@@ -1,6 +1,10 @@
 # Gesture map v3 — wall product (TOUCH1 only)
 
-**Status:** design locked for handoff · **not implemented**
+**Status:** **implemented** — build 38, 2026-11-27. Every package in §8.1 has
+landed and, except the deferred items listed in §10, has been exercised on the
+bench. The design sections below were written first and the "landed in build N"
+notes were added as each package went in; where they disagree with an earlier
+draft, the later note wins.
 **Date:** 2026-11-27 (America/Sao_Paulo)
 **Target:** `echoes-v1-n4` only — ESP32-WROOM-32 N4, 4 MB flash, no PSRAM,
 no OTA, UART flashing. The 8 MB, V2 and V3 builds are **out of scope** for this
@@ -165,25 +169,71 @@ need `BTN_VERY_LONG_MS` retuned; keep it in one place.
 
 | event | action |
 |---|---|
-| 4 s | power off: acknowledge, red fade, `latch` LOW, then light sleep and wait for a touch |
+| 4 s | power off: acknowledge, red fade, audio/show/radio down, strip dark, **light sleep** (latch untouched), touch to wake |
 | click / double / triple / hold / repeat | logged and ignored by `controls.h`; still visible in `BUTTON_TRACE` |
 
 PROG is the boot-strap pin: holding it during reset enters the ROM loader.
 The power-off gesture is only valid after boot.
 
-**The off state (settled 2026-11-27).** Latch off plus **light sleep**, not deep
-sleep, and no timer:
+**Power topology (confirmed by the owner, 2026-11-27).** The touch module drives the
+load-enabler PMOS directly, and the firmware's `latch` output (GPIO13) is what
+*keeps* it on once the board has booted. Two consequences the map depends on:
 
-- **On battery** the rail collapses as the gate drops, so the firmware stops
-  there and the device is off. The load is gone, which lets the TP4056 reach its
-  end-of-charge state instead of trickling into a running board.
-- **On USB** the 5 V path keeps the rail up, so the board survives in light sleep
-  with the gate low. A touch on `TOUCH1` wakes it, the gate is re-asserted and the
-  board restarts. Deep sleep cannot do this — it has no way back without
-  unplugging — which is why it was replaced.
-- Only `TOUCH1` is a wake source. PROG is still held when the gesture fires, so a
-  low-level wake on it would trigger immediately.
-- No timer wake: "off" must not come back on its own.
+- the board powers up on a touch with no firmware involved, which is why `setup()`
+  must drive `latch` HIGH before anything slow — if the finger lifts first, the
+  board dies mid-boot;
+- a touch also re-powers a board whose gate the firmware dropped, so the cutoff is
+  "protected until touched", not a one-way trip. Dropping the gate is only truly
+  final while nobody touches the mask.
+
+**The off state (settled 2026-11-27, after two bench failures).** The latch is
+also the **3V3 enable**: dropping its gate takes the regulator with it. Measured
+twice (14:00 and 14:12, builds 23/24) — latch low produced
+`Brownout detector was triggered` and `rst:0xc` on **USB as well as battery**.
+There is no state where the chip is alive and the gate is low, so "drop the latch
+and sleep" is not implementable in firmware; the earlier drafts (and the review
+note that asked for it) are superseded by the split below.
+
+Three different jobs share this area, split by voltage:
+
+| condition | what happens |
+|---|---|
+| rail < **3100 mV under load** | **low-rail guard** (§7.1): suspend audio and the show, `CUE_LOW_BATTERY`, three red blinks, then standby. Re-sampled 250 ms later with the load off. |
+| resting rail ≥ `POWER_OFF_CUTOFF_MV` (3500) | the off state: audio/lightshow/radio down, strip dark, CPU 80 MHz, then light sleep in **one-hour steps**. Each wake writes exactly one `VOLT` event and goes straight back down — 24 points a day, the discharge curve of the cell across cycles. A touch on `TOUCH1` revives and restarts. The gate is held HIGH throughout. |
+| resting rail < 3500 mV | the **cutoff**: gate dropped, no wake source, deep sleep. Evaluated at **every sleep decision** — the low-rail standby, the 30-minute inactivity step, and the off state — and hourly while off. A touch re-powers the board through the PMOS, so this protects the cell until someone interacts; the firmware then boots, sees the cell is still under the floor at its next sleep decision, and cuts again. |
+
+Details that are load-bearing:
+
+- **Before arming the wake, wait for the touch line to be idle** (bounded, 3 s).
+  A press already on the line is not a request — the same rule as the boot guard.
+  If it is still held after the wait, "off" was not what the user asked for, so it
+  revives with a boot instead of sitting dark under a finger.
+- The hourly step is longer than the 180 s task watchdog, so the task leaves the
+  watch for the duration (`esp_task_wdt_delete`) — it is not meaningful with the
+  loop stopped.
+- Only `TOUCH1` wakes it. PROG is still held when the gesture fires, so a
+  low-level wake on it would fire immediately.
+- The cutoff is checked at entry and at every hourly wake, so a cell that sags
+  below the floor during storage is caught within the hour.
+
+Consequences, recorded so nobody re-opens them as bugs: the TP4056 keeps
+trickling into a sleeping board (no end-of-charge); a battery-only device drains
+slowly rather than sitting at zero (accepted — the cell is 4000 mAh and the wall
+mask is normally on power); the alarm does not fire while off (the only wake path
+is the touch module, and "off" means the alarm is off too). The hourly monitor is
+what makes the drainage visible instead of silent.
+
+**No persisted cutoff state, deliberately (owner, 2026-11-27).** The floor is only
+checked when the firmware is already deciding to sleep — and, with the low-rail
+guard, when the rail has just forced a suspension. If the cell discharges *during*
+use, the load ends in a brownout reboot, which drops the current, and the board
+then reaches the sleep decision where the gate is dropped. That is enough
+protection without an NVS flag and a boot-time state machine.
+
+Deep sleep was considered for the *off* state and rejected: it can hold the gate
+high (`rtc_gpio_hold_en`), but it loses the RTC RAM that carries the clock and
+alarm, and the alarm is the reason this board light-sleeps at all. It is used only
+for the cutoff, where nothing is coming back without external help.
 
 ### 4.3 Semantics
 
@@ -254,9 +304,10 @@ Remove, not merely unbind:
 | lights off | 4 blue blinks, then dark | low `CUE_CONFIRM` |
 | mode switch | 3 white flashes, blocking | `CUE_MODE` arpeggio |
 | reconnect / AP | 2 green blinks / 2 amber blinks | `CUE_WIFI_OK` / `CUE_AP_UP` |
-| standby | 3-blink countdown, fade | `CUE_CONFIRM` |
+| standby | 3-blink countdown, fade | `CUE_STANDBY` |
+| low battery | 3 red blinks | `CUE_LOW_BATTERY` (low, slow, falling) |
 | wake | 1 blink | `CUE_WIFI_OK` or AP cue |
-| power off | red fade | `CUE_CONFIRM` |
+| power off | red fade | `CUE_POWER_OFF` |
 | denied | 1 red blink | `CUE_DENY` |
 
 Cues are only audible when the audio path is free; the strip is the always-on
@@ -304,9 +355,28 @@ server is pumped from `loop()`, so boot is never delayed by a portal wait.
 The STA attempt is also a polled state machine; it must not block the loop, or
 the AP page freezes during association.
 
+**Implemented (build 28) in [`net_manager.h`](../src/services/net_manager.h):**
+
+- `net_begin()` starts the AP and arms the first attempt; `net_poll()` runs the
+  state machine from `loop()` and never waits.
+- The first attempt waits `NET_AP_SETTLE_MS` (1.5 s) after the AP: the association
+  current spike is the one that browns this rail out, and the old boot fired both
+  at the same instant.
+- One slot gets `NET_ASSOC_TIMEOUT_MS` (15 s) before the next is tried; a failed
+  round backs off from 60 s, doubling to 15 min, resets on success. Without the
+  backoff, a device whose network is out of range would spike the rail every
+  minute for ever.
+- The AP stays up next to the station (`WIFI_AP_STA`), so the console address the
+  user was given keeps working through the attempt. The AP grace policy after a
+  successful join is still open (§10.5) — this is the interim answer.
+- `net_restore()` replaces the old blocking `wifi_enable()`: it frees the decoder's
+  RAM, restarts the AP and returns; the station attempt follows from `loop()`.
+
 If AP+STA coexistence does not fit the heap, use the **AP-only fallback**:
 stop the AP, run the STA attempt, restart the AP on failure. The console
-blips for a few seconds; that is acceptable.
+blips for a few seconds; that is acceptable. **Measured on build 28: it fits, so
+the fallback is not needed.** AP up with the portal and mDNS: 90 KB free; one
+second later, associated: 89 KB (§6.8). Removing WiFiManager paid for the AP.
 
 ### 6.2 Two saved networks
 
@@ -324,6 +394,15 @@ Migrate the existing single `wifi/ssid` + `wifi/password` into slot 0. Boot
 tries `last`, then the other slot. The console shows both slots, the active
 one, RSSI, STA IP and AP IP, with save/forget/connect.
 
+**Implemented (build 28):** the migration runs once under a `migrated` flag (a
+device that never had WiFi does not keep probing a namespace that will never
+exist), and only writes slot 0 when it is still empty, so it can never overwrite a
+slot the console has since set. Every NVS read goes through `isKey()` first —
+`Preferences` logs `[E] nvs_get_str len fail` for a missing key, and a fresh
+device is missing all of them. The slot accessors
+(`net_slot_count/_ssid/_save/_forget`, `net_connect_slot`, `net_ap_credentials*`)
+exist now; the console that drives them is phase 3.
+
 ### 6.3 AP console
 
 - Address: **`192.168.4.1`**. Do not depend on `echoes.local` on the AP; mDNS
@@ -332,22 +411,33 @@ one, RSSI, STA IP and AP IP, with save/forget/connect.
   console and stored in NVS. Never an open AP: the console has no login yet, so
   the AP password is the only gate to audio, files and firmware.
 - AP start is non-blocking and plays `CUE_AP_UP`.
-- The portal must be AP-aware: use `WiFi.softAPIP()` for the address, skip
-  `clock_on_network_connected()` without a STA, and split the power-saving
-  note into AP-up and STA-up.
+  **As implemented (build 28):** the AP comes up on *every* boot, so the cue is
+  played only when there is **no saved network** — otherwise a device with a known
+  network would announce a hotspot nobody needs, then announce the association.
+- The portal is AP-aware: the address it logs and `/api/status` reports come from
+  `net_ip()` (STA when associated, AP otherwise), and `clock_on_network_connected()`
+  returns early without a station, so no NTP request is made over the AP.
 
-### 6.4 4 s state machine
+### 6.4 4 s state machine — implemented in build 31
 
 | state | 4 s action |
 |---|---|
 | Bluetooth mode | deny (cue) |
-| STA connected | **standby** (§7) |
-| AP up, no STA attempt running | **standby** |
-| STA down, AP down, saved slots | reconnect (`last` → other), bounded; success → STA; failure → start AP |
-| STA down, AP down, no saved slots | start AP |
+| station up | **standby** (§7): 3 s grace, then sleep |
+| AP up (with or without an attempt running) | **standby** (§7) |
+| radios down, saved slots or none | bring the AP back and arm the attempt (`net_restore()`); the success/failure branch is the state machine's job from then on |
 | radios off / asleep | wake; first press swallowed until release |
 
-This matches “WiFi down → try reconnect, else create AP; WiFi up → standby”.
+Two deliberate differences from the original table:
+
+- **The AP comes up first, always.** The table wanted "reconnect, and only create the
+  AP on failure". `net_restore()` starts the AP immediately and arms the attempt
+  behind it, because a device whose console is unreachable is a device the user
+  cannot fix — and the AP costs ~2 KB (§6.8). The reconnect still happens; it just
+  no longer gates the console.
+- **Standby wins whenever the AP is up**, even mid-attempt. "Up" is what the user
+  can see; an association in flight does not make the console unavailable.
+
 The AP-up row is deliberate: without it, 4 s would be a no-op in the state a
 fresh device lives in, and there would be no button path to standby from AP.
 
@@ -355,12 +445,11 @@ fresh device lives in, and there would be no button path to standby from AP.
 
 - **5 minutes without user HTTP activity** (background polls do not count) →
   AP/STA radio off, CPU 80 MHz, strip dark.
-  - **One window, 5 minutes.** The current 10-minute extended window once a
-    console page has been served (`POWER_SAVING_RADIO_IDLE_PAGE_MS`,
-    [`power_saving.h`](../src/services/power_saving.h:38)) is removed in v3: a
-    wall mask must not stay awake because a tab was opened once. The console is
-    cheap to bring back (a press restores the AP), so the longer window buys
-    nothing and hides the idle behaviour.
+  - **One window, 5 minutes — done in build 29.** The ten-minute extension for
+    “a page has been served” (`POWER_SAVING_RADIO_IDLE_PAGE_MS`) is gone, and with
+    it the `power_page_seen` flag: a background poll is not activity and no longer
+    selects a window at all. A wall mask must not stay awake because a tab was
+    opened once, and the console is cheap to bring back (any press restores the AP).
 - **30 minutes** → light sleep, 10 s timer + GPIO wake on TOUCH1.
 - **Wake and open are the same path:** after an idle timeout or standby, any
   press restores the network — AP if no STA, STA if a saved network is
@@ -368,25 +457,43 @@ fresh device lives in, and there would be no button path to standby from AP.
   opener while awake with AP/STA down. Because the AP is non-blocking, the wake
   press can start it immediately; do **not** require a 4 s hold to bring the
   console back.
-- `wifi_enable()` becomes `net_restore()`; the power-saving wake path and the
-  AP idle timeout both use it.
+- `net_restore()` is the single "bring the radio back" entry point: the power-saving
+  wake path, the 4 s gesture, the alarm finish and the stress test all call it, and
+  it never waits for an address.
 - AP start resets the idle timer; AP up must not be reported as “network up”
   in the STA sense.
 
-### 6.6 Console additions
+### 6.6 Console additions — landed in build 29
 
-| surface | change |
+| surface | state |
 |---|---|
-| Network card | scan, slot 0/1, save/forget/connect, AP SSID/password, STA/AP IP, RSSI, active slot |
-| Mode card | “Switch to Bluetooth” → save + ack + reboot |
-| Power card | “Power off” with confirmation **and** “Reboot”. Neither exists in the `/control` page today — only the endpoint ([`wifi_portal.h`](../src/services/wifi_portal.h:5069), handler at [`:4175`](../src/services/wifi_portal.h:4175)) — so both buttons are new, not a rewire. |
-| Status | show AP IP when in AP, STA IP when connected, and a clear “offline” state |
-| Login | **not in this version**; note the risk on the page |
+| **Network card** | **done.** Slots 0/1 with connect/forget, SSID + password with a slot selector, scan (button, blocks ~2 s), hotspot name/password with an explicit confirm, AP and STA IP, RSSI, active/last-good slot. Endpoints: `GET /api/net`, `POST /api/net/slot`, `/forget`, `/connect`, `/ap`, `/scan`. |
+| **Mode card** | **done.** “Switch to Bluetooth” → confirm → reply → 3 white flashes → save + reboot. One direction only: there is no console in Bluetooth mode, so the way back stays the triple-click. |
+| **Power card** | **done.** “Reset board” (`POST /api/reboot`, marker `[PORTAL] Reboot requested`) and “Power off” (`POST /api/power/off`, marker `[PORTAL] Power off requested from the console`). Neither existed before this build. |
+| **Status** | **done.** `/api/status` reports the address plus `net` (`sta`/`ap`/`down`), so both pages know which interface they are on. |
+| **Login** | still **not** in this version; the Network card now carries the warning (“the hotspot password is the only gate, so change it before the mask goes on a wall”). |
 
-### 6.7 Degraded / offline mode
+Two design points the implementation settled:
 
-- No STA → no NTP: manual clock, alarm still works from SD.
-- No internet → radio unavailable; hide or disable the card with a reason.
+- **The hotspot password is never returned to the page.** The card prefills the
+  hotspot *name* only; setting a password is write-only, and an empty field means
+  “keep the current one” — an empty field must never open the AP, because the AP
+  password is the only gate to a console with no login.
+- **Validation lives on the board.** A 1–7 character password is rejected with a
+  reason instead of failing as “no association” 15 s later; slot indices are bounded
+  against `NET_SLOT_COUNT`, which is why that constant lives in `net_api.h` and not
+  in the implementation.
+
+### 6.7 Degraded / offline mode — landed in build 29
+
+- No STA → no NTP: the clock stays on its restored/manual value and the alarm still
+  works from the card. `clock_on_network_connected()` now returns early without a
+  station, so nothing waits for an NTP reply that cannot arrive.
+- No internet → the radio card shows **“The hotspot has no internet… join a network
+  in the control panel first”** and disables Play, instead of failing at the button.
+  Driven by `net` in `/api/status`, so it also clears itself the moment the station
+  associates. True “no internet while associated” is not detectable without a probe
+  and is not attempted.
 - “Check for updates” needs the browser's internet; SD file management
   (upload/download/mkdir/rename/delete) works over the AP.
 - **N4 has no OTA slot:** `/api/stage-firmware`, `/api/firmware/apply` and
@@ -421,6 +528,49 @@ Existing gates to compare against: `WIFI_MIN_HEAP_KB` 70,
 above the WiFi gate with margin; if not, take the AP-only fallback and record
 the number. Add the measured figures to this document before changing the map.
 
+#### Measured on the 12-LED bench unit, 2026-11-27 (builds 26-28)
+
+| point | free heap | source |
+|---|---|---|
+| end of `setup_ESP32()` | 182-185 KB internal | `[PROBE] setup_ESP32` |
+| after SD mount | 154-156 KB | `[PROBE] setup_SDCARD` |
+| **AP up** (`softAP` returns, portal not yet built) | **102 KB** | `[NET] AP up … heap 102 KB` |
+| **AP + portal + mDNS + STA associated** | **89-90 KB** | `mode setup done` / `[NET] associated … heap 89 KB` |
+| STA only, portal + mDNS (build 26, no AP) | 91 KB | `[PROBE] mode setup done` |
+| player created, track open | 26 KB | `[AUDIO] play_path … heap=26` |
+| **SD show streaming, WiFi up** | **12 KB** | `[Lightshow] Streaming … heap 12 KB free` |
+| radio open (connection held) | 56 → 47 KB, then 18-24 KB while decoding | `[RADIO] Opening … / [AUDIO] … heap` |
+| before the radio goes off at standby | 83 KB (after the player was released) | `[MEM] Free heap before WiFi off` |
+| after the radio is off | 127 KB | `[MEM] Free heap after WiFi off` |
+| standby wake: AP up → associated | 90 KB → 88-89 KB after build 32 (77 KB before the route-leak fix, §10.16) | `[NET] AP up … / [NET] associated …` |
+
+The headline: **the AP is effectively free.** AP+STA with the portal sits at 89 KB,
+one kilobyte *below* the old STA-only figure (91 KB) — dropping WiFiManager paid
+for the second radio and then some. The AP-only fallback (§6.1) is not needed, and
+phase 3 can build the console against an AP-console assumption.
+
+Three conclusions that shape phase 3 and 4:
+
+1. **The console cannot serve requests during playback — but the AP itself is
+   nearly free.** AP+STA+portal+mDNS+STA costs 89 KB; the same build without the
+   AP (build 26) cost 91 KB, so the second radio is worth about 2 KB. What does
+   not fit is a *request*: a show runs at 12 KB free, and a page load or an upload
+   needs more than that. The map's model — console when idle, playback when not —
+   is a budget statement about serving, not about the radio being up.
+2. **The show gate was being applied to the wrong number.** `_play_standalone()`
+   used `SD_KEEP_WIFI_SHOW_KB` only when it was handed an explicit show path, but
+   `_play_path()` attaches a sibling `.echoes` anyway (the alarm and the portal's
+   Play both pass `nullptr`). That run passed the 70 KB audio gate at 87 KB free
+   and then ran a show down to 12 KB. Fixed: the gate now asks
+   `_find_lightshow_for()` whether a show exists. Whether 85 is the right figure
+   is still open — it passed here, but with only ~12 KB left afterwards.
+3. **10-20 KB is this firmware's normal steady state, not a fault.** The radio
+   passes its 45 KB gate at 47 KB and then settles at 18-24 KB while decoding,
+   for minutes, without trouble. The show's 12 KB is the low end of that band.
+   The gates are pre-flight checks, not reserves — so do not read a low steady
+   number as a bug, and do not add a "minimum free" check behind the decoder that
+   the working radio would fail.
+
 ### 6.9 Bench workflow for the next agent
 
 - Device: N4 on **COM7**, STA console at `http://192.168.2.143` or
@@ -450,32 +600,67 @@ the number. Add the measured figures to this document before changing the map.
 
 ## 7. Standby
 
-Triggered by 4 s in the states listed in §6.4.
+Triggered by 4 s in the states listed in §6.4. **Implemented in build 31** —
+`ctrl_standby_begin()` / `ctrl_standby_cancel()` in `controls.h`, counted down in
+`controls_poll()`, entered through `power_saving_sleep_now()`.
 
 | t | event |
 |---|---|
-| 0 s | 4 s gesture fires; acknowledge; start 3 s grace |
-| 0–3 s | any **new press** cancels; playback and radios unchanged |
-| 3 s | stop audio (`audio_stop_all`), radios off (`wifi_disable_for_show`), CPU 80 MHz, strip dark |
+| 0 s | 4 s gesture fires; `CUE_STANDBY`; three blue blinks span the grace; 3 s timer armed |
+| 0–3 s | any **new raw press** cancels (one white blink + `CUE_DENY`); playback and radios unchanged |
+| 3 s | `audio_stop_all()`, then `power_saving_sleep_now()`: radios off, CPU 80 MHz, strip dark |
 | 3 s+ | `_power_sleep()`: light sleep, 10 s timer, GPIO wake on TOUCH1, latch held |
 | wake | first press swallowed; `net_restore()` (AP or STA); **do not resume playback**; wake cue |
 
+Rules, and how each one is actually met:
+
+- Cancel on a **new raw press**, not on the burst events, because a `CLICK` is only
+  emitted after the 400 ms window — a press at 2.9 s would otherwise be confirmed
+  after the board had already slept. `controls_poll()` compares
+  `buttons_pressed_mask()` against the previous pass, so the 4 s gesture's own
+  finger (already down when the grace starts) never cancels, while lifting and
+  pressing again does. `REPEAT` and the hold's own `RELEASE` cannot cancel either.
+- **An alarm is never interrupted:** `ctrl_standby_begin()` denies while
+  `alarm_is_ringing()`. There is no firmware-update guard to add on the N4 — it has
+  no OTA slot.
+- **Bluetooth mode denies** (A2DP teardown/restore is not implemented).
+- **Sleep stays a loop:** `power_saving_sleep_now()` moves the idle anchor into the
+  past rather than resetting it, because `power_saving()` re-enters `_power_sleep()`
+  only while that window is already full — resetting it would have left the board
+  awake for another 30 minutes after the first 10 s timer wake.
+- The battery-powered touch module keeps driving the pin during light sleep, and
+  the alarm's 10 s timer wake still runs, so a due alarm follows the alarm path
+  with the radio off.
+
+### 7.1 Low-rail guard (3100 mV under load)
+
+Added 2026-11-27 on the owner's spec, and **decoupled from the cutoff the same day**:
+the warning sits at 3100 mV of a *loaded* rail, the latch drop at 3500 mV of a
+*resting* one. Conflating them meant a healthy cell that sagged under the decoder
+was cut at 3100, and a tired cell could sit at 3400 for days. Now the warning acts
+first, the load drops, and the resting sample decides.
+
+| condition | action |
+|---|---|
+| rail < 3100 mV on two consecutive 1 s samples, **while something is playing** | `audio_stop_all()`, `CUE_LOW_BATTERY`, three red blinks (~720 ms, blocking), then re-sample after 250 ms with the load off |
+| re-sample ≥ 3500 mV | a sag, not a flat cell: radios off (`_power_networks_off`), idle timer set past the quiet window, so the next pass sleeps in standby |
+| re-sample < 3500 mV | the cell is genuinely flat: `_power_off_cutoff()` — gate dropped, deep sleep (§4.2) |
+
 Rules:
 
-- Cancel on a **new raw press**, not on the burst events: a `CLICK` is only
-  emitted after the 400 ms window, so a press at 2.9 s would otherwise be
-  confirmed after the device has already slept. Add a small accessor such as
-  `buttons_pressed_mask()` and poll it during the grace. Do not cancel on
-  `REPEAT` or on the `RELEASE` of the same 4 s press; the hold's own tail must
-  not cancel the standby.
-- Do not enter standby while an alarm is ringing or a firmware update is in
-  progress; deny with a cue.
-- Bluetooth mode: deny (A2DP teardown/restore is not implemented).
-- The battery-powered touch module keeps driving the pin during light sleep;
-  verify the wake pulse on the bench. Its 5 s release is longer than the wake
-  detection needs.
-- The alarm's 10 s timer wake still runs; a due alarm follows the existing
-  alarm path with the radio off.
+- The sample runs at 1 Hz **only while `_power_active()`** — audio, show or alarm.
+  With the load off, the ADC reads the resting voltage, and the 3500 mV floor at
+  the sleep decision owns that case.
+- Two consecutive samples, not one: a single low reading can be a load transient,
+  and suspending playback on a transient is worse than missing one.
+- The 250 ms re-sample is the whole point of the guard: the two decisions need
+  different loads on the rail. Measuring the cell while the decoder is still
+  running would cut a healthy battery that only sagged under load.
+- `adcVoltage == 0` is treated as "no reading", never as an empty cell.
+- **A user can still start playback on a low cell.** Nothing checks the voltage at
+  play time: the guard reacts to the rail once the load is on, which is the only
+  moment the voltage means anything. The protection is that the warning, the
+  standby and the cutoff follow, not that the button refuses.
 
 ---
 
@@ -488,13 +673,13 @@ Rules:
 | 0 | Latch + `buttons_begin()` at the top; `BTN_BOOT_GUARD_MS` 2000; first-poll `from_boot`; REPEAT diagnostic | `main.cpp`, `buttons.h` |
 | 1 | New map; pause-on-release; remove volume ramps; PROG 4 s power off; lights-off 4th state; `buttons_pressed_mask()` for the standby cancel | `controls.h`, `buttons.h`, `ui_feedback.h` |
 | 2 | First boot WiFi; console “Switch to Bluetooth”; keep triple; fix stale comments | `mode_manager.h`, `wifi_portal.h` |
-| 3 | Remove WiFiManager; `net_begin`/`net_restore`/`net_poll`; two slots + migration; AP on boot; AP-only fallback | `wifi_settings.h`, `power_saving.h`, `mode_manager.h` |
-| 4 | AP-aware portal; network card/API; AP IP/mDNS; degraded cards; 5 min inactivity | `wifi_portal.h` |
-| 5 | Standby: 3 s cancelable grace; `power_saving_sleep_now()`; wake on touch; restore network, not playback | `controls.h`, `power_saving.h` |
-| 6 | Console power-off, mode and **reset** endpoints/buttons; red fade; pre-reset marker | `wifi_portal.h` |
-| 7 | Cues: AP_UP on `ap_start`, WIFI_OK/FAIL, standby countdown, pause/lights | `audio_cues.h`, `ui_feedback.h` |
-| 8 | Docs: rewrite the two gesture docs, update radio/power/console notes, fix drift | `docs/*.md` |
-| 9 | N4 heap instrumentation and measurement (boot, AP, AP+STA, player, show, idle) | `main.cpp`, `wifi_portal.h`, `power_saving.h` |
+| 3 | Remove WiFiManager; `net_begin`/`net_restore`/`net_poll`; two slots + migration; AP on boot; AP-only fallback | **landed build 28:** `net_api.h` + `net_manager.h` (new), `mode_manager.h`, `power_saving.h` |
+| 4 | AP-aware portal; network card/API; AP IP/mDNS; degraded cards; 5 min inactivity | **landed build 29:** `wifi_portal.h` (cards + `/api/net*`, `/api/mode`, `/api/power/off`), `power_saving.h` (one window) |
+| 5 | Standby: 3 s cancelable grace; `power_saving_sleep_now()`; wake on touch; restore network, not playback | **landed build 31:** `controls.h` (grace + 4 s table), `power_saving.h` (`power_saving_sleep_now`) |
+| 6 | Console power-off, mode and **reset** endpoints/buttons; red fade; pre-reset marker | **landed build 29:** `wifi_portal.h` (Power + Mode cards), `mode_api.h` + `mode_manager.h` (`mode_request_switch`) |
+| 7 | Cues: AP_UP on `ap_start`, WIFI_OK/FAIL, standby countdown, pause/lights | **landed builds 28-31:** `net_manager.h` (AP_UP when unconfigured, WIFI_OK on association, WIFI_FAIL on a failed round), `controls.h` (standby countdown, pause, lights, `CUE_LOW_BATTERY`), `audio_cues.h` (new pattern + the 60 ms wire lead-in that made WiFi-mode cues audible) |
+| 8 | Docs: rewrite the two gesture docs, update radio/power/console notes, fix drift | **landed build 32:** `two-button-ui.md` and `button-operating-summary.md` marked historical with a what-changed summary, `web-radio.md` §3.2 rewritten to the v3 map, `power-saving.md` updated to the AP console, one 5-minute window and the off state |
+| 9 | N4 heap instrumentation and measurement (boot, AP, AP+STA, player, show, idle) | **landed builds 26-32:** measured figures in §6.8; the nine points are covered except a fresh post-route-leak-fix standby wake |
 
 ### 8.2 Do not
 
@@ -567,12 +752,21 @@ drift list was missing the volume commentary in `buttons.h` / `controls.h`.
 What landed: the input layer (§3), the gesture map (§4) except the 4 s state
 machine, pause-on-release, the fourth lights state, PROG 4 s power-off with the
 light-sleep off state (§4.2), the TX cap on the wake path, and the portal-side
-transport commands. The 4 s gesture still does the old "bring the radio back"
-until phase 4.
+transport commands. (The 4 s state machine arrived in build 31, §6.4/§7.)
+
+All of it has since been exercised on the bench — every gesture, the off state,
+the console power-off, both mode directions and the console cards. The results are
+in the log excerpts summarised under §8.4 and §10; the one measurement still
+outstanding is the standby wake cycle (§6.8, "idle teardown / standby wake").
 
 Flash (UART only): `pio run -e echoes-v1-n4 -t upload --upload-port COM7`.
 Confirm build 23 on the console (`/api/info`, `"build":23`) — 22 was the map
 without the power fixes, so the number is the only way to tell them apart.
+
+Flashed 2026-11-27 13:17 (boot #167). The `first poll at 3776 ms (guard 2000 ms)`
+line is build 23's wording, so that image is on the device; the two `POWERON_RESET`
+lines ahead of it are the UART download-mode entry and the reset that ends it,
+not a fault.
 
 | # | do | expect |
 |---|---|---|
@@ -586,13 +780,174 @@ without the power fixes, so the number is the only way to tell them apart.
 | 8 | hold 1 s on an already-paused source, release | silent: no blink, no `paused` line |
 | 9 | hold 4.2 s (until the module releases) | `4 s` branch only (`restoring the radio` in WiFi, `denied` in Bluetooth); the release must **not** print `paused` |
 | 10 | double ×4 | envelope (2 blinks) → fft (3) → off (4 blinks then dark) → on (1 blink, `none`). `/api/status` `bright` unchanged at the saved level; reboot comes back lit |
-| 11 | PROG 4 s on battery | red fade → `power off — latch LOW, touch to wake if USB stays` → power gone. Touch: nothing (no rail). Reconnect USB: normal boot. The TP4056 should report end of charge without a load |
-| 12 | PROG 4 s on USB | same fade and log, then `touch while off — latch re-asserted, restarting` on a touch, and a clean boot. No `rst:0x1` |
-| 13 | let it idle 30 min, then touch to wake | `[WIFI] TX power capped at 11 dBm until connected` → `[WIFI] Reconnected: …` → full power restored. **A `rst:0x1 (POWERON_RESET)` here is the bug of §10.11, not a pass** |
+| 11 | PROG 4 s | red fade → `power off — quiet light sleep, hourly cell check, touch to wake` → silence and dark. **No `Brownout`, no `rst:` line**; the console drops because the radio is down, which is expected |
+| 12 | touch TOUCH1 while off | `touch while off — restarting`, then a normal boot; the reviving press is swallowed by the boot guard. Reviving on its own, or a `Brownout` at the gesture, means the latch is being touched again — it must not be (§4.2) |
+| 13 | leave it off for over an hour | one `[POWER] off monitor: N mV` line per hour in the serial log, and one `VOLT` record per hour in `/Echoes/logs`. That is the discharge curve; nothing else runs |
+| 13 | let it idle 30 min, then touch to wake **on USB** | `TX power capped at 11 dBm…` → `Reconnected` → full power restored. A `rst:0x1` here is the parked rail item of §10.11, not a phase-1 failure — record it and move on |
 | 14 | any hold | no volume change anywhere: no `[CTRL] volume` line except the boot one |
 
 `-DBUTTON_TRACE=1` local env for the raw-edge pass: `first poll`, the adopted
 press, REPEAT still emitted and ignored, PROG clicks logged as ignored.
+
+### 8.6 Cue sounds — voice packs on the card (implemented, build 33-38)
+
+Three recorded packs, an empty default, and the built-in tones. Packs are **discovered**
+from the card (`/Echoes/Messages/<Character>/<cue>.pcm`), selected in the console's
+**Sounds** card, and remembered as `audio/cue_pack` — a directory name, or empty for
+tones. Nothing in the firmware names a character. (`cue_voice` was the old byte-valued
+key; `cue_pack` is the string one, because NVS refuses a string write on a key that
+holds another type.)
+
+#### Format — and why not MP3
+
+The cue path writes samples straight into the I2S DMA and has **no decoder**, which
+is why a cue works in both modes and over a playing track. A decoder there would
+fight the A2DP sink in Bluetooth and the SD player in WiFi. So the card carries:
+
+- **44.1 kHz**, not 16 kHz — it is the A2DP sink's rate. A 16 kHz file would play
+  2.75× fast on the borrowed Bluetooth wire, where `bt-paired` and `power-off` are
+  heard.
+- **mono 16-bit little-endian** — the writer duplicates the sample to both
+  channels; stereo would only double the bytes.
+- **peak −6 dBFS** — a cue is *mixed into* a live Bluetooth stream after volume
+  control, so a hot cue clips against loud music.
+- **1.1–2.4 s typical, up to a 20 s hard cap** (`CUE_ASSET_MAX_MS`). The character packs
+  fit in a couple of seconds; Silvio Santos runs to 14 s and is meant to (§8.6, "long
+  cues"). A cue *blocks* for its whole duration, which is the accepted trade for a line
+  that is worth hearing in full.
+
+#### Layout — and how packs are found (build 37)
+
+```text
+/Echoes/Messages/<pack>/<cue>.pcm
+/Echoes/Messages/Demon King/wifi-fail.pcm
+```
+
+**Every directory under `/Echoes/Messages/` is a pack, and its name is the pack.** The
+console lists what it finds there; nothing in the firmware enumerates characters, and
+adding one is a folder copy, not a rebuild. The first version of this had a hardcoded
+list of numbered voices, which has to agree with the card *by faith* — and when it
+disagreed, the symptom was "one pack plays, two are silent", which reads like a card
+fault. Discovery removes the class of bug: the firmware can only ever use a directory
+it has listed.
+
+The selection is stored as `audio/cue_voice`, a **string** (the directory name), and
+**empty is the default**: a device with an empty `Messages` folder behaves exactly
+like a build without any of this. A saved pack that has since been deleted from the
+card falls back to tones at boot, with a log line saying so, rather than holding a
+name that resolves to nothing.
+
+The Sounds card re-reads the directory on every request, so a pack copied onto the
+card appears without a reboot.
+
+**Migrating from the earlier layout:** files under `/Echoes/Sounds/<slug>/` are not
+found any more. Rename the folder on the card — `/Echoes/Sounds` → `/Echoes/Messages`,
+and `distorted-echo` → `Distorted Echo`, `demon-king` → `Demon King` — or re-run the
+conversion tool, which now writes the `Messages` tree directly.
+
+The seven cues the owner recorded (build 34 adds `wifi-ok`), and what each one
+replaces:
+
+| asset | cue | fires when |
+|---|---|---|
+| `ap-up` | `CUE_AP_UP` | fresh device, no saved network: "configure me". Its tone is a two-beep beacon, which as of build 36 really is two beeps (see §10.17) |
+| `bt-paired` | `CUE_BT_PAIRED` | a phone connects |
+| `wifi-ok` | `CUE_WIFI_OK` | station associated — **and on every standby wake**, see below |
+| `wifi-fail` | `CUE_WIFI_FAIL` | a saved-network round failed, or the station dropped |
+| `standby` | `CUE_STANDBY` | 4 s gesture, 3 s countdown starts |
+| `low-battery` | `CUE_LOW_BATTERY` | rail under load < 3100 mV, playback suspended |
+| `power-off` | `CUE_POWER_OFF` | PROG 4 s or the console's Power off |
+
+**`wifi-ok` also speaks on every wake**, because a wake restores the radio and the
+association is what reports it (§4.5, "wake | 1 blink | `CUE_WIFI_OK` or AP cue").
+With a tone that is a blip; with a 1.7–2.0 s recording, touching the mask to pause
+something means listening to a phrase first. Nothing is broken — but if it turns
+out to annoy, the fix is to drop the cue from the wake path and keep the blink,
+not to shorten the recording.
+
+`power-off` and `standby` are new `CueKind`s (build 33): they used to borrow
+`confirm`, which made "the lights changed" and "the device is going to shut down"
+the same sound.
+
+#### Two limits, both deliberate for now
+
+1. **Recorded cues play on the wire path only** — boot, association, the low-rail
+   guard, shutdown. A cue *mixed into* a live Bluetooth stream (the A2DP callback)
+   cannot read the card: a blocking SD read there would stall the audio, so those
+   cues stay synthesised. That is why `bt-paired` is recorded but is only heard
+   when the sink's wire is idle at the moment of connection.
+2. **A partial pack is normal.** Any cue without a recording falls back to the
+   tone, per cue, so the seven recorded moments live next to the seven tone-only
+   ones (`play`, `pause`, `next`, `confirm`, `deny`, `mode`, `bt-wait` — the owner
+   chose to skip recording those; they are the ones a hand hears most often, so the
+   mix is deliberate and reversible one file at a time).
+
+#### Tooling
+
+[`tools/make_cue_assets.py`](../tools/make_cue_assets.py) converts the masters in
+`assets/` into the tree above, normalising each to −6 dBFS and printing the
+duration and size so a too-long cue is visible before it reaches the card:
+
+```text
+python tools/make_cue_assets.py               # into build/sounds/Echoes/Messages/ (git-ignored)
+python tools/make_cue_assets.py --out D:/card # straight onto a mounted card
+python tools/make_cue_assets.py --check       # measure only
+```
+
+Masters are found recursively and named `[Pack]Cue name.mp3` — the bracketed name is the
+pack, or, for a file without one, the folder it sits in. **There is no roster in the
+tool either**: any pack name is accepted, made FAT-safe, and used verbatim as the
+directory, because a tool with its own list would disagree with the card exactly the way
+the firmware used to. The cue half of the stem is matched after normalising separators
+(`Bluetooth_connected` and `Bluetooth connected` are the same cue) against one table at
+the top of the script, which must stay in step with `cue_asset_name()` in
+`audio_cues.h`. Two naming quirks the three packs already have, both handled there:
+
+- `Disengaging` (Distorted Echo, Sandrone) and `Standing by` (Demon King) are the
+  same moment — the standby countdown — and both map to `standby`. The owner has a
+  separate `Power off`, so the only state left for it is the countdown.
+- `[Demon King]Device connected` has **no cue**: the vocabulary has one "a phone
+  connected" moment and that pack has two recordings for it, so
+  `Bluetooth_connected` is the one that plays. The extra file is listed under
+  `IGNORED_STEMS` and the tool prints it as "skipped by design" rather than failing,
+  which keeps a pack usable while it carries material the firmware has no slot for.
+
+The tool prints a warning for any cue longer than 3 s. Demon King's `wifi-fail` is
+**3.27 s**, the longest of the three character packs: under the 4 s hard cap, so it plays
+whole, but it blocks the loop for that long when a round of slots fails — the console page
+stalls with it. Shortening that one master is worth considering; the alternative is a
+shorter recording per failure, and nobody needs a long apology for a dead access point.
+
+The **Silvio Santos** pack is the reason the cap moved. Its cues run 4.3–14.1 s
+(`bt-paired` 14.1 s, `power-off` 13.1 s, `wifi-ok` 13.4 s), which the old 4 s limit cut
+mid-sentence. The owner's call (2026-11-27) is that a frozen device is acceptable while
+a line plays — so `CUE_ASSET_MAX_MS` is now 20 s, above the longest recording in any
+pack, and it exists only to stop a DMA or card fault hanging the loop forever.
+
+Two consequences, both intended:
+
+- **The console and the gestures are dead for the length of a long cue.** No HTTP, no
+  button polling, no station retry. `wifi-ok` speaking for 13 s at boot therefore delays
+  the console by 13 s on that pack. Accepted, not accidental.
+- **The strip follows the cue.** Each block written to I2S is also pushed into the same
+  PCM tap the SD player and the A2DP sink feed, and `run_led_animation()` is pumped from
+  the cue loop. So the envelope and FFT modes animate the recording with no special case
+  in the renderer, and the bar falls back to silence once the cue ends because the tap
+  goes quiet. A 15 s joke on a dark mask would read as a crash; on a lit one it reads as
+  a performance.
+
+The honest downside: a long cue cannot be cancelled. A press during it is only seen
+after it finishes, so it lands as the next gesture. If that turns out to matter, the fix
+is to poll the buttons inside the cue loop and abort on a press — the plumbing is already
+there (`buttons_pressed_mask()`).
+point.
+
+Total for the three packs, twenty-one files: **3.5 MB**, which is nothing on a card
+and is why PCM quality was not traded away for size.
+
+Cues fire before the card is mounted on some paths (`CUE_BT_WAIT` in
+`setup_bluetooth_mode()`), and `cue_asset_play()` returns false when `sdcard` is
+false, so that case is covered by the tone fallback.
 
 ---
 
@@ -616,6 +971,20 @@ press, REPEAT still emitted and ignored, PROG clicks logged as ignored.
 | N4 firmware | `/api/stage-firmware` 501; `/firmware.bin` ignored; UART flash only |
 | Hardware | measure 5 s release; triple/double reliability; touch wake from light sleep; AP+STA heap; AP range |
 
+**Outstanding as of build 38** — the honest list, so none of it reads as "verified" by
+omission:
+
+| what | why it is not done |
+|---|---|
+| alarm due **during standby** | the only test that needs the clock to reach the alarm; owner is checking it when it next fires |
+| low-rail guard on a cell that actually sags | the thresholds were exercised with `-DPOWER_LOW_RAIL_MV` / `-DPOWER_OFF_CUTOFF_MV` overrides on USB, never on a real discharge |
+| off state **on battery** (latch released, rail gone) | same reason: on USB the rail cannot go away |
+| AP range from the wall | needs the mask in its final enclosure |
+| SD-log review (hourly `VOLT`, unexercised rows) | the card has to be read by the owner; the firmware does not ship a log viewer that works without the console |
+
+Everything else in this table has been exercised on the N4 bench at least once, and the
+log line that proves it is quoted next to the relevant section.
+
 ---
 
 ## 10. Risks and open items
@@ -626,13 +995,18 @@ press, REPEAT still emitted and ignored, PROG clicks logged as ignored.
 2. **Touch wake** — the module is battery powered, which resolves the power
    concern; still verify it drives the pin during light sleep and that the
    wake pulse is long enough.
-3. **AP+STA coexistence** may not fit the heap; the AP-only fallback is
-   accepted.
+3. **AP+STA coexistence** fits: 89 KB with the AP, the portal, mDNS and an
+   association (build 28), which is *below* the old STA-only 91 KB — dropping
+   WiFiManager paid for the second radio. The AP-only fallback (§6.1) stays in the
+   document as the contingency if a later build spends that margin; it is not
+   needed now.
 4. **Console login is deferred.** Until it exists, the WPA2 AP password is the
    only gate; the default `abcd1234` is weak and shared. Document it and plan a
    per-device password or login.
 5. **AP grace policy** after a successful STA join (30 s, or until the last
-   client leaves) is not settled; pick one and document it.
+   client leaves) is not settled; pick one and document it. Interim: the AP stays
+   up next to the station, so `192.168.4.1` keeps working after the LAN address
+   appears.
 6. **2 s boot guard:** the first-poll `from_boot` check is mandatory, or a
    touch during the guard becomes a hold and pauses at release.
 7. **1 s margin** between `VERY_LONG` (4 s) and the module release (5 s) is
@@ -648,66 +1022,121 @@ press, REPEAT still emitted and ignored, PROG clicks logged as ignored.
     is gone. The one thing it cannot survive is a USB-only board whose touch
     module stops driving the pin — there is no console and no timer in that
     state, so `TOUCH1` is the single way out. Worth a deliberate bench test.
-11. **The wake path used to brown out.** Bench log, 2026-11-27 13:15: a 30-minute
-    light-sleep wake restored the radio and the board took a `POWERON_RESET`
-    (`boot:0x7` download, then `0x1f`) — i.e. the rail dropped far enough to
-    reset the chip, at 4.18 V, at the moment the radio started. The boot path
-    caps TX at `ECHOES_WIFI_TX_DBM` (11 dBm) for association; `wifi_enable()`,
-    the wake path, did not. It now applies the same cap and restores 19.5 dBm on
-    connect. **Not confirmed as the root cause** — the build that produced that
-    log also contains a 1200 ms "soft-start" / rail-check streak that is not in
-    this tree, so the two need reconciling before the next flash. Verify by
-    waking from idle and watching for `rst:0x1` vs a clean `[WIFI] Reconnected`.
-11. **N4 heap is unmeasured.** AP+STA+console may not fit without PSRAM;
-    measure the nine points in §6.8 and take the AP-only fallback if the idle
-    console falls below `WIFI_MIN_HEAP_KB`. The bench image also has
-    `STRESS_TEST=1` and a 12-LED strip, so it does not represent the wall mask.
+11. **Rail sag is a hardware item, parked (2026-11-27).** Bench evidence: the
+    board browns out at a ~3800 mV rail when it is *not* USB-powered; on USB it
+    resists, which masks the symptom. The 13:15 wake showed the severe end of it
+    — `rst:0x1 (POWERON_RESET)` with `boot:0x7`, i.e. the rail went away, GPIO0
+    floated low and the ROM loader answered. A "soft-start" attempt (settle, rail
+    check, brownout streak) was built around 01:00 that night from a tree that
+    left no trace in this repo or its history; **do not reimplement it blind.**
+    What stays is the cheap, symmetric half: the wake path now applies the same
+    `ECHOES_WIFI_TX_DBM` cap as boot. It is not claimed to fix the rail. Chase
+    this with [`power-characterisation-v1-plan.md`](power-characterisation-v1-plan.md),
+    not with the gesture map.
 12. **No OTA on the N4.** Every iteration is a UART flash; the console cannot
     update this target (`/api/stage-firmware` returns 501) and a
     `/firmware.bin` on the card is ignored.
+13. **There is no firmware power-off on this revision.** The latch is the 3V3
+    enable (§4.2): dropping it browns the board out on USB and battery alike.
+    "Power off" is a quiet light sleep with an hourly cell record, ended by a
+    touch; the TP4056 never sees end-of-charge. The one latch drop is the
+    3500 mV cutoff, which is a protection rather than a control — and because the
+    touch module drives the same PMOS, a touch re-powers the board even after a
+    cut, so the protection lasts until someone interacts. If the product needs a
+    true zero-draw off that a user can toggle, that is a hardware change and it
+    should be decided before the wall enclosure is closed.
+14. **Cues are silent in WiFi mode (bench, 2026-11-27) — fixed in build 30.**
+    The same cue was audible in Bluetooth and inaudible in WiFi. Cause: WiFi
+    installs I2S per cue and removes it after, while Bluetooth's A2DP sink keeps
+    the clocks running from boot, so the MAX98357A was still waking up over a 45 ms
+    blip. Fixed with a 60 ms silent lead-in whenever the cue installs the
+    peripheral itself; verified (`[CUE] confirm (44100 Hz, 4224 frames on the
+    wire)` with sound). The frame count stays in the log because it separates
+    "driver never wrote" from "amp/level" in one line.
+15. **A state cue must never be *queued* in WiFi mode (regression, fixed build
+    32).** `net_manager` announced the association with `cue_play(CUE_WIFI_OK)`,
+    which `audio_cues.h` documents as a no-op outside Bluetooth (there is no
+    mixer and `cue_wire_pump()` is Bluetooth-only) — so every WiFi association
+    after phase 2 completed in silence. `net_manager` now uses one helper,
+    `_net_cue()`, that plays immediately and falls back to the queue only in
+    Bluetooth, where the wire is busy by definition. Earlier build 28 was audible
+    because `setup_WIFI()` had used `cue_play_now()` directly.
+16. **Route registration leaked one handler set per wake (fixed build 32).**
+    `start_wifi_portal()` runs again on every radio restore, and
+    `WebServer::on()` appends to its handler list rather than replacing it;
+    `close()` only closes the socket. Each standby wake therefore leaked ~45
+    handlers (bench: 89 KB free at boot, 77 KB after one wake). Registration is
+    now guarded by a one-per-boot flag; `begin()` still re-listens on every start.
+17. **A cue tone after a silence never played (fixed build 36).** Found by the frame
+    count the asset work added, not by listening: `_net_cue(CUE_AP_UP)` fell back to
+    the tone and logged **6,656 frames**, where the pattern is 240 ms — 10,584
+    frames. `cue_voice_render()` only advanced to the next pattern entry when a
+    *tone* ended, so the middle gap (`beep - 60 ms - beep`) was rendered as silence
+    and then the voice went idle: the "configure me" beacon had been a single beep
+    followed by silence since the pattern was written. The gap now advances the
+    index when it expires. Nothing else in the vocabulary had a mid-pattern gap, so
+    nothing else was affected — and it is a reminder that a cue's *frame count* is
+    the cheapest correctness check this path has.
+18. **A pack selection read freed memory (fixed build 38).** `_portal_sounds_set()`
+    wrote `const char *name = portal_server.arg("voice").c_str()` — but `arg()`
+    returns a `String` **by value**, so the pointer dangled past the declaration
+    statement, and `cue_voice_rescan()` then allocated and reused that memory before
+    the setter read it. The bench saw `no pack called /Echoes/Messages/Distorted_Echo`
+    (a path the scan had just built) and `no pack called <garbage>`; the click did
+    nothing, because the setter rejected the name and kept the previous selection. It
+    failed *safely*, which is exactly why it read as a flaky UI instead of corruption
+    — and why it took a log line quoting the offending name to see it. Lesson: in this
+    codebase `.arg(...)` results are copied into a `String` before any later call that
+    allocates. The length check in `cue_voice_set()` is the second line of defence.
+19. **The authored lightshows on the card contain no commands.** `lost_woods.echoes`,
+    `wisdom.echoes` and `Storms.echoes` each parse as `0 commands, 0 track header(s)`,
+    so `[SHOW] Lightshow load failed` and the mask runs dark for the whole track. This
+    is card **content**, not firmware: the player and the streaming path are measured
+    working (a show streams at 12 KB free, §6.8), and the alarm path is unaffected
+    because it plays the audio only. Whoever authored those files — or the tool that
+    exported them — needs to produce a non-empty command list before any wall track
+    has a lightshow. Worth checking the exporter first: three unrelated tracks failing
+    identically points at the writer, not the material.
 
 ---
 
 ## 11. Appendix — code anchors and doc drift
 
-Current anchors (pre-v3):
+Anchors as of build 28 (post-v3 implementation):
 
 | item | location |
 |---|---|
 | latch drive + `buttons_begin()` | [`main.cpp`](../src/main.cpp:25) (latch), [`:33`](../src/main.cpp:33) (buttons) |
-| gesture constants and wiring | [`buttons.h`](../src/services/buttons.h:86) |
-| `from_boot` / poll | [`buttons.h`](../src/services/buttons.h:172) |
-| current two-button map | [`controls.h`](../src/services/controls.h:419) |
-| volume ramp to remove | [`controls.h`](../src/services/controls.h:101) |
+| gesture constants and wiring | [`buttons.h`](../src/services/buttons.h:94) |
+| `from_boot` / poll / boot guard | [`buttons.h`](../src/services/buttons.h:172) |
+| the gesture map (new) | [`controls.h`](../src/services/controls.h:419) |
 | mode persistence / switch | [`mode_manager.h`](../src/services/mode_manager.h:31) |
-| WiFiManager portal to remove | [`wifi_settings.h`](../src/services/wifi_settings.h:78) |
-| portal start (STA-only) | [`wifi_portal.h`](../src/services/wifi_portal.h:5020) |
-| `wifi_enable()` → `net_restore()` | [`wifi_portal.h`](../src/services/wifi_portal.h:5495) |
-| standby constants / wake guard | [`power_saving.h`](../src/services/power_saving.h:37) |
+| the network core (replaces WiFiManager) | [`net_manager.h`](../src/services/net_manager.h) + [`net_api.h`](../src/services/net_api.h) |
+| portal start (AP-aware) | [`wifi_portal.h`](../src/services/wifi_portal.h:5144) |
+| `net_restore()` (replaces `wifi_enable()`) | [`net_manager.h`](../src/services/net_manager.h) |
+| radio teardown (single path) | [`wifi_portal.h`](../src/services/wifi_portal.h:5331) |
+| standby / off state / low-rail guard / cutoff | [`power_saving.h`](../src/services/power_saving.h:37) |
 | blink cap (4) | [`ui_feedback.h`](../src/services/ui_feedback.h:78) |
 
-Known drift to fix while implementing:
+Known drift — **all of it resolved in build 32**; kept as the record of what the
+docs had wrong before the implementation:
 
-- `mode_manager.h:19` and `buttons.h:90` still say “triple-click PROG” /
-  “reboot-class hold”.
-- `web-radio.md:129` documents double-click = reconnect and next/previous as
-  logged no-ops; that belongs to an earlier single-button map and must not be
-  carried into v3. In v3, radio advance is `click` and radio reconnect is the
-  network/standby state machine.
-- `two-button-ui.md:85` shows a PROG triple from the earlier map; the shipped
-  map uses EXT triple.
-- `two-button-ui.md` §3 says playback always needs WiFi down; the code now
-  keeps it up for ≤56 LEDs and enough heap.
-- `power-saving.md` describes the WiFiManager portal and the old button wake;
-  it needs the AP console and 2 s guard notes.
-- **The volume map is documented in more places than the table.** Checked
-  against the tree on 2026-11-27, these all describe the ramp and must go with
-  it: [`buttons.h`](../src/services/buttons.h:33) (the ladder walkthrough calls
-  REPEAT “what a volume ramp runs on”) and [`:88`](../src/services/buttons.h:88)
-  (“press-and-hold starts here (volume ramps)”);
-  [`controls.h`](../src/services/controls.h:18) (the file header table) and
-  [`:527`](../src/services/controls.h:527) (the `[CTRL] map:` lines printed at
-  boot); `two-button-ui.md` §9 and `button-operating-summary.md` §4.
-- **Default mode is still Bluetooth.** `mode_manager.h:48` defaults
-  `load_mode()` to `MODE_BLUETOOTH` when there is no key; §5 makes first boot
-  WiFi, so the default changes with the map, not with the docs.
+- `mode_manager.h` no longer says “triple-click PROG” or describes the
+  WiFiManager fallback; the file header, `load_mode()` default and
+  `setup_wifi_mode()` all match §5. (build 28)
+- `web-radio.md` §3.2 documented double-click = reconnect and next/previous as
+  logged no-ops. Rewritten to the v3 map: click advances favourites, hold pauses,
+  4 s is the network/standby state machine. (build 32)
+- `two-button-ui.md` showed a PROG triple and a PROG/EXT volume ramp. The note is
+  now marked historical with a one-line-per-change table at the top. (build 32)
+- `two-button-ui.md` §3 said playback always needs WiFi down; the code keeps it up
+  for ≤56 LEDs and enough heap, and §6.8 has the measurement.
+- `power-saving.md` described the WiFiManager portal, a 10-minute page window and
+  the old two-button wake. Updated to the AP console, one 5-minute window, TOUCH1
+  as the only wake source, and the on-demand standby. (build 32)
+- The volume map was documented in more places than the table — the
+  `buttons.h` ladder walkthrough, the `controls.h` header and boot log lines,
+  `two-button-ui.md` §9, `button-operating-summary.md` §4. All rewritten with the
+  removal, not just unbound. (builds 26/32)
+- **Default mode is now WiFi.** `load_mode()` defaults to `MODE_WIFI` when there
+  is no key, matching §5. (build 28)
