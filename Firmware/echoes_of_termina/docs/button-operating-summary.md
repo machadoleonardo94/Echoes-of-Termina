@@ -1,5 +1,16 @@
 # Button interface — operating summary
 
+> **Historical from 2026-11-27 (build 26 onwards).** The shipped interface is the
+> single-input wall map in [`gesture-map-v3.md`](gesture-map-v3.md). This note is kept
+> as the *gesture-recognition* reference, which did not change: debounce, the 50 ms
+> minimum press, the 400 ms burst window, the boot guard and `from_boot` all still
+> describe `buttons.h` exactly. What did change is the binding above it — PROG is now
+> a service button (4 s = power off, everything else ignored), and TOUCH1 carries
+> click / hold / double / triple / 4 s.
+>
+> **The "at a glance" map below is the pre-v3 map.** Do not port it; port
+> `gesture-map-v3.md` §4.
+
 A self-contained description of the two-button interface, written to be ported to
 another firmware. It states the wiring, the gesture recognition rules, and what each
 gesture does; implementation details that only matter on this board are marked as such.
@@ -7,7 +18,7 @@ gesture does; implementation details that only matter on this board are marked a
 Source of truth: `src/services/buttons.h` (gestures) and `src/services/controls.h`
 (actions). Pin numbers come from `src/shared/pinout.h`.
 
-**At a glance** — the shipped map:
+**At a glance** — the *pre-v3* map (kept for the record; see the banner above):
 
 ```
 PROG (GPIO0)       click play/pause    hold+repeat vol-    very long restart song

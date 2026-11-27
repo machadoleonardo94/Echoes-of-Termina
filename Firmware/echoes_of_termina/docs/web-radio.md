@@ -128,15 +128,22 @@ I2S but keeps the TCP connection and buffers, exactly like the SD player.
 
 | Area | Behaviour |
 |---|---|
-| `POST /api/play` (SD) | Stops the radio first (`_play_standalone`), then takes Wi-Fi down as before |
-| Button short-press (PROG) | Pauses/resumes the **stream** with Wi-Fi up (the SD `WiFi on` guard is bypassed only for radio) |
-| Button double-press | Queues a reconnect (`audio_restart_track`) |
-| Button next/previous | Logged no-op: a live stream has no next |
-| `audio_has_track()` | True while a stream is loaded, so an idle PROG press does not start a random show |
-| Alarm / standalone show | Stops the radio (`wifi_enable()` → `_release_audio()`) |
+| `POST /api/play` (SD) | Stops the radio first (`_play_standalone`), then takes Wi-Fi down when the show needs the heap |
+| Click on TOUCH1 while a stream plays | **Advances to the next saved favourite** (`audio_next_favorite()`), N blinks; it queues the open so the handler never blocks. That is the v3 map (`gesture-map-v3.md` §4.1) |
+| Hold on TOUCH1 | Pauses the stream (pause-only; a hold on a paused stream is a no-op) |
+| 4 s on TOUCH1 | Network/standby state machine, not a radio action |
+| `audio_has_track()` | True while a stream is loaded, so an idle click does not start a random show |
+| Alarm / standalone show | Stops the radio (`net_restore()` → `_release_audio()` on the way back) |
 | Standby | A playing/paused stream keeps the board awake (`audio_is_playing`/`audio_is_paused`) |
+| Low-rail guard | A stream whose rail sags below 3100 mV is suspended like any other source, then the resting sample decides standby vs cutoff (`gesture-map-v3.md` §7.1) |
 | LED strip | Generated animations still run from the PCM tap; no `.echoes` show is attached |
 | Lightshow | Stopped when the stream opens; radio has no timeline |
+
+> **Button map note (2026-11-27).** This table used to describe the earlier
+> two-button map: PROG click = pause/resume, double = reconnect, next/previous =
+> logged no-ops. None of that exists in the wall product — the only reachable input
+> is TOUCH1 and the map is `gesture-map-v3.md` §4. Do not carry the old rows
+> forward.
 
 ### 3.3 Limits
 

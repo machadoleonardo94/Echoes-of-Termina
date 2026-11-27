@@ -1,7 +1,11 @@
 # Power saving / standby
 
-**Status:** prototype implemented for the N4 development board. Not measured on
-hardware yet; timings and current figures are targets, not results.
+**Status:** implemented and exercised on the N4 bench board (builds 23-32,
+2026-11-27). The stage transitions, the wake path and the on-demand standby have
+all been seen in a serial capture; the **current draw figures are still targets**,
+not measurements — the one thing this note cannot tell you is how many mA the
+sleep states actually use. Cell monitoring is real: the off state wakes hourly and
+writes one `VOLT` record per hour (`gesture-map-v3.md` §4.2).
 
 The monitor lives in [`power_saving.h`](../src/services/power_saving.h) and is
 called once per `loop()` from `main.cpp`. It is enabled by
@@ -15,7 +19,7 @@ called once per `loop()` from `main.cpp`. It is enabled by
 no SD player playing or paused
 no authored lightshow
 no alarm ringing
-no portal activity for 5 minutes (10 minutes once a page has been served)
+no user HTTP activity for 5 minutes
 no Bluetooth client
 ```
 
@@ -29,11 +33,11 @@ the Diagnostics card. `WebServer::client()` is not used for this: it still point
 at the previous request when the new one is accepted.
 
 The page's own timers — `/api/status` every 3 s, `/api/clock` and `/api/radio`
-every 5 s — are **not** activity. They mark the console as "seen" (which selects
-the 10 minute window) but do not reset the timer, so a forgotten tab cannot hold
-the board awake forever: ten minutes after the last click, radios drop anyway and
-the page goes stale until a button wakes the board. With no page ever served, the
-window is five minutes.
+every 5 s, `/api/net` every 10 s — are **not** activity and, since 2026-11-27,
+select nothing: the ten-minute "a page has been served" extension was removed in
+build 29 (`gesture-map-v3.md` §6.5). One window, five minutes, measured from the
+last real action. A forgotten tab therefore cannot hold the board awake, and the
+page going stale is the visible sign that it slept.
 
 The monitor runs in WiFi mode only. In Bluetooth mode the A2DP sink owns I2S and
 has a different teardown/restore path; sleeping there is a separate job.
@@ -42,30 +46,34 @@ has a different teardown/restore path; sleeping there is a separate job.
 
 | Idle time | Action | Expected effect |
 |---|---|---|
-| 5 min (10 with a page seen) | Radios off, CPU 80 MHz, strip cleared | Removes the largest idle consumer: WiFi |
-| 30 min | Light sleep, wake on button or 10 s timer | CPU and digital peripherals clock-gated |
+| 5 min | Radios off, CPU 80 MHz, strip cleared | Removes the largest idle consumer: WiFi |
+| 30 min | Light sleep, wake on TOUCH1 or 10 s timer | CPU and digital peripherals clock-gated |
+
+The same state is reachable on demand: the **4 s gesture** enters standby after a
+3 s cancelable grace (`gesture-map-v3.md` §7), and the console's **Power off**
+button does it immediately (§4.2 of the same note).
 
 ### Stage 1 — radios off
 
-- `wifi_disable_for_show()` stops OTA, the portal, mDNS and WiFi.
+- `wifi_disable_for_show()` stops OTA, the portal, mDNS and WiFi, and tells the
+  network state machine (`net_note_down()`) that its AP is gone.
 - `setCpuFrequencyMhz(80)`.
 - `majora.clear()` + `show()`.
 - A stopped player is released first.
 
-The device is **not reachable over WiFi** after this point. Either button wakes
-it: a button event runs `_power_restore()`, which sets 240 MHz, calls
-`wifi_enable()` and starts a 1.2 s guard so the wake press cannot also play or
-skip.
+The device is **not reachable over WiFi** after this point. A press wakes it: a
+button event runs `_power_restore()`, which sets 240 MHz, calls `net_restore()`
+(AP first, then the station attempt — both non-blocking) and starts a 1.2 s guard
+so the wake press cannot also play or skip.
 
 ### Stage 2 — light sleep
 
-- `esp_light_sleep_start()` with a 10 s timer and GPIO wake on both buttons.
-- `PROG` wakes on LOW, `EXT` on HIGH; per-pin `gpio_wakeup_enable` is used
-  because the two buttons have opposite polarity.
+- `esp_light_sleep_start()` with a 10 s timer and GPIO wake on TOUCH1 (`PROG` is
+  no longer a user input; `gesture-map-v3.md` §4.2).
 - The power-latch pin (`latch`) is held with `rtc_gpio_hold_en()` across the
   sleep. Without that hold the PMOS latch can release and the board powers off.
 - On wake: release the hold, disable the wake sources, `rtc_gpio_deinit()` the
-  button pads, re-run `buttons_begin()`, restore 240 MHz.
+  button pad, re-run `buttons_begin()`, restore 240 MHz.
 
 A timer wake does not restore WiFi. It lets `clock_poll()` / `alarm_poll()` run;
 if nothing is due the next `power_saving()` pass re-enters sleep. If an alarm is
@@ -138,18 +146,15 @@ counter or a timed discharge at a known load.
 ## 7. Bring-up test
 
 1. Flash N4 over UART.
-2. Open `http://echoes.local` and leave it open without clicking. The 10 minute
-   window applies; at ~10 minutes the board must idle **even though the page is
-   still polling**:
+2. Open `http://echoes.local` (or the AP address) and leave it open without
+   clicking. It polls, which does **not** count: at ~5 minutes the board idles
+   **even though the page is still polling**:
    ```text
-   [POWER] idle 10 min — radios off, CPU 80 MHz
+   [POWER] idle 300 s — radios off, CPU 80 MHz
    ```
-   The page goes stale; press a button to bring the portal back.
-3. Reboot and do not open the page. After 5 minutes:
-   ```text
-   [POWER] idle 5 min — radios off, CPU 80 MHz
-   ```
-   The portal must disappear.
+   The page goes stale; touch the mask to bring the console back.
+3. Reboot and do not open the page. The same five-minute line must appear, and the
+   timed duration is the only difference the console's presence makes.
 4. Wait 30 minutes:
    ```text
    [POWER] light sleep (idle 1800 s), heap ... 
@@ -173,10 +178,16 @@ counter or a timed discharge at a known load.
 - **Board dies in light sleep** → latch hold is not effective; check
   `rtc_gpio_hold_en(latch)` and the latch pin's RTC capability.
 - **No wake on button** → check `gpio_wakeup_enable` levels and that the button
-  pull is present during sleep.
+  pull is present during sleep. The wake source is TOUCH1 only; PROG is a service
+  button and is deliberately not armed (it is still held when a gesture fires).
 - **Alarm late / wrong time** → inspect the `[POWER] wake cause/time` lines;
   RTC drift or missing time compensation.
-- **Wi-Fi does not return** → `wifi_enable()` sees a heap/credential failure;
-  check `[WIFI]` lines.
+- **Wi-Fi does not return** → `net_restore()` refused on the heap gate, or the
+  station attempt is failing; check the `[NET]` lines (`AP up`, `trying slot`,
+  `associated`, and the back-off message).
 - **Console sleeps while open** → HTTP activity is not reaching
-  `power_saving_note_http()`; every handler should call it.
+  `power_saving_note_http()`; every handler should call it. A poll is expected to
+  do nothing.
+- **Heap lower after a wake than after a boot** → something is re-registering
+  routes on each radio restore. `WebServer::on()` appends; registration must be
+  one-per-boot (`gesture-map-v3.md` §10.16).

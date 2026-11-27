@@ -1,5 +1,19 @@
 # Two-button interface — evaluation
 
+> **Historical from 2026-11-27 (build 26 onwards).** The shipped interface is the
+> single-input wall map in [`gesture-map-v3.md`](gesture-map-v3.md): TOUCH1 carries
+> the whole user interface and PROG is a service button. This note is kept because
+> the *measurements* in it still hold — the gesture ladder, the 400 ms burst window,
+> the `from_boot` rule, the pin behaviour — and because the pictures are still the
+> clearest explanation of how the state machine decides. Read its gesture table as
+> the pre-v3 map, never as the current one.
+>
+> What changed, in one line each: PROG click = play/pause → **ignored**; PROG hold =
+> volume → **ignored**; EXT hold = volume → **pause on release**; EXT click = play or
+> next → **resume / play / next**; PROG 4 s = restart song → **power off**; EXT 4 s =
+> WiFi back → **network/standby**. Volume has no gesture at all, and there is no
+> double-click reconnect.
+
 Scope: what the two buttons can express on this hardware, what was measured on the
 bench board while building it, and where the current provisional mapping does not
 hold up. Everything below is grounded in a serial capture of real presses, not in

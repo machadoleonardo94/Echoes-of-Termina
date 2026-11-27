@@ -62,7 +62,7 @@ internal heap; §6.8 makes that budget a test gate, not an assumption.
 | Accessible input | TOUCH1 (`BTN_EXT`) |
 | PROG | service only: 4 s = power off; everything else ignored in `controls.h` |
 | Click | resume / play / next |
-| Hold | pause, committed on release |
+| Hold | pause, at 600 ms |
 | Double | lights: none → envelope → FFT → off |
 | Triple | switch mode (reboot) |
 | 4 s | network/standby state machine |
@@ -158,7 +158,7 @@ need `BTN_VERY_LONG_MS` retuned; keep it in one place.
 | event | idle | SD playing | SD paused | radio | Bluetooth |
 |---|---|---|---|---|---|
 | **click** | play last source (show or radio) | next track | resume | next favourite | AVRCP next (or play if paused) |
-| **hold → release** | — | pause | — | pause | AVRCP pause |
+| **hold (600 ms)** | — | pause | — | pause | AVRCP pause |
 | **double** | lights cycle | lights cycle | lights cycle | lights cycle | lights cycle |
 | **triple** | switch mode | switch mode | switch mode | switch mode | switch mode |
 | **4 s** | network/standby | network/standby | network/standby | network/standby | deny (cue) |
@@ -240,10 +240,14 @@ for the cutoff, where nothing is coming back without external help.
 - **Click = resume / play / next.** If paused, resume. If nothing is loaded,
   play the last source (persisted), defaulting to a standalone show. If
   playing, advance: next track, next radio favourite, or AVRCP next.
-- **Hold = pause on release, never resume.** `HOLD` sets `pause_pending`;
-  ignore `REPEAT`; on `RELEASE` after a hold, pause once and clear. `VERY_LONG`
-  clears `pause_pending` so a 4 s network/standby attempt does not pause first.
-  This replaces the volume ramp's “undo the ramp” rule.
+- **Hold = pause, at 600 ms, never resume.** `HOLD` pauses once, there and then;
+  `REPEAT` is ignored. **Changed in build 40:** it used to pause on `RELEASE`, so that
+  a hold which continued into the 4 s gesture would not pause on its way. That was
+  wrong for the hand: at 600 ms nothing happened, so the hand kept holding, and at 4 s
+  the network gesture took the press — bench 2026-11-27 19:01:33 shows `hold (600 ms)`
+  followed by `very-long (4005 ms)` and a released audio path, i.e. the user could not
+  stop the track they were holding to stop. The 4 s gesture now runs *after* a track
+  that is already paused, which is coherent because both gestures mean "stop".
 - **Double = lights.** Cycle `LED_ANIM_NONE → ENVELOPE → FFT → off`. The fourth
   state is a **session-only** brightness override, not a new `anim` enum value
   and not a persisted setting; the strip shows 1/2/3 blue blinks and 4 blinks
@@ -604,13 +608,39 @@ Triggered by 4 s in the states listed in §6.4. **Implemented in build 31** —
 `ctrl_standby_begin()` / `ctrl_standby_cancel()` in `controls.h`, counted down in
 `controls_poll()`, entered through `power_saving_sleep_now()`.
 
+### 7.0 Three ways to go quiet — and they are not the same
+
+The owner asked which one logs cells hourly (2026-11-27), and the answer is that only
+the *off* state does:
+
+| how to get there | what runs | telemetry it writes |
+|---|---|---|
+| **4 s on TOUCH1** (or 30 min idle) | standby: radios off, CPU 80 MHz, strip dark, **light sleep** on a 10 s timer, touch wakes, network restored, playback not resumed | one `SLEEP` record per session and one `WAKE` on return; the 2-minute battery cadence effectively stops, because `millis()` stalls while the CPU is gated |
+| **PROG 4 s**, or the console's **Power off** | the off state: same silence, then `_power_off_sleep()` — light sleep with a **1 h** timer, one battery sample per wake, touch revives with a full boot | **one `VOLT` per hour**, which is the discharge curve; plus one `SLEEP` with `reason=power_off` |
+| **do nothing, radios up** | awake at 240 MHz with the console polling | a `VOLT` every **2 minutes** (`TELEM_VOLT_MS`), an hourly heap/thermal record, and a stall detector |
+
+So: leaving it idle awake gives *more* battery records than hourly; leaving it in
+standby gives almost none; the hourly curve belongs to the off state. If a
+discharge-vs-time log is the goal, power it off (PROG 4 s) rather than letting it idle.
+
 | t | event |
 |---|---|
-| 0 s | 4 s gesture fires; `CUE_STANDBY`; three blue blinks span the grace; 3 s timer armed |
-| 0–3 s | any **new raw press** cancels (one white blink + `CUE_DENY`); playback and radios unchanged |
-| 3 s | `audio_stop_all()`, then `power_saving_sleep_now()`: radios off, CPU 80 MHz, strip dark |
-| 3 s+ | `_power_sleep()`: light sleep, 10 s timer, GPIO wake on TOUCH1, latch held |
+| 0 s | 4 s gesture fires; `CUE_STANDBY` plays in full first |
+| 0 s + cue | **then** the 3 s timer is armed and the three blue blinks start |
+| 0–3 s after the blink starts | any **new raw press** cancels (one white blink + `CUE_DENY`); playback and radios unchanged |
+| +3 s | `audio_stop_all()`, then `power_saving_sleep_now()`: radios off, CPU 80 MHz, strip dark |
+| then | `_power_sleep()`: light sleep, 10 s timer, GPIO wake on TOUCH1, latch held |
 | wake | first press swallowed; `net_restore()` (AP or STA); **do not resume playback**; wake cue |
+
+The timer starts **after** the cue, not before it (fixed build 41). Arming it first meant
+the cue ate the window: the Marionette pack's standby line is 1.96 s, so the board slept
+~3.9 s after the gesture while the log claimed a 3 s countdown, and the cancel window was
+mostly spent inside a blocking cue (bench 2026-11-27 19:25:32 → 19:25:36).
+
+One remaining exposure, accepted: a state cue that fires *inside* the grace — typically
+`wifi-ok` when an association completes just then — blocks the loop for its length, and a
+press during it is only seen afterwards. With a long voice pack the cancel window can
+therefore be unobservable even though the countdown is honest.
 
 Rules, and how each one is actually met:
 
@@ -961,7 +991,7 @@ false, so that case is covered by the tone fallback.
 | AP idle | 5 min no user HTTP → AP off; touch → AP back; 30 min → light sleep; touch → wake |
 | 4 s | STA up → standby; press during 3 s grace cancels; sleep; touch wakes; network restored; no playback |
 | 4 s | AP up → standby; STA down + saved → reconnect/AP; no slots → AP; BT → deny |
-| Map | idle click plays; paused click resumes **with WiFi connected**; playing click next (SD/radio/BT); hold pauses; release after 4 s does not pause |
+| Map | idle click plays; paused click resumes **with WiFi connected**; playing click next (SD/radio/BT); hold pauses at 600 ms **without lifting**; a 4 s hold pauses first, then runs the network/standby action |
 | Lights | double cycles 1/2/3 blinks; 4th = dark; next press restores |
 | Mode | triple toggles both directions; console “Switch to Bluetooth” reboots; BT triple returns to WiFi |
 | Service | PROG 4 s powers off; console power-off with confirm; `BUTTON_TRACE` suppresses |
@@ -1089,14 +1119,26 @@ log line that proves it is quoted next to the relevant section.
     codebase `.arg(...)` results are copied into a `String` before any later call that
     allocates. The length check in `cue_voice_set()` is the second line of defence.
 19. **The authored lightshows on the card contain no commands.** `lost_woods.echoes`,
-    `wisdom.echoes` and `Storms.echoes` each parse as `0 commands, 0 track header(s)`,
-    so `[SHOW] Lightshow load failed` and the mask runs dark for the whole track. This
+    `wisdom.echoes`, `Storms.echoes` and (build 39 test) `Bagpipe_dance.echoes` each
+    parse as `0 commands, 0 track header(s)`, so `[SHOW] Lightshow load failed` and the
+    mask runs dark for the whole track. This
     is card **content**, not firmware: the player and the streaming path are measured
     working (a show streams at 12 KB free, §6.8), and the alarm path is unaffected
     because it plays the audio only. Whoever authored those files — or the tool that
     exported them — needs to produce a non-empty command list before any wall track
-    has a lightshow. Worth checking the exporter first: three unrelated tracks failing
+    has a lightshow. Worth checking the exporter first: four unrelated tracks failing
     identically points at the writer, not the material.
+20. **The hold did not stop a song (fixed build 40).** Bench 2026-11-27 19:01:33, a
+    show playing with the radios off: `EXT hold (600 ms)` produced no action at all,
+    and `very-long (4005 ms)` then ran the network gesture, which released the audio
+    path — the track died as a side effect of the radio coming back, four seconds after
+    the hand asked it to stop. Cause: the pause was committed on RELEASE (so a hold
+    that became a 4 s gesture would not pause first), but a hand that sees nothing at
+    600 ms simply keeps holding. The pause now fires on `HOLD`, and a 4 s hold pauses
+    first and then does its own job — redundant rather than wrong, since both mean
+    "stop". This is the second time a "safer on release" rule has cost the primary
+    gesture; the general lesson is that on a single-input device the first 600 ms must
+    do something visible or the user assumes the press was missed.
 
 ---
 
