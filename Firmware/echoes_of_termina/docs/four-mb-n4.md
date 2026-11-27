@@ -44,24 +44,25 @@ Measured app images (platform `espressif32 @6.12.0`, Arduino core 3.20017):
 | `echoes-v1` rebuilt 2026-11-25 | 2,178,784 | 2.078 |
 | `echoes-v1-n4` rebuilt 2026-11-25 (clock/alarm/standby) | **2,185,584** | **2.084** |
 | `echoes-v1-n4` rebuilt 2026-11-26 (build 19) | **2,213,553** | **2.111** |
+| `echoes-v1-n4` rebuilt 2026-11-26 (build 20) | **2,241,088** | **2.137** |
 
 A 4 MB chip is 4,194,304 bytes. A dual-slot table needs the 64 KB system area,
 two equal app slots and (ideally) a 64 KB coredump:
 
 | Layout | Per-slot size | Image fits? |
 |---|---|---|
-| dual slot + coredump (`0x1F0000`) | 2,031,616 B (1.94 MiB) | no — short by 153,968 B |
-| dual slot, coredump dropped (`0x1F8000`) | 2,064,384 B (1.97 MiB) | no — short by 121,200 B |
-| **single `factory` slot (`0x3E0000`)** | **4,063,232 B (3.88 MiB)** | **yes — 1,877,648 B spare (46 %)** |
+| dual slot + coredump (`0x1F0000`) | 2,031,616 B (1.94 MiB) | no — short by 209,472 B |
+| dual slot, coredump dropped (`0x1F8000`) | 2,064,384 B (1.97 MiB) | no — short by 176,704 B |
+| **single `factory` slot (`0x3E0000`)** | **4,063,232 B (3.88 MiB)** | **yes — 1,822,144 B spare (44.8 %)** |
 
 Two things follow:
 
-1. Even after compiling out the OTA code itself the image is 2,185,584 B — still
-   153,968 B too big for the tighter dual-slot table (121,200 B without the
-   coredump). Keeping OTA would mean cutting real features (~110–140 KB) **and**
-   shipping with essentially zero headroom, so the next feature would break the
-   build again.
-2. With one slot there is 1.79 MiB of headroom, which is the point of the
+1. Even after compiling out the OTA code itself the build-20 image is 2,241,088 B
+   — still 209,472 B too big for the tighter dual-slot table (176,704 B without
+   the coredump). Keeping OTA would mean cutting real features (~180–210 KB)
+   **and** shipping with essentially zero headroom, so the next feature would
+   break the build again.
+2. With one slot there is 1.74 MiB of headroom, which is the point of the
    low-budget board: the same firmware as the 8 MB board, minus the update paths
    that need a second slot.
 
@@ -69,7 +70,13 @@ Two things follow:
 pointed at. It is acceptable because the N4 board is a development/debug unit:
 every firmware change there is a bench UART flash, and no production unit
 depends on a Wi-Fi update path. The N8R2/N16 production boards are unchanged
-and keep `ArduinoOTA`, `/api/stage-firmware` and the `/firmware.bin` drop-in.
+and keep `ArduinoOTA`, `/api/stage-firmware` and the staged/armed
+`/firmware.bin` path.
+
+Build 20's console makes the split visible: `/api/info` reports `"ota": false`
+for this target, the **Firmware** card disables **Provide .bin** and **Install
+update**, and `/api/firmware/apply` returns `501 no_ota_slot`. See
+[`firmware-update.md`](firmware-update.md).
 
 ---
 
@@ -138,8 +145,8 @@ pio run -e echoes-v1-n4
 ```
 
 Output: `.pio/build/echoes-v1-n4/`. The size check reports
-`Flash: 53.3% (used 2,178,993 bytes from 4,063,232 bytes)`; the app image itself
-(`firmware.bin`) is 2,185,584 bytes once the segment headers are added.
+`Flash: 55.0% (used 2,234,505 bytes from 4,063,232 bytes)`; the app image itself
+(`firmware.bin`) is 2,241,088 bytes once the segment headers are added.
 
 Ready-to-flash artifacts at the project root:
 
@@ -233,17 +240,63 @@ exactly like a firmware crash to the user.
 
 ---
 
-## 9. If OTA has to come back later
+## 9. Can the N4 update without UART?
 
-**Not planned.** The N4 is a development-only board; production uses the N8R2
-or N16 module and already has the dual-slot OTA table. These options are kept
-for completeness if that decision ever changes.
+**Not with the current single-slot layout.** `Update` needs an inactive app
+partition to write; the N4 has one running `factory` partition and no `otadata` /
+`ota_0`. You cannot erase and rewrite the partition the CPU is executing from, and
+the ESP32 ROM bootloader cannot boot an image from the SD card. The USB-C port is
+charging-only; the UART is on `PORT1`.
+
+The current image is **2,241,088 B**. A 4 MB dual-slot table gives
+2,031,616 B per slot with a coredump (2,064,384 B without), so the image is
+**209,472 B / 176,704 B too large**. Compression or delta updates do not remove
+the need for an inactive slot.
+
+The only non-UART route that preserves the current feature set is a
+**recovery/updater partition**, and it is not implemented:
+
+```text
+nvs,      data, nvs,      0x9000,   0x5000,
+otadata,  data, ota,      0xE000,   0x2000,
+factory,  app,  factory,  0x10000,  0x280000,   # 2.5 MB main app
+ota_0,    app,  ota_0,    0x290000, 0x150000,   # 1.3125 MB updater
+coredump, data, coredump, 0x3E0000, 0x10000,
+```
+
+How it would work:
+
+1. The main app stages the new image to `/firmware.bin` on the SD card (it does
+   not write flash), writes an update-request marker, calls
+   `esp_ota_set_boot_partition(ota_0)`, and reboots.
+2. The small updater app runs from `ota_0`. It has no Wi-Fi, Bluetooth, audio or
+   LED code; it reads the staged image, verifies board/size/SHA, writes the
+   `factory` partition, sets the boot partition back to `factory`, and reboots.
+3. If the updater fails, it can retry from the card; UART remains the recovery
+   path. The one-time migration to the new bootloader/partition table/both apps
+   is still a UART flash.
+
+This costs a second firmware, a new partition table, a merged factory image,
+bootloader/`otadata` handling and serious power-loss testing. The main app would
+have ~380 KB of factory headroom, and the updater must fit 1.3125 MB. It is
+a **1–2 week spike**, not a small feature.
 
 In rising order of cost:
 
-1. **Keep 8 MB.** `echoes-v1` is unchanged; OTA and SD drop-in keep working.
-2. **Shrink the image by ~150 KB** and use the `0x1F0000` dual-slot table with a
-   64 KB coredump. Possible cuts: drop the unused SSD1306/GFX/BusIO stack, drop
-   FTP, or trim the portal page. That buys a build with ~0 headroom — every
+1. **Keep UART for N4** — the current decision. N4 is development-only; a bench
+   flash over UART is acceptable.
+2. **Recovery/updater partition** — the only in-field Wi-Fi/SD path, with the
+   one-time UART migration and risks above.
+3. **Shrink the image by ~180–210 KB** and use the `0x1F0000` dual-slot table
+   with a 64 KB coredump. Possible cuts: Bluetooth, web radio/TLS, the embedded
+   portal page, lightshows/animations. That buys a build with ~0 headroom — every
    later feature has to pay for itself again.
-3. **Move to N16** (`[env:esp32-N16]` exists) and keep the 16 MB dual-slot table.
+4. **Use an N8 module** — same PCB, 8 MB, existing dual-slot OTA. This is the
+   clean product fix if N4 units must be updated in the field.
+5. **Move to N16** (`[env:esp32-N16]` exists) and keep the 16 MB dual-slot table.
+
+**Recommendation:** keep N4 on UART while it is a development/bench board. If a
+field unit must update without a cable, change the module to N8/N16; only fund
+the recovery/updater partition if N4 becomes a shipping SKU and the cost is
+accepted. The console already reports `"ota": false` for N4 and refuses to stage
+or install over Wi-Fi.

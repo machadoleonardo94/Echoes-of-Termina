@@ -5,7 +5,10 @@
 #ifndef PROJECT_GLOBAL_DEPENDENCIES
 #define PROJECT_GLOBAL_DEPENDENCIES
 
-#define FIRMWARE_BUILD 19
+//? ---------------------- Firmware identity --------------------------
+//* Board ID, version, build number and ECHOES_OTA. Included first because the feature
+//* switches below and /api/info both need the OTA capability before any library is loaded.
+#include "firmware_identity.h"
 
 //? ---------------------- Feature switches --------------------------
 // FTP server (SD file management over the network). Off by default: the portal
@@ -18,21 +21,16 @@
 #endif
 
 //? ---------------------- Flash budget / OTA --------------------------
-//* A 4 MB (N4) module cannot hold two app slots at this image size: the 0.8.0
-//* build is ~2.08 MB and a dual-slot 4 MB table gives at most ~1.94 MB per
-//* slot. The low-budget target therefore runs a single `factory` app partition
-//* and sets -DECHOES_NO_OTA=1, which compiles out:
+//* A 4 MB (N4) module cannot hold two app slots at this image size: the build is ~2.2 MB
+//* and a dual-slot 4 MB table gives at most ~1.94 MB per slot. The low-budget target
+//* therefore runs a single `factory` app partition and sets -DECHOES_NO_OTA=1, which
+//* compiles out:
 //*   • ArduinoOTA (update_firmware_ota.h),
 //*   • the boot-time /firmware.bin drop-in update (components/SDCARD/setup.h),
-//*   • POST /api/stage-firmware (services/wifi_portal.h).
-//* Update.h itself has no inactive slot to write, so keeping any of those paths
-//* would only fail at runtime. Such boards are flashed over UART; see
-//* docs/four-mb-n4.md.
-#if defined(ECHOES_NO_OTA) && ECHOES_NO_OTA
-#define ECHOES_OTA 0
-#else
-#define ECHOES_OTA 1
-#endif
+//*   • POST /api/stage-firmware, POST /api/firmware/apply and GET /api/firmware's
+//*     staged-image detail (services/wifi_portal.h).
+//* Echoes V1 N8R2/N16 and Marajoara V3 keep the dual-slot path. ECHOES_OTA itself is
+//* derived in firmware_identity.h, before this file needs it.
 
 //? ---------------------- Framework --------------------------
 #include <Arduino.h>
@@ -62,6 +60,10 @@
 #include <SD_MMC.h>
 #if ECHOES_OTA
 #include <Update.h>
+#include <mbedtls/sha256.h>
+//* Firmware image helpers: paths, metadata JSON, SHA-256 and the app-image sanity check.
+//* Header-only and only compiled when an inactive OTA slot exists.
+#include "firmware_image.h"
 #endif
 //* FTP server (serves SD_MMC; storage type selected via build flags in platformio.ini)
 #if PORTAL_ENABLE_FTP
@@ -130,6 +132,10 @@
 // Generated LED animations (PCM tap + envelope). After lightshow.h, which it
 // yields to, and before wifi_portal.h, which pumps it.
 #include "services/led_animations.h"
+// Power stress test: the interface is separate from the implementation, which needs
+// readings.h/controls.h/telemetry.h and is included at the end. services/wifi_portal.h
+// offers the bench card and calls the request; main.cpp calls the loop/boot hooks.
+#include "services/stress_test_api.h"
 #include "services/wifi_portal.h"
 #include "services/mode_manager.h"
 // Button input (pin levels → gestures) and the action layer that binds gestures
@@ -150,5 +156,10 @@
 #include "services/audio_cues.h"
 #include "services/controls.h"
 #include "services/readings.h"
+// Power stress test implementation. After readings.h (ADC), controls.h (the button
+// handler it re-arms) and telemetry.h (the STRESS event), and after wifi_portal.h
+// (wifi_disable_for_show / wifi_enable / audio_stop_all). Compiles to stubs unless
+// -DSTRESS_TEST=1.
+#include "services/stress_test.h"
 
 #endif

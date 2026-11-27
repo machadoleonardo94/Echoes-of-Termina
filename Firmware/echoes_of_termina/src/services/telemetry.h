@@ -128,6 +128,7 @@ static const char *_telem_token(uint8_t kind)
     case TELEM_WDT: return "WDT";
     case TELEM_CRASHLOOP: return "CRASHLOOP";
     case TELEM_NTP: return "NTP";
+    case TELEM_STRESS: return "STRESS";
     default: return "?";
     }
 }

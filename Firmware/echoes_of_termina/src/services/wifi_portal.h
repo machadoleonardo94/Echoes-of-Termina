@@ -5,8 +5,12 @@
 //*! WiFi portal — web server served over the local network in WiFi mode.
 //*!
 //*!  Routes:
-//*!    GET  /              → Media player + SD card file manager page
-//*!    GET  /api/status    → JSON { ip, sd, playing, pos, dur, track, volume, radio }
+//*!    GET  /              → Main window: now playing, volume, LED strip, alarm, SD card
+//*!    GET  /control       → Control panel: status, diagnostics, logs, updates, technical
+//*!    GET  /api/info      → JSON board/firmware identity and update capability
+//*!    GET  /api/firmware  → JSON identity + staged image state (firmware card)
+//*!    GET  /api/status    → JSON { ip, sd, playing, pos, dur, track, volume,
+//*!                           radio, uptime_s, rail_mv, rssi, heap, ... }
 //*!    GET  /api/files     → ?path=/Echoes[/...] → { path, parent, entries:[{name,path,isDir,size,playable}] }
 //*!    POST /api/play      → body: path=<full SD path under /Echoes/>
 //*!                           Answers immediately, then hands the track to the
@@ -19,17 +23,24 @@
 //*!    POST /api/next      → next track in current folder
 //*!    POST /api/prev      → previous track in current folder
 //*!    POST /api/volume    → body: v=<0-100>  (persisted to NVS, restored at boot)
-//*!    POST /api/leds      → body: count=<1-200> and/or anim=<0|1|2>  (persisted;
-//*!                          both applied live, but see the note in _portal_leds)
+//*!    POST /api/leds      → body: count=<1-200>, anim=<0|1|2> and/or
+//*!                          bright=<0-100>  (all persisted; count/anim applied
+//*!                          live, brightness applied live even mid-show)
+//*!    POST /api/leds/test → light the strip at the saved brightness for 1.5 s
 //*!    POST /api/delete    → body: path=<file under /Echoes/>
 //*!    POST /api/rmdir     → body: path=<empty dir under /Echoes/>
 //*!    POST /api/mkdir     → body: path=<new dir under /Echoes/>
 //*!    POST /api/rename    → body: from=<...>&to=<...>
 //*!    POST /api/upload    → multipart file upload to ?dir=/Echoes[/...] (field "file")
 //*!    POST /api/stage-firmware → multipart upload (field "file") written to
-//*!                           /firmware.bin on the SD root; applied on the next
-//*!                           boot by updatefromSD(), which runs before WiFi goes up
-//*!    POST /api/reboot    → restart the board (applies a staged /firmware.bin)
+//*!                           /firmware.bin with a /firmware.meta sidecar. Query:
+//*!                           board, build, version, size, sha256 (all optional except
+//*!                           board; sha256/size reject a bad or truncated image).
+//*!                           Staging never flashes and never reboots.
+//*!    POST /api/firmware/apply → verify the staged image, write /firmware.apply and
+//*!                           reboot; updatefromSD() flashes it before WiFi starts.
+//*!                           (N4: 501, no inactive slot.)
+//*!    POST /api/reboot    → restart the board; does NOT apply a staged image
 //*!    GET  /api/clock     → JSON { epoch, local, source, synced, alarm:{...}, next_alarm }
 //*!    POST /api/clock/sync → ask NTP for a fix (409 when Wi-Fi is down)
 //*!    POST /api/clock/set  → manual time: year, month, day, hour, minute[, second]
@@ -69,6 +80,11 @@ void power_saving_note_http();
 void power_saving_note_page();
 void power_saving_note_poll();
 void power_saving_note_network_up();
+
+// One shared rail/ADC sample (services/readings.h is included after this file,
+// like telemetry.h, which declares the same prototype for its VOLT events).
+// /api/status refreshes it so the Device Status card can show the live rail.
+void adc_sample_battery();
 
 // ---------------------------------------------------------------------------
 // MP3 player state
@@ -1092,7 +1108,18 @@ static void _sync_lightshow(const String &audio_path)
 }
 
 // ---------------------------------------------------------------------------
-// Embedded HTML page
+// Embedded HTML pages
+// ---------------------------------------------------------------------------
+// The console is split in two so the everyday page stays about the mask and the
+// maintenance surface stays out of the way:
+//   /         Main window   — now playing, volume, LED strip, alarm, SD card
+//   /control  Control panel — device status, diagnostics, logs, updates, technical
+// Both are served from .rodata with send_P(); there is no build step and no
+// filesystem dependency. The two pages share the same look, but not the code:
+// each one only carries the handlers for the cards it shows.
+
+// ---------------------------------------------------------------------------
+// Main window
 // ---------------------------------------------------------------------------
 
 static const char PORTAL_HTML[] = R"rawliteral(
@@ -1103,6 +1130,11 @@ static const char PORTAL_HTML[] = R"rawliteral(
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:system-ui,sans-serif;background:#0d0d0d;color:#ddd;padding:20px;max-width:640px;margin:auto}
 h1{color:#88ccee;margin-bottom:20px;font-size:1.4rem;letter-spacing:.04em}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+.top h1{margin:0}
+.sub{font-size:.75rem;color:#666;margin-top:5px;line-height:1.5}
+.navbtn{display:inline-block;border:1px solid #2f5a6d;border-radius:5px;padding:6px 11px;color:#99ddff;text-decoration:none;font-size:.78rem;white-space:nowrap}
+.navbtn:hover{background:#0f2630}
 .card{background:#161616;border:1px solid #252525;border-radius:8px;padding:16px;margin-bottom:14px}
 h2{color:#99ddff;font-size:0.8rem;margin-bottom:12px;text-transform:uppercase;letter-spacing:.08em}
 .row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #1e1e1e}
@@ -1112,6 +1144,8 @@ h2{color:#99ddff;font-size:0.8rem;margin-bottom:12px;text-transform:uppercase;le
 .fsize{color:#555;font-size:0.75rem;margin-left:6px;white-space:nowrap}
 .btn{border:1px solid;border-radius:4px;padding:3px 10px;cursor:pointer;font-size:0.78rem;background:transparent;transition:background .15s;margin-left:6px;color:#ccc;border-color:#444}
 .btn:hover{background:#ffffff14}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn:disabled:hover{background:transparent}
 .play{color:#4c4;border-color:#4c4}
 .play:hover{background:#4c4a18}
 .del{color:#cc3355;border-color:#cc3355}
@@ -1138,18 +1172,83 @@ b{color:#bbb}
 .switch{display:flex;align-items:center;gap:7px;color:#aaa;font-size:.85rem;margin:0}
 .switch input{width:auto;margin:0;accent-color:#88ccee}
 .note{overflow-wrap:anywhere}
+.note.err{color:#c44}
+.note.ok{color:#4c4}
 .tag{font-size:.62rem;color:#cc9a33;border:1px solid #55401c;border-radius:3px;padding:1px 5px;vertical-align:middle;letter-spacing:.03em;text-transform:none;margin-left:4px}
+code{font-family:ui-monospace,monospace;font-size:.72rem;color:#aadcff;overflow-wrap:anywhere}
+details{border-top:1px solid #1e1e1e;margin-top:14px;padding-top:12px}
+summary{cursor:pointer;color:#99ddff;font-size:.85rem;letter-spacing:.02em}
+summary .tag{margin-left:2px}
+details[open] summary{margin-bottom:10px}
 </style></head>
 <body>
-<h1>&#9670; Echoes of Termina</h1>
+<header class="top">
+  <div>
+    <h1>&#9670; Echoes of Termina</h1>
+    <div class="sub" id="linkstate">Connecting&hellip;</div>
+  </div>
+  <a class="navbtn" href="/control">Control panel &rarr;</a>
+</header>
 
 <div class="card">
-  <h2>Device Status</h2>
-  <div id="status" class="stat">Loading&hellip;</div>
+  <h2>Now Playing</h2>
+  <div id="np" class="stat"><span class="empty">Stopped</span></div>
+  <div class="ctl" style="margin-top:10px">
+    <button class="btn" id="prev">&lt;&lt; Prev</button>
+    <button class="btn" id="pp">Pause</button>
+    <button class="btn" id="stop">Stop</button>
+    <button class="btn" id="next">Next &gt;&gt;</button>
+  </div>
+  <details id="radio-details">
+    <summary>Internet radio <span class="tag">experimental</span></summary>
+    <label for="radio-url">Stream URL</label>
+    <input type="text" id="radio-url" placeholder="http://host:8000/stream.mp3 or .m3u" autocomplete="off" spellcheck="false">
+    <div class="ctl">
+      <button class="btn play" id="radio-play">Play</button>
+      <button class="btn" id="radio-pause">Pause</button>
+      <button class="btn" id="radio-stop">Stop</button>
+    </div>
+    <div id="radio-state" class="note">Idle</div>
+    <div id="radio-favs" style="margin-top:10px"></div>
+    <div class="note" id="radio-hint">Three favorites are stored on the board. Radio keeps
+      Wi-Fi on so this page stays reachable &mdash; a stream, unlike an SD track, cannot
+      drop the radio. Use a direct audio URL: a web page such as
+      lofi.radio or studio.lofigirl.com is not a stream.</div>
+  </details>
 </div>
 
 <div class="card">
-  <h2>Clock &amp; Alarm</h2>
+  <h2>Volume</h2>
+  <label>Volume: <span id="vol-val">100</span>%</label>
+  <input type="range" id="vol" min="0" max="100" value="100">
+  <div class="note">Audio level. The LED strip has its own separate brightness
+    slider in the LED Strip card.</div>
+</div>
+
+<div class="card">
+  <h2>LED Strip</h2>
+  <label>Strip length: <span id="led-val">144</span> LEDs</label>
+  <input type="range" id="leds" min="1" max="200" value="144">
+  <label style="margin-top:10px">Brightness: <span id="bright-val">100</span>%</label>
+  <input type="range" id="bright" min="0" max="100" value="100">
+  <div class="note" id="led-cap">&nbsp;</div>
+  <div class="ctl" style="margin-top:8px">
+    <button class="btn" id="led-test">Test light</button>
+    <span class="note" style="margin:0;align-self:center">Steady white at this brightness for 1.5 s.</span>
+  </div>
+  <label style="margin-top:10px">Animation for songs without a lightshow</label>
+  <select id="anim">
+    <option value="0">None</option>
+    <option value="1">Audio envelope</option>
+    <option value="2">FFT spread</option>
+  </select>
+  <div class="note">A song's own .echoes lightshow always takes priority. Brightness is
+    the strip's own level &mdash; it is independent of Volume. Pressing Play drops Wi-Fi,
+    so set both before you start a song.</div>
+</div>
+
+<div class="card">
+  <h2>Alarm</h2>
   <div class="clockrow">
     <div>
       <div id="clock" class="clock">--:--:--</div>
@@ -1182,72 +1281,6 @@ b{color:#bbb}
   <div class="note">The alarm plays the selected track on repeat until you press either
     button. Wi-Fi turns off while it rings; this page comes back when you stop it.
     The alarm rings in Wi-Fi mode only.</div>
-</div>
-
-<div class="card">
-  <h2>Volume</h2>
-  <label>Level: <span id="vol-val">100</span>%</label>
-  <input type="range" id="vol" min="0" max="100" value="100">
-</div>
-
-<div class="card">
-  <h2>Web Radio <span class="tag">experimental</span></h2>
-  <label for="radio-url">Stream URL</label>
-  <input type="text" id="radio-url" placeholder="http://host:8000/stream.mp3 or .m3u" autocomplete="off" spellcheck="false">
-  <div class="ctl">
-    <button class="btn play" id="radio-play">Play</button>
-    <button class="btn" id="radio-pause">Pause</button>
-    <button class="btn" id="radio-stop">Stop</button>
-  </div>
-  <div id="radio-state" class="note">Idle</div>
-  <div id="radio-favs" style="margin-top:10px"></div>
-  <div class="note" id="radio-hint">Three favorites are stored on the board. Radio keeps
-    Wi-Fi on so this page stays reachable &mdash; a stream, unlike an SD track, cannot
-    drop the radio. Use a direct audio URL: a web page such as
-    lofi.radio or studio.lofigirl.com is not a stream.</div>
-</div>
-
-<div class="card">
-  <h2>LED Strip</h2>
-  <label>LEDs: <span id="led-val">144</span></label>
-  <input type="range" id="leds" min="1" max="200" value="144">
-  <div class="note" id="led-cap">&nbsp;</div>
-  <label style="margin-top:10px">Animation for songs without a lightshow</label>
-  <select id="anim">
-    <option value="0">None</option>
-    <option value="1">Audio envelope</option>
-    <option value="2">FFT spread</option>
-  </select>
-  <div class="note">A song's own .echoes lightshow always takes priority. Changes apply from the next Play &mdash; pressing Play drops Wi-Fi so the decoder can get the RAM.</div>
-</div>
-
-<div class="card">
-  <h2>Diagnostics <span class="tag">opt-in</span></h2>
-  <label class="switch"><input type="checkbox" id="logs-enabled"><span>Write logs to the SD card</span></label>
-  <div class="note" id="logs-meta">Loading&hellip;</div>
-  <div class="ctl" style="margin-top:10px">
-    <button class="btn" id="logs-refresh">Refresh</button>
-    <button class="btn del" id="logs-erase">Erase logs</button>
-  </div>
-  <div class="note">One file per day in <b>/Echoes/logs</b>: boot reason, time fixes
-    and device state changes. Off by default &mdash; nothing is written until you
-    enable it. The files are ordinary entries in the SD browser above, so you can
-    download or delete a single day there. Serial timestamps are always on.</div>
-  <div class="note" style="margin-top:8px">This page polls the board from the
-    background, so it will <b>sleep after 10 minutes without a click</b> (5 minutes
-    when no page has been opened). Press either button to wake it; the page
-    reconnects on its own.</div>
-</div>
-
-<div class="card">
-  <h2>Now Playing</h2>
-  <div id="np" class="stat"><span class="empty">Stopped</span></div>
-  <div class="ctl" style="margin-top:10px">
-    <button class="btn" id="prev">&lt;&lt; Prev</button>
-    <button class="btn" id="pp">Pause</button>
-    <button class="btn" id="stop">Stop</button>
-    <button class="btn" id="next">Next &gt;&gt;</button>
-  </div>
 </div>
 
 <div class="card">
@@ -1410,6 +1443,7 @@ function testAlarm(){
     if(!r.ok) return r.text().then(function(t){throw new Error(t);});
     stopPolling=true;
     document.getElementById('alarmstatus').textContent='Alarm test starting - press a button to stop';
+    document.getElementById('linkstate').textContent='Alarm ringing - Wi-Fi is off; this page reconnects when you stop it';
   }).catch(function(e){ alert('Could not test alarm: '+e.message); });
 }
 
@@ -1466,13 +1500,14 @@ document.getElementById('manualsave').addEventListener('click',saveManual);
 document.getElementById('alarmsave').addEventListener('click',saveAlarm);
 document.getElementById('alarmtest').addEventListener('click',testAlarm);
 
+// ── Now Playing / status ───────────────────────────────────────────────────
+// The main page only asks /api/status for the fields its five cards show. The
+// maintenance numbers live on /control, on their own polling page.
 function refreshStatus(){
   if(stopPolling)return;
   fetch('/api/status').then(r=>r.json()).then(function(d){
-    document.getElementById('status').innerHTML=
-      'IP: <b>'+esc(d.ip)+'</b><br>'+
-      'SD Card: '+(d.sd?'<span class="ok">Connected</span>':'<span class="err">Not found</span>')+'<br>'+
-      'Mode: <b>WiFi</b>';
+    document.getElementById('linkstate').innerHTML='Online &middot; <b>'+esc(d.ip)+
+      '</b> &middot; SD '+(d.sd?'ready':'not found');
     var np=document.getElementById('np');
     var r=d.radio;
     if(r && r.active){
@@ -1492,14 +1527,36 @@ function refreshStatus(){
       var ls=document.getElementById('leds');
       if(document.activeElement!==ls) ls.value=d.leds;
       document.getElementById('led-val').textContent=d.leds;
-      var pct=Math.round(((d.cap+1)/256)*100);
-      document.getElementById('led-cap').innerHTML=
-        'Brightness capped at <b>'+d.cap+'</b>/255 (~'+pct+'%), roughly <b>'+d.ma+' mA</b> worst case.';
+
+      var bright=(d.bright===undefined?100:Number(d.bright));
+      var bs=document.getElementById('bright');
+      if(document.activeElement!==bs) bs.value=bright;
+      document.getElementById('bright-val').textContent=bright;
+
+      var eff=(d.eff===undefined?d.cap:Number(d.eff));
+      var capPct=Math.round(((d.cap+1)/256)*100);
+      var effPct=Math.round(((eff+1)/256)*100);
+      var capNote;
+      if(bright>=100){
+        capNote='Brightness <b>100%</b>: the '+d.leds+'-LED safety cap is <b>'+
+          d.cap+'/255</b> (~'+capPct+'%), roughly <b>'+d.ma+' mA</b> worst case.';
+      } else {
+        capNote='Brightness <b>'+bright+'%</b> of the '+d.leds+'-LED safety cap (<b>'+
+          d.cap+'/255</b>): output <b>'+eff+'/255</b> (~'+effPct+'%), roughly <b>'+
+          d.ma+' mA</b> worst case.';
+      }
+      document.getElementById('led-cap').innerHTML=capNote;
     }
     if(d.anim!==undefined) document.getElementById('anim').value=d.anim;
-  }).catch(function(){document.getElementById('status').textContent='Unavailable';});
+  }).catch(function(){
+    if(!stopPolling){
+      document.getElementById('linkstate').textContent=
+        'Offline - the board may be playing; retrying every 3 s';
+    }
+  });
 }
 
+// ── SD card ────────────────────────────────────────────────────────────────
 function loadFiles(){
   fetch('/api/files?path='+encodeURIComponent(curPath)).then(r=>r.json()).then(function(d){
     var el=document.getElementById('files');
@@ -1556,6 +1613,8 @@ function playFile(path){
     '<span class="empty">Wi-Fi is switching off so the decoder can claim the RAM. '+
     'This page goes offline &mdash; the track keeps playing.</span>';
   stopPolling=true;
+  document.getElementById('linkstate').textContent=
+    'Playing - Wi-Fi is off; this page reconnects when the show ends';
   post('/api/play','path='+encodeURIComponent(path)).then(function(r){
     if(!r.ok){r.text().then(function(t){stopPolling=false;alert('Error: '+t);});return;}
     document.getElementById('np').innerHTML=msg;
@@ -1645,46 +1704,34 @@ document.getElementById('leds').addEventListener('input',function(){
   });},400);
 });
 
+var brightTimer;
+document.getElementById('bright').addEventListener('input',function(){
+  document.getElementById('bright-val').textContent=this.value;
+  clearTimeout(brightTimer);var v=this.value;
+  // Shorter than the count debounce: this only writes the level, it does not
+  // reallocate the pixel buffer.
+  brightTimer=setTimeout(function(){post('/api/leds','bright='+v).then(function(r){
+    if(r.ok)refreshStatus(); else r.text().then(function(t){alert('Error: '+t);});
+  });},200);
+});
+
+document.getElementById('led-test').addEventListener('click',function(){
+  post('/api/leds/test','').then(function(r){
+    if(!r.ok) r.text().then(function(t){alert('Error: '+t);});
+  });
+});
+
 document.getElementById('anim').addEventListener('change',function(){
   post('/api/leds','anim='+this.value).then(function(r){
     if(!r.ok) r.text().then(function(t){alert('Error: '+t);});
   });
 });
 
-// ── Diagnostics logs ───────────────────────────────────────────────────────
-function logsMeta(d){
-  var b=d.bytes||0;
-  var size=b>=1048576?(b/1048576).toFixed(1)+' MB':(b>=1024?Math.round(b/1024)+' KB':b+' B');
-  var s=(d.enabled?'on':'off')+' \u2014 '+d.files+' file(s), '+size;
-  if(d.oldest) s+=', oldest '+d.oldest;
-  if(d.free_kb!==undefined) s+=', '+d.free_kb+' KB free';
-  document.getElementById('logs-meta').textContent=s;
-  document.getElementById('logs-enabled').checked=!!d.enabled;
-}
-function refreshLogs(){
-  fetch('/api/logs').then(function(r){return r.json();}).then(logsMeta).catch(function(){
-    document.getElementById('logs-meta').textContent='Unavailable';
-  });
-}
-document.getElementById('logs-enabled').addEventListener('change',function(){
-  post('/api/logs','enabled='+(this.checked?1:0)).then(function(r){
-    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
-    return r.json();
-  }).then(logsMeta).catch(function(e){ alert('Could not change logging: '+e.message); refreshLogs(); });
-});
-document.getElementById('logs-refresh').addEventListener('click',refreshLogs);
-document.getElementById('logs-erase').addEventListener('click',function(){
-  if(!confirm('Delete every file in /Echoes/logs?')) return;
-  post('/api/logs/erase','').then(function(r){
-    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
-    return r.json();
-  }).then(function(d){ alert('Freed '+d.freed_kb+' KB'); refreshLogs(); })
-    .catch(function(e){ alert('Erase failed: '+e.message); });
-});
-refreshLogs();
-
-// ── Web radio ──────────────────────────────────────────────────────────────
+// ── Web radio (inside Now Playing) ─────────────────────────────────────────
 var radioFavs=[];
+// Open the collapsed radio section only when it enters a live/error state, not
+// on every poll: once the user collapses it, it must stay collapsed.
+var radioLive=false;
 
 function renderRadioFavs(){
   var el=document.getElementById('radio-favs');
@@ -1720,6 +1767,9 @@ function renderRadio(d){
   } else {
     st.innerHTML='<span class="empty">Idle</span>';
   }
+  var live=!!(d.active||d.starting||d.error);
+  if(live && !radioLive) document.getElementById('radio-details').open=true;
+  radioLive=live;
   document.getElementById('radio-pause').textContent=d.paused?'Resume':'Pause';
   document.getElementById('radio-play').disabled=!!d.starting;
   renderRadioFavs();
@@ -1804,11 +1854,11 @@ setInterval(refreshClock,5000);
 setInterval(refreshRadio,5000);
 // Playback (and the alarm) take the radio down. While the page is in that
 // offline state, probe cheaply: the first successful status means the board is
-// back and the console can resume by itself instead of needing a reload.
+// back and the main window can resume by itself instead of needing a reload.
 setInterval(function(){
   if(!stopPolling) return;
   fetch('/api/status').then(function(r){
-    if(r.ok){ stopPolling=false; refreshStatus(); refreshClock(); }
+    if(r.ok){ stopPolling=false; refreshStatus(); refreshClock(); refreshRadio(); }
   }).catch(function(){});
 },5000);
 </script>
@@ -1816,7 +1866,862 @@ setInterval(function(){
 )rawliteral";
 
 // ---------------------------------------------------------------------------
-// Request handlers
+// Control panel
+// ---------------------------------------------------------------------------
+
+static const char CONTROL_HTML[] = R"rawliteral(
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Control panel &middot; Echoes of Termina</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#0d0d0d;color:#ddd;padding:20px;max-width:640px;margin:auto}
+h1{color:#88ccee;margin-bottom:20px;font-size:1.4rem;letter-spacing:.04em}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+.top h1{margin:0}
+.sub{font-size:.75rem;color:#666;margin-top:5px;line-height:1.5}
+.navbtn{display:inline-block;border:1px solid #2f5a6d;border-radius:5px;padding:6px 11px;color:#99ddff;text-decoration:none;font-size:.78rem;white-space:nowrap}
+.navbtn:hover{background:#0f2630}
+.card{background:#161616;border:1px solid #252525;border-radius:8px;padding:16px;margin-bottom:14px}
+h2{color:#99ddff;font-size:0.8rem;margin-bottom:12px;text-transform:uppercase;letter-spacing:.08em}
+.row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #1e1e1e;gap:8px}
+.row:last-child{border-bottom:none}
+.fname{font-size:0.85rem;word-break:break-all}
+.fsize{color:#555;font-size:0.75rem;margin-left:6px;white-space:nowrap}
+.btn{border:1px solid;border-radius:4px;padding:3px 10px;cursor:pointer;font-size:0.78rem;background:transparent;transition:background .15s;margin-left:6px;color:#ccc;border-color:#444;text-decoration:none;white-space:nowrap;display:inline-block}
+.btn:hover{background:#ffffff14}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn:disabled:hover{background:transparent}
+.play{color:#4c4;border-color:#4c4}
+.play:hover{background:#4c4a18}
+.del{color:#cc3355;border-color:#cc3355}
+.del:hover{background:#cc335518}
+label{color:#aaa;font-size:0.85rem;display:block;margin-bottom:6px}
+input[type=range]{width:100%;accent-color:#88ccee;cursor:pointer}
+input[type=text],input[type=file],input[type=time],input[type=datetime-local],select{width:100%;max-width:100%;background:#0d0d0d;border:1px solid #333;border-radius:4px;color:#ddd;padding:6px;margin-bottom:8px;font-size:0.85rem}
+input[type=number]{background:#0d0d0d;border:1px solid #333;border-radius:4px;color:#ddd;padding:6px;font-size:0.85rem}
+.stat{font-size:0.82rem;color:#888;line-height:2}
+.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+.metric{background:#111;border:1px solid #222;border-radius:6px;padding:7px 9px;min-width:0}
+.metric .k{font-size:.62rem;color:#777;letter-spacing:.07em;text-transform:uppercase}
+.metric .v{font-size:.95rem;color:#e8f4ff;line-height:1.5;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.metric .v small{font-size:.66rem;color:#777;font-weight:400;margin-left:3px}
+.metric .v.warn{color:#cc9a33}
+.metric .v.err{color:#c44}
+.empty{color:#444;font-style:italic;font-size:0.85rem}
+b{color:#bbb}
+.ok{color:#4c4}
+.err{color:#c44}
+.ctl{display:flex;gap:6px;flex-wrap:wrap}
+.ctl .btn{margin-left:0}
+.note{font-size:0.75rem;color:#555;margin-top:6px;overflow-wrap:anywhere}
+.note.err{color:#c44}
+.note.ok{color:#4c4}
+.switch{display:flex;align-items:center;gap:7px;color:#aaa;font-size:.85rem;margin:0}
+.switch input{width:auto;margin:0;accent-color:#88ccee}
+.tag{font-size:.62rem;color:#cc9a33;border:1px solid #55401c;border-radius:3px;padding:1px 5px;vertical-align:middle;letter-spacing:.03em;text-transform:none;margin-left:4px}
+.pbar{height:6px;background:#222;border-radius:3px;margin-top:10px;overflow:hidden}
+.pfill{height:100%;width:0;background:#4c4;transition:width .2s}
+.pfill.err{background:#c44}
+code{font-family:ui-monospace,monospace;font-size:.72rem;color:#aadcff;overflow-wrap:anywhere}
+.kv{display:grid;grid-template-columns:minmax(0,8.5rem) minmax(0,1fr);gap:7px 12px;font-size:.82rem}
+.kv .k{color:#777}
+.kv .v{color:#ddd;overflow-wrap:anywhere}
+</style></head>
+<body>
+<header class="top">
+  <div>
+    <h1>&#9670; Control panel</h1>
+    <div class="sub">Echoes of Termina &middot; maintenance and diagnostics</div>
+  </div>
+  <a class="navbtn" href="/">&larr; Main window</a>
+</header>
+
+<div class="card">
+  <h2>Device Status</h2>
+  <div id="status" class="stat">Loading&hellip;</div>
+  <div class="metrics" id="metrics" hidden>
+    <div class="metric"><div class="k">Rail voltage</div><div class="v" id="m-rail">&mdash;</div></div>
+    <div class="metric"><div class="k">Wi-Fi signal</div><div class="v" id="m-rssi">&mdash;</div></div>
+    <div class="metric"><div class="k">Uptime</div><div class="v" id="m-uptime">&mdash;</div></div>
+    <div class="metric"><div class="k">Free RAM</div><div class="v" id="m-heap">&mdash;</div></div>
+  </div>
+  <div class="note" id="status-note"></div>
+</div>
+
+<div class="card">
+  <h2>Diagnostics <span class="tag">opt-in</span></h2>
+  <label class="switch"><input type="checkbox" id="logs-enabled"><span>Write logs to the SD card</span></label>
+  <div class="note" id="logs-meta">Loading&hellip;</div>
+  <div class="ctl" style="margin-top:10px">
+    <button class="btn" id="logs-refresh">Refresh</button>
+    <button class="btn del" id="logs-erase">Erase logs</button>
+  </div>
+  <div class="note">One file per day in <b>/Echoes/logs</b>: boot reason, time fixes
+    and device state changes. Off by default &mdash; nothing is written until you
+    enable it. Download individual days in the card below, or manage the folder
+    from the main window's SD Card browser. Serial timestamps are always on.</div>
+  <div class="note" style="margin-top:8px">This page polls the board from the
+    background, so it will <b>sleep after 10 minutes without a click</b> (5 minutes
+    when no page has been opened). Press either button to wake it; the page
+    reconnects on its own.</div>
+</div>
+
+<div class="card">
+  <h2>Download logs</h2>
+  <div class="note" id="logfiles-meta">Loading&hellip;</div>
+  <div class="ctl" style="margin-top:10px">
+    <button class="btn" id="logfiles-refresh">Refresh list</button>
+    <button class="btn" id="logfiles-latest" disabled>Download latest</button>
+  </div>
+  <div id="logfiles" class="filelist" style="margin-top:10px"><span class="empty">Loading&hellip;</span></div>
+  <div class="note">Downloads are served from the card at
+    <code>/Echoes/logs</code>; nothing is compressed or rewritten on the board.
+    A .log file may open in the browser &mdash; use "Save link as" if it does.</div>
+</div>
+
+<div class="card">
+  <h2>Updates</h2>
+  <div id="fw-identity" class="stat">Loading&hellip;</div>
+  <div id="fw-staged" class="note" style="margin-top:6px">&nbsp;</div>
+  <label for="fw-url" style="margin-top:10px">Update manifest (internet)</label>
+  <input type="text" id="fw-url" placeholder="https://host/path/latest.json" autocomplete="off" spellcheck="false">
+  <div class="ctl">
+    <button class="btn" id="fw-check">Check for updates</button>
+    <button class="btn" id="fw-provide">Provide .bin&hellip;</button>
+    <input type="file" id="fw-file" accept=".bin,application/octet-stream" hidden>
+    <button class="btn play" id="fw-apply" disabled>Install update</button>
+  </div>
+  <div class="pbar" id="fw-pbar" hidden><div class="pfill" id="fw-pfill"></div></div>
+  <div class="note" id="fw-status">Idle</div>
+  <div id="fw-result" class="note" style="margin-top:6px"></div>
+  <div class="note" style="margin-top:8px">Check reads the manifest from this browser
+    (so the browser, not the board, does the TLS work); Provide .bin uploads a file from
+    this phone or computer over the LAN. Neither installs anything. <b>Install update</b>
+    arms the staged image and reboots, and only then does the board verify board, size and
+    SHA-256 before writing the inactive slot. Keep this page open while an upload runs.</div>
+</div>
+
+<div class="card">
+  <h2>Technical data</h2>
+  <div id="tech" class="kv">
+    <div class="k">Status</div><div class="v">Loading&hellip;</div>
+  </div>
+  <div class="note">Raw identity from /api/info and /api/firmware; the update
+    manifest uses the same board and build fields. Nothing here is editable.</div>
+</div>
+
+<div class="card" id="stress-card" style="display:none">
+  <h2>Power bench <span class="tag">bench build</span></h2>
+  <div class="note">Ramps one load at a time and records where V_REG gives up. The board
+    <b>drops Wi-Fi</b> for the run; this page reconnects and reads the result. V_REG
+    only; the 3V3 rail is not measured.</div>
+  <div class="ctl" style="margin-top:8px">
+    <label class="switch"><input type="radio" name="stress-mode" value="0" checked><span>Lights (silent)</span></label>
+    <label class="switch"><input type="radio" name="stress-mode" value="1"><span>Audio (2 &times; 4 &Omega;)</span></label>
+    <label class="switch"><input type="radio" name="stress-mode" value="2"><span>Both (max stress)</span></label>
+  </div>
+  <div class="ctl">
+    <label class="switch">Tone
+      <select id="stress-tone" style="width:auto"><option value="1000">1000 Hz</option><option value="100">100 Hz</option></select>
+    </label>
+    <label class="switch">Size
+      <select id="stress-size" style="width:auto"><option value="5">5 / step</option><option value="25">25 / step</option></select>
+    </label>
+    <label class="switch">Cadence
+      <select id="stress-step" style="width:auto"><option value="500">500 ms fast</option><option value="2000">2 s precise</option></select>
+    </label>
+  </div>
+  <div class="ctl">
+    <label class="switch">V_REG floor
+      <input type="number" id="stress-floor" value="3300" min="0" max="3800" step="50" style="width:88px"> mV
+    </label>
+    <label class="switch"><input type="checkbox" id="stress-nofloor"><span>No floor (lab)</span></label>
+  </div>
+  <div class="ctl">
+    <label class="switch">Supply
+      <select id="stress-supply" style="width:auto"><option value="0">Auto</option><option value="1">USB</option><option value="2">Battery</option></select>
+    </label>
+    <button class="btn" id="stress-run">Run test</button>
+  </div>
+  <div class="note" id="stress-state"></div>
+  <div class="note" id="stress-result">No run yet.</div>
+</div>
+
+<script>
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+function base(p){return p.split('/').pop();}
+function fmt(b){if(b<1024)return b+'B';if(b<1048576)return(b/1024).toFixed(1)+'KB';return(b/1048576).toFixed(1)+'MB';}
+function post(path,body){return fetch(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});}
+
+var stopPolling=false;
+
+// ── Device status ──────────────────────────────────────────────────────────
+function pad2(n){return (n<10?'0':'')+n;}
+
+// Uptime is seconds since boot and stops advancing across light sleep, same as
+// the serial log's +SSSSSS.mmm stamp.
+function fmtUptime(s){
+  s=Math.max(0,Math.floor(Number(s)||0));
+  var d=Math.floor(s/86400); s-=d*86400;
+  var h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
+  var hms=pad2(h)+':'+pad2(m)+':'+pad2(sec);
+  return d>0?(d+'d '+hms):hms;
+}
+
+// RSSI thresholds are the usual Wi-Fi rules of thumb, not a link budget.
+function rssiQuality(r){
+  if(r>=-50) return 'excellent';
+  if(r>=-60) return 'good';
+  if(r>=-70) return 'fair';
+  if(r>=-80) return 'weak';
+  return 'poor';
+}
+
+function renderMetrics(d){
+  document.getElementById('metrics').hidden=false;
+
+  // Millivolts are the source value; the rail drives the 3V3 regulator, so a
+  // value under ~3.5 V is worth a colour, and under 3.3 V means the cell is
+  // effectively empty. The board may sit on USB (rail ~5 V) during a bench run.
+  var mv=Number(d.rail_mv)||0;
+  var rail=document.getElementById('m-rail');
+  rail.innerHTML=mv?(mv+' <small>mV</small>'):'&mdash;';
+  rail.className='v'+(mv&&mv<3300?' err':mv&&mv<3500?' warn':'');
+
+  var r=Number(d.rssi);
+  document.getElementById('m-rssi').innerHTML=(d.rssi!==undefined&&r!==0)
+    ? (r+' <small>dBm &middot; '+rssiQuality(r)+'</small>')
+    : '&mdash;';
+
+  document.getElementById('m-uptime').textContent=fmtUptime(d.uptime_s);
+
+  var heap=Number(d.heap)||0;
+  document.getElementById('m-heap').innerHTML=heap
+    ? (Math.round(heap/1024)+' <small>KB</small>')
+    : '&mdash;';
+}
+
+function refreshStatus(){
+  if(stopPolling)return;
+  fetch('/api/status').then(r=>r.json()).then(function(d){
+    document.getElementById('status').innerHTML=
+      'IP: <b>'+esc(d.ip)+'</b><br>'+
+      'SD Card: '+(d.sd?'<span class="ok">Connected</span>':'<span class="err">Not found</span>')+'<br>'+
+      'Mode: <b>WiFi</b>'+
+      (d.playing?'<br>Playback: <span class="ok">active</span>':'');
+    document.getElementById('status-note').textContent=d.playing
+      ? 'A show is running; playback state is reported from the device.'
+      : '';
+    renderMetrics(d);
+  }).catch(function(){
+    document.getElementById('status').textContent='Offline - the board may be playing or unreachable; retrying...';
+    document.getElementById('status-note').textContent='';
+    document.getElementById('metrics').hidden=true;
+  });
+}
+
+// ── Updates ────────────────────────────────────────────────────────────────
+// Three explicit actions, deliberately separate:
+//   Check for updates  browser -> manifest over HTTPS (no board TLS)
+//   Provide .bin       local file -> POST /api/stage-firmware over the LAN
+//   Install update     POST /api/firmware/apply -> reboot -> updatefromSD()
+// Staging never flashes; only the third action arms the image. The browser supplies
+// board/build/size/SHA-256, and the board verifies all four before it writes flash.
+var fwInfo=null, fwManifest=null, fwImage=null, fwManifestBase='';
+var fwBusy=false;
+var techInfo=null, techFw=null;
+
+function fwBytes(n){
+  n=Number(n)||0;
+  if(n<1024) return n+' B';
+  if(n<1048576) return (n/1024).toFixed(1)+' KB';
+  return (n/1048576).toFixed(2)+' MB';
+}
+
+function fwSetStatus(msg,isErr){
+  var el=document.getElementById('fw-status');
+  el.textContent=msg;
+  el.className='note'+(isErr?' err':'');
+}
+
+function fwSetProgress(pct,isErr){
+  var bar=document.getElementById('fw-pbar');
+  var fill=document.getElementById('fw-pfill');
+  if(pct===null){ bar.hidden=true; fill.style.width='0%'; fill.className='pfill'; return; }
+  bar.hidden=false;
+  fill.className='pfill'+(isErr?' err':'');
+  fill.style.width=Math.max(0,Math.min(100,pct))+'%';
+}
+
+function fwRender(d){
+  fwInfo=d;
+  var html='<b>'+esc(d.board_name||d.board||'Unknown')+'</b> &middot; '+
+    esc(d.fw||'?')+' &middot; build '+(d.build!==undefined?d.build:'?')+
+    '<br>Board ID: <code>'+esc(d.board||'?')+'</code> &middot; '+
+    (d.flash_mb?d.flash_mb+' MB flash':'flash ?')+
+    (d.psram?' &middot; PSRAM':'')+
+    '<br>Layout: '+esc(d.partition||'?')+' &middot; '+
+    (d.ota?'<span class="ok">OTA: stage + reboot</span>':'<span class="err">OTA: UART only</span>')+
+    ((d.sd!==undefined)?'<br>SD: '+(d.sd?'<span class="ok">mounted</span>':'<span class="err">not mounted</span>'):'');
+  document.getElementById('fw-identity').innerHTML=html;
+
+  var st=d.staged||{};
+  var staged;
+  if(st.present){
+    staged='Staged: <b>'+fwBytes(st.bytes||0)+'</b>';
+    if(st.version) staged+=' &middot; '+esc(st.version);
+    if(st.build) staged+=' &middot; build '+st.build;
+    if(st.sha256) staged+='<br>SHA-256: <code>'+esc(st.sha256)+'</code>';
+    if(st.armed) staged+='<br><span class="ok">Armed</span> &mdash; the next boot will apply it.';
+    else if(st.ready) staged+='<br><span class="ok">Metadata verified</span> &mdash; ready to install.';
+    else staged+='<br><span class="err">Not ready ('+esc(st.reason||'incomplete')+')</span> &mdash; stage it again.';
+  } else {
+    staged='No staged image.';
+  }
+  document.getElementById('fw-staged').innerHTML=staged;
+
+  var canStage=!!(d.ota && d.sd);
+  document.getElementById('fw-provide').disabled=!canStage;
+  document.getElementById('fw-file').disabled=!canStage;
+  var canApply=!!(d.ota && st.present && st.ready);
+  var apply=document.getElementById('fw-apply');
+  apply.disabled=!canApply;
+  apply.textContent=st.armed?'Reboot and apply':'Install update';
+
+  if(!d.ota){
+    fwSetStatus('This build has one app partition; firmware is installed over UART. See docs/four-mb-n4.md.');
+  } else if(!d.sd){
+    fwSetStatus('No SD card: staging is unavailable.',true);
+  } else if(st.present && !st.ready){
+    fwSetStatus('A staged image is present but incomplete; stage it again.',true);
+  } else if(st.ready && st.armed){
+    fwSetStatus('Update armed; reboot to apply.');
+  } else if(st.ready){
+    fwSetStatus('Image staged and ready. Press Install update when you are ready.');
+  } else {
+    fwSetStatus('Idle. Check for an update or provide a .bin.');
+  }
+
+  var urlInput=document.getElementById('fw-url');
+  if(!urlInput.value){
+    var saved='';
+    try{ saved=localStorage.getItem('echoes.fw.manifest')||''; }catch(e){}
+    urlInput.value=saved || d.manifest_url || '';
+  }
+
+  techFw=d;
+  renderTech();
+}
+
+function refreshFirmware(){
+  fetch('/api/firmware?t='+Date.now(),{cache:'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    return r.json();
+  }).then(fwRender).catch(function(e){
+    document.getElementById('fw-identity').textContent='Firmware information unavailable';
+    fwSetStatus('Could not read /api/firmware: '+e.message,true);
+  });
+}
+
+function fwManifestUrl(){
+  var v=document.getElementById('fw-url').value.trim();
+  if(!v) return '';
+  if(!/^(https?:\/\/|\/)/i.test(v)) return '';
+  try{ return new URL(v,window.location.href).toString(); }catch(e){ return ''; }
+}
+
+function fwFindImage(m){
+  var images=(m && m.images && Array.isArray(m.images))?m.images:[];
+  for(var i=0;i<images.length;i++){
+    if(images[i] && images[i].board===fwInfo.board) return images[i];
+  }
+  return null;
+}
+
+function fwBuildOf(m,img){
+  var b=(img && img.build!==undefined)?Number(img.build):Number(m&&m.build);
+  return isFinite(b)?b:0;
+}
+
+function checkFirmware(){
+  if(fwBusy) return;
+  if(!fwInfo){ fwSetStatus('Firmware identity is still loading; try again in a moment.',true); return; }
+  var url=fwManifestUrl();
+  if(!url){ fwSetStatus('Enter a valid http(s) manifest URL first.',true); return; }
+  try{ localStorage.setItem('echoes.fw.manifest',url); }catch(e){}
+  fwBusy=true;
+  fwImage=null; fwManifest=null;
+  document.getElementById('fw-result').innerHTML='';
+  fwSetStatus('Checking '+url+' ...');
+  fetch(url,{cache:'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('HTTP '+r.status+' from '+url);
+    return r.text();
+  }).then(function(text){
+    if(text.length>1048576) throw new Error('manifest is larger than 1 MB');
+    var m;
+    try{ m=JSON.parse(text); }catch(e){ throw new Error('manifest is not JSON'); }
+    if(!m || !Array.isArray(m.images)) throw new Error('manifest has no images[] array');
+    fwManifest=m;
+    var img=fwFindImage(m);
+    if(!img){
+      var boards=m.images.map(function(x){return x&&x.board;}).filter(Boolean);
+      fwSetStatus('This manifest has no image for '+fwInfo.board+
+        (boards.length?(' (it lists: '+boards.join(', ')+')'):''),true);
+      return;
+    }
+    var build=fwBuildOf(m,img);
+    var version=img.version||m.version||'?';
+    if(build && fwInfo.build && build<=fwInfo.build){
+      fwSetStatus('Up to date: running build '+fwInfo.build+', manifest has build '+build+'.');
+      return;
+    }
+    if(!build){
+      fwSetStatus('Manifest image has no build number; cannot compare safely.',true);
+      return;
+    }
+    if(!fwInfo.ota){
+      fwSetStatus('Update '+version+' (build '+build+') exists, but this board has one app slot; install it over UART.',true);
+      return;
+    }
+    if(img.flash_mb && fwInfo.flash_mb && Number(img.flash_mb)!==Number(fwInfo.flash_mb)){
+      fwSetStatus('Image is for '+img.flash_mb+' MB flash; this board has '+fwInfo.flash_mb+' MB.',true);
+      return;
+    }
+    var install=(img.install||[]).map(function(x){return String(x).toLowerCase();});
+    if(install.length && install.indexOf('stage')<0){
+      fwSetStatus('The manifest marks this image UART-only; Wi-Fi install is not supported.',true);
+      return;
+    }
+    var sha=String(img.sha256||'').toLowerCase();
+    var hasSha=/^[0-9a-f]{64}$/.test(sha);
+    fwImage=img;
+    fwManifestBase=url;
+    var result='<b>Update available: '+esc(version)+' (build '+build+')</b><br>'+
+      'Board: <code>'+esc(img.board)+'</code><br>'+
+      (img.size?'Size: '+fwBytes(Number(img.size))+'<br>':'')+
+      (hasSha?'SHA-256: <code>'+esc(sha)+'</code>':'<span class="err">No SHA-256 in manifest &mdash; internet install disabled.</span>')+
+      (m.notes?'<br>'+esc(String(m.notes)):'');
+    if(hasSha){
+      result+='<div class="ctl" style="margin-top:8px"><button class="btn play" id="fw-download">Download &amp; stage</button></div>';
+    }
+    document.getElementById('fw-result').innerHTML=result;
+    if(hasSha) document.getElementById('fw-download').addEventListener('click',downloadAndStage);
+    fwSetStatus('Update available: '+version+' (build '+build+').');
+  }).catch(function(e){
+    fwSetStatus('Update check failed: '+e.message,true);
+  }).then(function(){ fwBusy=false; });
+}
+
+function downloadAndStage(){
+  if(fwBusy) return;
+  if(!fwImage || !fwManifestBase) return;
+  if(!fwImage.file){ fwSetStatus('The manifest entry has no image path.',true); return; }
+  var sha=String(fwImage.sha256||'').toLowerCase();
+  if(!/^[0-9a-f]{64}$/.test(sha)){ fwSetStatus('No valid SHA-256 in the manifest.',true); return; }
+  var fileUrl;
+  try{ fileUrl=new URL(String(fwImage.file||''),fwManifestBase).toString(); }
+  catch(e){ fwSetStatus('Manifest has an invalid image path.',true); return; }
+  if(!/^https?:\/\//i.test(fileUrl)){ fwSetStatus('Image URL is not http(s).',true); return; }
+  fwBusy=true;
+  fwSetStatus('Downloading '+fileUrl+' ...');
+  fetch(fileUrl,{cache:'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    return r.blob();
+  }).then(function(blob){
+    if(blob.size<262144) throw new Error('downloaded file is only '+blob.size+' bytes');
+    if(fwImage.size && blob.size!==Number(fwImage.size))
+      throw new Error('downloaded '+blob.size+' bytes, manifest says '+fwImage.size);
+    stageFirmwareBlob(blob,{
+      board:fwInfo.board,
+      build:fwBuildOf(fwManifest,fwImage),
+      version:fwImage.version||fwManifest.version||'unknown',
+      size:blob.size,
+      sha256:sha
+    });
+  }).catch(function(e){
+    fwBusy=false;
+    fwSetProgress(null);
+    fwSetStatus('Download failed: '+e.message,true);
+  });
+}
+
+function stageFirmwareBlob(blob,meta){
+  if(!fwInfo || !fwInfo.ota){
+    fwBusy=false;
+    fwSetStatus('This build cannot install over Wi-Fi.',true);
+    return;
+  }
+  var name=(meta.board||fwInfo.board)+'-firmware.bin';
+  var q='?board='+encodeURIComponent(meta.board||fwInfo.board);
+  if(meta.build) q+='&build='+encodeURIComponent(meta.build);
+  if(meta.version) q+='&version='+encodeURIComponent(meta.version);
+  if(meta.size) q+='&size='+encodeURIComponent(meta.size);
+  if(meta.sha256) q+='&sha256='+encodeURIComponent(meta.sha256);
+  var fd=new FormData();
+  fd.append('file',blob,name);
+  var xhr=new XMLHttpRequest();
+  xhr.open('POST','/api/stage-firmware'+q);
+  xhr.upload.onprogress=function(e){
+    if(!e.lengthComputable) return;
+    var pct=Math.round(e.loaded*100/e.total);
+    fwSetProgress(pct);
+    fwSetStatus('Uploading '+pct+'% ('+fwBytes(e.loaded)+' / '+fwBytes(e.total)+')');
+  };
+  xhr.onload=function(){
+    fwBusy=false;
+    var d=null;
+    try{ d=JSON.parse(xhr.responseText); }catch(e){}
+    if(xhr.status>=200 && xhr.status<300 && d && d.ok){
+      fwSetProgress(100);
+      document.getElementById('fw-result').innerHTML='';
+      fwSetStatus('Staged '+fwBytes(d.bytes||0)+' (build '+(d.build||'?')+'). Press Install update to apply.');
+      refreshFirmware();
+    } else {
+      fwSetProgress(null,true);
+      fwSetStatus('Upload failed: '+((d&&(d.error||d.detail))||xhr.responseText||('HTTP '+xhr.status)),true);
+    }
+  };
+  xhr.onerror=function(){
+    fwBusy=false;
+    fwSetProgress(null,true);
+    fwSetStatus('Upload failed (connection lost).',true);
+  };
+  fwSetProgress(0);
+  fwSetStatus('Uploading...');
+  xhr.send(fd);
+}
+
+function provideFirmware(file){
+  if(!file) return;
+  if(fwBusy) return;
+  if(!fwInfo || !fwInfo.ota){
+    fwSetStatus('This build cannot install over Wi-Fi; use UART.',true);
+    return;
+  }
+  if(!/\.bin$/i.test(file.name)){
+    fwSetStatus('Choose a .bin file (the app-only firmware, not a merged image).',true);
+    return;
+  }
+  if(file.size<262144){
+    fwSetStatus('That file is only '+fwBytes(file.size)+'; a firmware image is ~2 MB.',true);
+    return;
+  }
+  if(file.size>8388608){
+    fwSetStatus('That file is '+fwBytes(file.size)+', larger than any Echoes app slot.',true);
+    return;
+  }
+  fwBusy=true;
+  stageFirmwareBlob(file,{board:fwInfo.board,version:'local',size:file.size});
+}
+
+function installFirmware(){
+  if(fwBusy) return;
+  if(!fwInfo || !fwInfo.staged || !fwInfo.staged.ready){
+    fwSetStatus('No verified staged image to install.',true);
+    return;
+  }
+  var st=fwInfo.staged;
+  var label=(st.version||'staged image')+(st.build?(' build '+st.build):'');
+  if(!confirm('Install '+label+'?\n\nThe board will reboot and flash the inactive slot. Do not remove power until it comes back.')) return;
+  var before=fwInfo.build||0;
+  var target=st.build||0;
+  fwBusy=true;
+  stopPolling=true;
+  fwSetProgress(null);
+  fwSetStatus('Arming update...');
+  post('/api/firmware/apply','').then(function(r){
+    return r.text().then(function(t){
+      var d=null;
+      try{ d=JSON.parse(t); }catch(e){}
+      if(!r.ok) throw new Error((d&&(d.error||d.detail))||t||('HTTP '+r.status));
+      return d||{};
+    });
+  }).then(function(){
+    fwSetStatus('Rebooting and applying the image. Waiting for the board to come back...');
+    fwWaitForReboot(before,target,Date.now());
+  }).catch(function(e){
+    fwBusy=false;
+    stopPolling=false;
+    fwSetStatus('Could not arm the update: '+e.message,true);
+  });
+}
+
+function fwWaitForReboot(before,target,started){
+  fetch('/api/info?t='+Date.now(),{cache:'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    return r.json();
+  }).then(function(d){
+    var build=Number(d.build||0);
+    if(build && build!==before){
+      fwBusy=false;
+      if(target && build===target){
+        fwSetStatus('Updated to build '+build+'. Reloading...');
+      } else {
+        fwSetStatus('Board is back on build '+build+' (wanted '+target+'). Reloading...');
+      }
+      setTimeout(function(){ location.reload(); },2500);
+      return;
+    }
+    if(Date.now()-started>20000){
+      fwBusy=false;
+      stopPolling=false;
+      fwSetStatus('Board is back on build '+build+', but the update did not apply. Check the serial log and /firmware.bad on the card.',true);
+      return;
+    }
+    setTimeout(function(){ fwWaitForReboot(before,target,started); },1500);
+  }).catch(function(){
+    if(Date.now()-started>90000){
+      fwBusy=false;
+      stopPolling=false;
+      fwSetStatus('The board did not come back after 90 s. Power-cycle it and open http://echoes.local again; if it stays offline, recover over UART.',true);
+      return;
+    }
+    setTimeout(function(){ fwWaitForReboot(before,target,started); },2000);
+  });
+}
+
+document.getElementById('fw-check').addEventListener('click',checkFirmware);
+document.getElementById('fw-provide').addEventListener('click',function(){
+  if(fwBusy) return;
+  document.getElementById('fw-file').click();
+});
+document.getElementById('fw-file').addEventListener('change',function(){
+  provideFirmware(this.files&&this.files[0]);
+  this.value='';
+});
+document.getElementById('fw-apply').addEventListener('click',installFirmware);
+document.getElementById('fw-url').addEventListener('change',function(){
+  try{ localStorage.setItem('echoes.fw.manifest',this.value.trim()); }catch(e){}
+});
+
+// ── Diagnostics logs ───────────────────────────────────────────────────────
+function logsMeta(d){
+  var b=d.bytes||0;
+  var size=b>=1048576?(b/1048576).toFixed(1)+' MB':(b>=1024?Math.round(b/1024)+' KB':b+' B');
+  var s=(d.enabled?'on':'off')+' \u2014 '+d.files+' file(s), '+size;
+  if(d.oldest) s+=', oldest '+d.oldest;
+  if(d.free_kb!==undefined) s+=', '+d.free_kb+' KB free';
+  document.getElementById('logs-meta').textContent=s;
+  document.getElementById('logs-enabled').checked=!!d.enabled;
+}
+function refreshLogs(){
+  fetch('/api/logs').then(function(r){return r.json();}).then(logsMeta).catch(function(){
+    document.getElementById('logs-meta').textContent='Unavailable';
+  });
+}
+document.getElementById('logs-enabled').addEventListener('change',function(){
+  post('/api/logs','enabled='+(this.checked?1:0)).then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    return r.json();
+  }).then(function(d){ logsMeta(d); refreshLogFiles(); })
+    .catch(function(e){ alert('Could not change logging: '+e.message); refreshLogs(); });
+});
+document.getElementById('logs-refresh').addEventListener('click',function(){refreshLogs();refreshLogFiles();});
+document.getElementById('logs-erase').addEventListener('click',function(){
+  if(!confirm('Delete every file in /Echoes/logs?')) return;
+  post('/api/logs/erase','').then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    return r.json();
+  }).then(function(d){ alert('Freed '+d.freed_kb+' KB'); refreshLogs(); refreshLogFiles(); })
+    .catch(function(e){ alert('Erase failed: '+e.message); });
+});
+
+// ── Download logs ──────────────────────────────────────────────────────────
+// The list is the real folder, so a day that was deleted or renamed elsewhere
+// disappears here too. Downloads go through the existing /api/download handler.
+var logFiles=[];
+
+function renderLogFiles(){
+  var el=document.getElementById('logfiles');
+  var meta=document.getElementById('logfiles-meta');
+  var latestBtn=document.getElementById('logfiles-latest');
+  if(!logFiles.length){
+    el.innerHTML='<span class="empty">No log files yet - enable logging above.</span>';
+    meta.textContent='No files in /Echoes/logs.';
+    latestBtn.disabled=true;
+    return;
+  }
+  var total=0;
+  logFiles.forEach(function(f){ total+=Number(f.size)||0; });
+  meta.textContent=logFiles.length+' file(s), '+fmt(total)+' total.';
+  var html='';
+  logFiles.forEach(function(f){
+    html+='<div class="row"><span><span class="fname">'+esc(f.name)+'</span>'+
+      '<span class="fsize">'+fmt(f.size)+'</span></span>'+
+      '<span><a class="btn" href="/api/download?path='+encodeURIComponent(f.path)+
+      '" download="'+esc(f.name)+'">Download</a></span></div>';
+  });
+  el.innerHTML=html;
+  latestBtn.disabled=false;
+}
+
+function refreshLogFiles(){
+  fetch('/api/files?path=/Echoes/logs',{cache:'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    return r.json();
+  }).then(function(d){
+    logFiles=(d.entries||[]).filter(function(f){return !f.isDir;});
+    logFiles.sort(function(a,b){return a.name<b.name?1:a.name>b.name?-1:0;});
+    renderLogFiles();
+  }).catch(function(e){
+    // An SD walk is not a status poll: a real 404 means the folder is gone and
+    // must clear the list; a transient failure (for example while Wi-Fi is down
+    // for a show) keeps the last known files instead of claiming they vanished.
+    if(e && e.message==='HTTP 404'){
+      logFiles=[];
+      document.getElementById('logfiles-meta').textContent='No /Echoes/logs folder yet.';
+      document.getElementById('logfiles').innerHTML='<span class="empty">Nothing to download.</span>';
+      document.getElementById('logfiles-latest').disabled=true;
+    } else if(logFiles.length){
+      document.getElementById('logfiles-meta').textContent=
+        'Could not refresh the list; showing the last known files.';
+    } else {
+      document.getElementById('logfiles-meta').textContent='Log folder unavailable.';
+      document.getElementById('logfiles').innerHTML='<span class="empty">Nothing to download.</span>';
+      document.getElementById('logfiles-latest').disabled=true;
+    }
+  });
+}
+
+document.getElementById('logfiles-refresh').addEventListener('click',refreshLogFiles);
+document.getElementById('logfiles-latest').addEventListener('click',function(){
+  if(!logFiles.length){ alert('No log files to download.'); return; }
+  window.location.href='/api/download?path='+encodeURIComponent(logFiles[0].path);
+});
+
+// ── Technical data ─────────────────────────────────────────────────────────
+function techRow(k,v){
+  return '<div class="k">'+esc(k)+'</div><div class="v">'+v+'</div>';
+}
+
+function renderTech(){
+  if(!techInfo) return;
+  var t=techInfo;
+  var f=techFw||{};
+  var rows=[
+    ['Board', esc(t.board_name||t.board||'?')],
+    ['Board ID', '<code>'+esc(t.board||'?')+'</code>'],
+    ['Chip', esc(t.chip||'ESP32')],
+    ['Flash', (t.flash_mb!==undefined?t.flash_mb:'?')+' MB'],
+    ['PSRAM', t.psram?'Yes':'No'],
+    ['OTA', t.ota?'Enabled (stage + reboot)':'UART only'],
+    ['Partition layout', '<code>'+esc(t.partition||'?')+'</code>'],
+    ['Firmware', esc(t.fw||'?')+' &middot; build '+(t.build!==undefined?t.build:'?')],
+    ['Built', esc(t.built||'?')],
+    ['MAC', '<code>'+esc(t.mac||'?')+'</code>'],
+    ['Hostname', esc(t.hostname||'?')],
+    ['Max LEDs', (t.max_leds!==undefined?t.max_leds:'?')],
+    ['Features', esc((t.features||[]).join(', ')||'?')],
+    ['Manifest URL', '<code>'+esc(t.manifest_url||'?')+'</code>']
+  ];
+  if(f.sd && f.sd_total_kb!==undefined){
+    var freeGb=(Number(f.sd_free_kb)||0)/1024;
+    var totalGb=(Number(f.sd_total_kb)||0)/1024;
+    rows.push(['SD card', freeGb.toFixed(1)+' GB free of '+totalGb.toFixed(1)+' GB']);
+  } else {
+    rows.push(['SD card', f.sd===false?'not mounted':'&mdash;']);
+  }
+  document.getElementById('tech').innerHTML=rows.map(function(r){return techRow(r[0],r[1]);}).join('');
+}
+
+function refreshTechnical(){
+  fetch('/api/info',{cache:'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    return r.json();
+  }).then(function(d){ techInfo=d; renderTech(); }).catch(function(e){
+    document.getElementById('tech').innerHTML=
+      techRow('Status','<span class="err">Unavailable: '+esc(e.message)+'</span>');
+  });
+}
+
+// ── Power bench ────────────────────────────────────────────────────────────
+// GET /api/stress is always present; `enabled` is false in a release image and the
+// card stays hidden. A run drops Wi-Fi, so every poll before the reconnect fails and
+// is ignored on purpose.
+var stressTimer = null;
+
+function stressRender(d) {
+  var card = document.getElementById('stress-card');
+  if (!d || !d.enabled) { card.style.display = 'none'; return; }
+  card.style.display = '';
+  var state = document.getElementById('stress-state');
+  if (d.running || d.pending) {
+    state.textContent = 'Running — Wi-Fi drops; the page reconnects when it is over.';
+    return;
+  }
+  state.textContent = '';
+  var el = document.getElementById('stress-result');
+  if (!d.result) {
+    el.innerHTML = 'No run yet. Strip count: <b>' + (d.leds || 0) + '</b> LEDs.';
+    return;
+  }
+  var r = d.result;
+  var head = r.mode + ' / ' + r.supply + ' / ' + r.leds + ' LEDs';
+  if (r.mode !== 'lights') head += ' / ' + r.tone + ' Hz';
+  el.innerHTML = '<b>' + esc(head) + '</b><br>' +
+    'V_REG off ' + r.v_off + ' mV, min ' + r.v_min + ' mV, sag ' + r.sag + ' mV<br>' +
+    'last ' + r.last + ', size ' + r.step_level + ', result ' + esc(r.result) + ', end ' + esc(r.end) + ' (reset ' + r.reset + ')<br>' +
+    '<span class="empty">' + r.steps + ' steps in ' + (r.elapsed_ms / 1000).toFixed(1) + ' s &middot; R is fitted in stress_test.txt</span>';
+}
+
+function stressRefresh() {
+  fetch('/api/stress', {cache: 'no-store'})
+    .then(function (r) { return r.json(); })
+    .then(stressRender)
+    .catch(function () { /* the radio is down during a run */ });
+}
+
+function stressPoll(ms) {
+  if (stressTimer) clearInterval(stressTimer);
+  var until = Date.now() + ms;
+  stressTimer = setInterval(function () {
+    if (Date.now() > until) { clearInterval(stressTimer); stressTimer = null; return; }
+    stressRefresh();
+  }, 3000);
+}
+
+document.getElementById('stress-nofloor').addEventListener('change', function () {
+  document.getElementById('stress-floor').disabled = this.checked;
+});
+
+document.getElementById('stress-run').addEventListener('click', function () {
+  var mode = document.querySelector('input[name="stress-mode"]:checked').value;
+  var tone = document.getElementById('stress-tone').value;
+  var size = document.getElementById('stress-size').value;
+  var step = document.getElementById('stress-step').value;
+  var supply = document.getElementById('stress-supply').value;
+  var floor = document.getElementById('stress-nofloor').checked
+    ? 0 : Number(document.getElementById('stress-floor').value) || 0;
+  if (floor !== 0) floor = Math.max(3000, Math.min(3800, Math.round(floor)));
+  var what = (mode === '1') ? 'AUDIO — both 4 Ω channels will play a tone'
+           : (mode === '2') ? 'BOTH — the mask ramps while both 4 Ω channels play (loud, maximum stress)'
+                            : 'LIGHTS — the mask ramps, silent';
+  if (!confirm(what + '.\n\nWi-Fi drops for the run; the page reconnects when it is over. Continue?')) return;
+  var body = 'mode=' + mode + '&tone=' + tone + '&step=' + step + '&size=' + size +
+             '&floor=' + encodeURIComponent(floor) + '&supply=' + supply;
+  post('/api/stress', body).then(function (r) {
+    if (!r.ok) return r.text().then(function (t) { throw new Error(t); });
+    document.getElementById('stress-state').textContent = 'Started — Wi-Fi is about to drop.';
+    stressPoll(120000);
+  }).catch(function (e) { alert('Could not start: ' + e.message); });
+});
+
+refreshStatus();
+refreshFirmware();
+refreshLogs();
+refreshLogFiles();
+refreshTechnical();
+stressRefresh();
+setInterval(refreshStatus,3000);
+// The log summary and the log-file list walk the card, so they refresh on a
+// button (and after a toggle/erase) rather than on a timer.
+</script>
+</body></html>
+)rawliteral";
+
+// ---------------------------------------------------------------------------
+// Page handlers
 // ---------------------------------------------------------------------------
 
 static void _portal_root()
@@ -1827,7 +2732,20 @@ static void _portal_root()
     // Content-Length and writes the flash array without building a String (see
     // docs/webradio-memory-review.md §5.6). Measured 92 -> 90 KB free around the
     // call, all of it lwIP TX buffers, none of it a copy.
+    // No-store: after a flash the browser must not keep an older page.
+    portal_server.sendHeader("Cache-Control", "no-store, must-revalidate");
+    portal_server.sendHeader("Pragma", "no-cache");
+    portal_server.sendHeader("Expires", "0");
     portal_server.send_P(200, "text/html", PORTAL_HTML);
+}
+
+static void _portal_control()
+{
+    power_saving_note_page();
+    portal_server.sendHeader("Cache-Control", "no-store, must-revalidate");
+    portal_server.sendHeader("Pragma", "no-cache");
+    portal_server.sendHeader("Expires", "0");
+    portal_server.send_P(200, "text/html", CONTROL_HTML);
 }
 
 static void _portal_status()
@@ -1836,18 +2754,37 @@ static void _portal_status()
     // but is not user activity — see power_saving.h.
     power_saving_note_poll();
 
+    uint32_t now_ms = millis();
+
     // Name the client every five minutes at most, so an unexpected poller (a
     // forgotten tab on another device) can be identified from the serial log.
     {
         static uint32_t last_client_log = 0;
-        uint32_t uptime_ms = millis();
-        if (uptime_ms - last_client_log > 300000)
+        if (now_ms - last_client_log > 300000)
         {
-            last_client_log = uptime_ms;
+            last_client_log = now_ms;
             LOG("[HTTP] /api/status from %s\n",
                 portal_server.client().remoteIP().toString().c_str());
         }
     }
+
+    // Rail voltage for the status card. The cached sample is refreshed at most
+    // once a second: the card polls every 3 s and wants the rail under the
+    // current LED/radio load, but a tab left open (or three of them) must not
+    // turn the ADC into a busy loop. The sample goes through readings.h's single
+    // ADC path so the ×4 divider and calibration stay in one place.
+    static uint32_t rail_sampled_ms = 0;
+    static bool rail_sampled = false;
+    if (!rail_sampled || now_ms - rail_sampled_ms >= 1000)
+    {
+        rail_sampled = true;
+        rail_sampled_ms = now_ms;
+        adc_sample_battery();
+    }
+
+    // RSSI is only meaningful while associated. The portal is also reachable on
+    // the provisioning soft AP, where there is no station signal to report.
+    int rssi = (WiFi.status() == WL_CONNECTED) ? (int)WiFi.RSSI() : 0;
 
     bool running = (player != nullptr) && player->isRunning();
     uint32_t pos = 0, dur = 0;
@@ -1863,14 +2800,23 @@ static void _portal_status()
                   ",\"pos\":" + String(pos) +
                   ",\"dur\":" + String(dur) +
                   ",\"heap\":" + String(ESP.getFreeHeap()) +
+                  // Device-status telemetry. uptime_s is millis()/1000 (it stops
+                  // across light sleep, like the serial log's uptime stamp);
+                  // rail_mv is the battery/rail node after the board's ×4 divider.
+                  ",\"uptime_s\":" + String(now_ms / 1000UL) +
+                  ",\"rail_mv\":" + String((unsigned long)adcVoltage) +
+                  ",\"rssi\":" + String(rssi) +
                   ",\"track\":\"" + _json_escape(current_track) + "\"" +
                   ",\"volume\":" + String(_volume_percent()) +
-                  // LED strip state. `cap` and `ma` are derived from the count, so
-                  // the UI can show the user why changing the count changes the
-                  // brightness ceiling (and what it costs in current).
+                  // LED strip state. `cap` is the per-count safety ceiling and
+                  // `bright` the user level (percent of that ceiling); `eff` is the
+                  // value actually handed to setBrightness. `ma` is the worst-case
+                  // current at `eff`, so the UI can show what brightness costs.
                   ",\"leds\":" + String((unsigned)majora_led_count) +
                   ",\"anim\":" + String((unsigned)led_anim_mode_get()) +
+                  ",\"bright\":" + String((unsigned)led_brightness_percent()) +
                   ",\"cap\":" + String((unsigned)led_brightness_ceiling()) +
+                  ",\"eff\":" + String((unsigned)led_effective_brightness()) +
                   ",\"ma\":" + String((unsigned)led_worst_case_ma()) +
                   // Diagnostics flag only. The card's numbers (files, KB, free
                   // space) come from /api/logs on demand: walking the directory
@@ -1879,6 +2825,234 @@ static void _portal_status()
     _json_radio(json);
     json += "}";
     portal_server.send(200, "application/json", json);
+}
+
+// ---------------------------------------------------------------------------
+// Firmware identity and staged-image state
+// ---------------------------------------------------------------------------
+
+// Fields shared by /api/info and /api/firmware. Kept in one place so the console's
+// board/version comparison cannot drift between the two endpoints.
+static String _firmware_identity_fields()
+{
+    String json = "\"board\":\"" + _json_escape(ECHOES_BOARD_ID) + "\"";
+    json += ",\"board_name\":\"" + _json_escape(echoes_board_name()) + "\"";
+    json += ",\"chip\":\"ESP32\"";
+    json += ",\"flash_mb\":" + String((unsigned)ECHOES_FLASH_MB);
+    json += ",\"psram\":" + String(ESP.getPsramSize() > 0 ? "true" : "false");
+    json += ",\"ota\":" + String(ECHOES_OTA ? "true" : "false");
+    json += ",\"partition\":\"" + _json_escape(ECHOES_PARTITION_LAYOUT) + "\"";
+    json += ",\"fw\":\"" + _json_escape(ECHOES_FW_VERSION) + "\"";
+    json += ",\"build\":" + String(FIRMWARE_BUILD);
+    json += ",\"built\":\"" + _json_escape(String(__DATE__) + " " + String(__TIME__)) + "\"";
+    return json;
+}
+
+static void _portal_info()
+{
+    power_saving_note_poll();
+    String json = "{\"schema\":1,\"device\":\"echoes-of-termina\",\"protocol\":1,";
+    json += _firmware_identity_fields();
+    json += ",\"mac\":\"" + _json_escape(WiFi.macAddress()) + "\"";
+    json += ",\"hostname\":\"echoes\"";
+    json += ",\"features\":[\"wifi\",\"bt\",\"sd\",\"led\"";
+#if ECHOES_OTA
+    json += ",\"ota\"";
+#endif
+    json += "]";
+    json += ",\"max_leds\":" + String((unsigned)MAJORA_MAX_LEDS);
+    json += ",\"manifest_url\":\"" + _json_escape(String(ECHOES_UPDATE_MANIFEST_URL)) + "\"";
+    json += "}";
+    portal_server.send(200, "application/json", json);
+}
+
+static void _portal_firmware()
+{
+    power_saving_note_poll();
+    String json = "{" + _firmware_identity_fields();
+    json += ",\"sd\":" + String(sdcard ? "true" : "false");
+
+    if (sdcard)
+    {
+        uint64_t total = SD_MMC.totalBytes();
+        uint64_t used = SD_MMC.usedBytes();
+        uint64_t free_bytes = (total > used) ? (total - used) : 0;
+        json += ",\"sd_total_kb\":" + String((unsigned long)(total / 1024));
+        json += ",\"sd_free_kb\":" + String((unsigned long)(free_bytes / 1024));
+    }
+
+#if ECHOES_OTA
+    bool present = sdcard && SD_MMC.exists(ECHOES_FW_IMAGE_PATH);
+    bool armed = present && SD_MMC.exists(ECHOES_FW_ARM_PATH);
+    EchoesFwMeta meta = EchoesFwMeta{};
+    bool meta_ok = false;
+    if (sdcard)
+        meta_ok = echoes_fw_meta_load(SD_MMC, meta);
+
+    uint32_t bytes = 0;
+    bool ready = false;
+    const char *reason = "";
+    if (present)
+    {
+        File image = SD_MMC.open(ECHOES_FW_IMAGE_PATH, FILE_READ);
+        if (image)
+        {
+            bytes = (uint32_t)image.size();
+            image.close();
+        }
+        if (!meta_ok)
+            reason = meta.present ? "invalid_meta" : "missing_meta";
+        else if (strcmp(meta.board, ECHOES_BOARD_ID) != 0)
+            reason = "wrong_board";
+        else if (meta.bytes != bytes)
+            reason = "size_mismatch";
+        else if (!echoes_fw_sha256_valid(meta.sha256))
+            reason = "missing_sha256";
+        else
+            ready = true;
+    }
+
+    json += ",\"staged\":{\"present\":";
+    json += present ? "true" : "false";
+    json += ",\"ready\":";
+    json += ready ? "true" : "false";
+    json += ",\"armed\":";
+    json += armed ? "true" : "false";
+    json += ",\"bytes\":" + String((unsigned long)bytes);
+    json += ",\"build\":" + String((unsigned long)(meta_ok ? meta.build : 0));
+    json += ",\"version\":\"" + _json_escape(meta_ok ? String(meta.version) : String("")) + "\"";
+    json += ",\"sha256\":\"" + _json_escape(meta_ok ? String(meta.sha256) : String("")) + "\"";
+    json += ",\"reason\":\"" + _json_escape(String(reason)) + "\"}";
+#else
+    json += ",\"staged\":{\"present\":false,\"ready\":false,\"armed\":false,"
+            "\"bytes\":0,\"build\":0,\"version\":\"\",\"sha256\":\"\","
+            "\"reason\":\"no_ota_slot\"}";
+#endif
+
+    json += ",\"manifest_url\":\"" + _json_escape(String(ECHOES_UPDATE_MANIFEST_URL)) + "\"";
+    json += "}";
+    portal_server.send(200, "application/json", json);
+}
+
+// POST /api/firmware/apply — verify the staged image now (so a corrupt file fails
+// before the reboot), write /firmware.apply, and restart. updatefromSD() performs the
+// flash before WiFi/I2S exist, and re-checks the hash there.
+static void _portal_firmware_apply()
+{
+    power_saving_note_http();
+#if ECHOES_OTA
+    if (!sdcard)
+    {
+        portal_server.send(503, "application/json",
+                           "{\"ok\":false,\"error\":\"no_sd\",\"detail\":\"SD card is not mounted\"}");
+        return;
+    }
+    if (player != nullptr && player->isRunning())
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"playing\",\"detail\":\"Stop playback before installing\"}");
+        return;
+    }
+    if (!SD_MMC.exists(ECHOES_FW_IMAGE_PATH))
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"not_staged\",\"detail\":\"No /firmware.bin on the card\"}");
+        return;
+    }
+
+    EchoesFwMeta meta;
+    if (!echoes_fw_meta_load(SD_MMC, meta))
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"bad_meta\",\"detail\":\"Missing or invalid /firmware.meta\"}");
+        return;
+    }
+    if (strcmp(meta.board, ECHOES_BOARD_ID) != 0)
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"wrong_board\",\"detail\":\"Image is for another board\"}");
+        return;
+    }
+    if (!echoes_fw_sha256_valid(meta.sha256))
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"no_sha256\",\"detail\":\"Staged image has no SHA-256\"}");
+        return;
+    }
+    if (!echoes_fw_is_app_image(SD_MMC, ECHOES_FW_IMAGE_PATH))
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"not_app_image\",\"detail\":\"Not an app-only ESP32 image\"}");
+        return;
+    }
+
+    File image = SD_MMC.open(ECHOES_FW_IMAGE_PATH, FILE_READ);
+    if (!image)
+    {
+        portal_server.send(500, "application/json",
+                           "{\"ok\":false,\"error\":\"open_failed\",\"detail\":\"Could not open /firmware.bin\"}");
+        return;
+    }
+    size_t size = image.size();
+    image.close();
+    if ((size_t)meta.bytes != size)
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"size_mismatch\",\"detail\":\"Metadata and file size differ\"}");
+        return;
+    }
+
+    char actual[65] = {0};
+    if (!echoes_fw_sha256_file(SD_MMC, ECHOES_FW_IMAGE_PATH, actual) ||
+        !echoes_fw_sha256_equal(actual, meta.sha256))
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"sha_mismatch\",\"detail\":\"Staged file does not match its SHA-256\"}");
+        return;
+    }
+
+    File arm = SD_MMC.open(ECHOES_FW_ARM_PATH, FILE_WRITE);
+    if (!arm)
+    {
+        portal_server.send(500, "application/json",
+                           "{\"ok\":false,\"error\":\"arm_failed\",\"detail\":\"Could not write /firmware.apply\"}");
+        return;
+    }
+    char line[80];
+    int n = snprintf(line, sizeof(line), "%s build %lu\n", ECHOES_BOARD_ID,
+                     (unsigned long)meta.build);
+    size_t marker_written = arm.write((const uint8_t *)line, (size_t)n);
+    arm.close();
+    if (marker_written != (size_t)n)
+    {
+        SD_MMC.remove(ECHOES_FW_ARM_PATH);
+        portal_server.send(500, "application/json",
+                           "{\"ok\":false,\"error\":\"arm_failed\",\"detail\":\"Could not write /firmware.apply\"}");
+        return;
+    }
+
+    LOG("[PORTAL] Firmware armed: board=%s build=%lu bytes=%lu\n",
+        ECHOES_BOARD_ID, (unsigned long)meta.build, (unsigned long)size);
+    char kv[96];
+    snprintf(kv, sizeof(kv), "ev=armed,board=%s,build=%lu",
+             ECHOES_BOARD_ID, (unsigned long)meta.build);
+    telemetry_event(TELEM_FW, kv);
+    telemetry_flush_now();
+
+    String reply = "{\"ok\":true,\"board\":\"" + _json_escape(ECHOES_BOARD_ID) +
+                   "\",\"build\":" + String((unsigned long)meta.build) +
+                   ",\"bytes\":" + String((unsigned long)size) +
+                   ",\"reboot\":true}";
+    portal_server.send(200, "application/json", reply);
+    delay(800); // let the reply drain before the reset kills the radio
+    ESP.restart();
+#else
+    telemetry_event(TELEM_FW, "ev=refused,why=no_ota_slot");
+    telemetry_flush_now();
+    portal_server.send(501, "application/json",
+                       "{\"ok\":false,\"error\":\"no_ota_slot\",\"detail\":"
+                       "\"This build has one app partition; use UART\"}");
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -2294,16 +3468,49 @@ static void _portal_leds()
         changed = true;
     }
 
+    if (portal_server.hasArg("bright"))
+    {
+        int b = portal_server.arg("bright").toInt();
+        if (b < 0 || b > 100)
+        {
+            portal_server.send(400, "text/plain", "bright must be 0..100");
+            return;
+        }
+        // Safe mid-show: the level only changes the value setBrightness holds, it
+        // does not touch the show buffer or the strip geometry.
+        set_led_brightness((uint8_t)b);
+        changed = true;
+    }
+
     if (!changed)
     {
-        portal_server.send(400, "text/plain", "Missing count or anim");
+        portal_server.send(400, "text/plain", "Missing count, anim or bright");
         return;
     }
 
-    LOG("[PORTAL] LEDs: count=%u anim=%s ceiling=%u/255 (~%u mA)\n",
+    LOG("[PORTAL] LEDs: count=%u anim=%s bright=%u%% (eff %u/255, ceiling %u/255, ~%u mA)\n",
                   (unsigned)majora_led_count, led_anim_mode_name(),
+                  (unsigned)led_brightness_percent(),
+                  (unsigned)led_effective_brightness(),
                   (unsigned)led_brightness_ceiling(),
                   (unsigned)led_worst_case_ma());
+    portal_server.send(200, "text/plain", "OK");
+}
+
+// POST /api/leds/test — steady white at the saved brightness for 1.5 s.
+//
+// A request, not a setting: nothing is persisted. It exists so the console can
+// answer "is the light working?" and let the user judge the brightness on the
+// actual strip, including when no song is playing (otherwise the strip is dark by
+// design unless a show or an animation is running).
+static void _portal_leds_test()
+{
+    power_saving_note_http();
+    ui_preview(majora.Color(255, 255, 255), 1500);
+    LOG("[PORTAL] LED test: bright=%u%% (eff %u/255, ~%u mA worst case)\n",
+        (unsigned)led_brightness_percent(),
+        (unsigned)led_effective_brightness(),
+        (unsigned)led_worst_case_ma());
     portal_server.send(200, "text/plain", "OK");
 }
 
@@ -2332,6 +3539,91 @@ static void _portal_logs_erase()
     power_saving_note_http();
     uint32_t freed = telemetry_erase_all();
     String json = "{\"freed_kb\":" + String((unsigned long)(freed / 1024UL)) + "}";
+    portal_server.send(200, "application/json", json);
+}
+
+// ---------------------------------------------------------------------------
+// Power stress test (/api/stress) — bench build only
+// ---------------------------------------------------------------------------
+// The run lives in services/stress_test.h. POST only queues it: the loop starts it
+// ~300 ms later, after this reply has drained, because the run closes the portal when
+// it drops WiFi. GET is what the card polls after the reconnect; it is also how a
+// release image tells the page to hide the card.
+static void _portal_stress()
+{
+    if (portal_server.method() == HTTP_POST)
+    {
+        power_saving_note_http();
+        if (!stress_test_available())
+        {
+            portal_server.send(404, "application/json", "{\"ok\":false,\"error\":\"bench build only\"}");
+            return;
+        }
+        if (!portal_server.hasArg("mode"))
+        {
+            portal_server.send(400, "application/json", "{\"ok\":false,\"error\":\"missing mode\"}");
+            return;
+        }
+
+        uint8_t mode = (uint8_t)portal_server.arg("mode").toInt();
+        uint16_t tone = portal_server.hasArg("tone")
+                            ? (uint16_t)portal_server.arg("tone").toInt()
+                            : STRESS_TONE_DEFAULT_HZ;
+        uint16_t step = portal_server.hasArg("step")
+                            ? (uint16_t)portal_server.arg("step").toInt()
+                            : STRESS_STEP_FAST_MS;
+        uint16_t floor_mv = portal_server.hasArg("floor")
+                                ? (uint16_t)portal_server.arg("floor").toInt()
+                                : STRESS_FLOOR_DEFAULT_MV;
+        uint8_t supply = portal_server.hasArg("supply")
+                             ? (uint8_t)portal_server.arg("supply").toInt()
+                             : STRESS_SUPPLY_AUTO;
+        uint8_t size = portal_server.hasArg("size")
+                           ? (uint8_t)portal_server.arg("size").toInt()
+                           : STRESS_STEP_LEVEL_DEFAULT;
+
+        if (!stress_test_request(mode, tone, step, floor_mv, supply, size))
+        {
+            portal_server.send(409, "application/json", "{\"ok\":false,\"error\":\"busy or invalid\"}");
+            return;
+        }
+        portal_server.send(202, "application/json", "{\"ok\":true}");
+        return;
+    }
+
+    power_saving_note_poll();
+
+    String json = "{\"enabled\":";
+    json += stress_test_available() ? "true" : "false";
+    json += ",\"running\":";
+    json += stress_test_running() ? "true" : "false";
+    json += ",\"pending\":";
+    json += stress_test_pending() ? "true" : "false";
+    json += ",\"leds\":";
+    json += String((unsigned)majora_led_count);
+
+    StressResult result;
+    if (stress_test_last(result))
+    {
+        json += ",\"result\":{";
+        json += "\"mode\":\"" + String(stress_mode_name(result.mode)) + "\"";
+        json += ",\"supply\":\"" + String(stress_supply_name(result.supply)) + "\"";
+        json += ",\"leds\":" + String((unsigned)result.leds);
+        json += ",\"step_level\":" + String((unsigned)result.step_level);
+        json += ",\"tone\":" + String((unsigned)result.tone_hz);
+        json += ",\"v_off\":" + String((unsigned)result.v_off);
+        json += ",\"v_min\":" + String((unsigned)result.v_min);
+        json += ",\"sag\":" + String((unsigned)result.sag);
+        json += ",\"steps\":" + String((unsigned)result.steps);
+        json += ",\"last\":" + String((unsigned)result.last);
+        json += ",\"result\":\"" + String(stress_result_name(result.result)) + "\"";
+        json += ",\"end\":\"" + String(stress_end_name(result.end)) + "\"";
+        json += ",\"reset\":" + String((unsigned)result.reset);
+        json += ",\"elapsed_ms\":" + String((unsigned long)result.elapsed_ms);
+        json += "}";
+    }
+    json += "}";
+
     portal_server.send(200, "application/json", json);
 }
 
@@ -2567,20 +3859,56 @@ static void _portal_upload_done()
 }
 
 // ---------------------------------------------------------------------------
-// Firmware staging — put a new image on the SD root for updatefromSD() to apply
+// Firmware staging — put an app image on the SD root, verified, without flashing
 // ---------------------------------------------------------------------------
 //
-// POST /api/stage-firmware (multipart, field "file") writes straight to
-// /firmware.bin and nothing else. Unlike /api/upload there is no `dir` argument,
-// so it cannot be pointed anywhere else on the card.
+// POST /api/stage-firmware?board=…&build=…&version=…&size=…&sha256=…
+// (multipart, field "file") writes /firmware.bin and, on success, /firmware.meta.
+// Nothing here reboots or writes flash: "Install update" is a separate, explicit
+// action (POST /api/firmware/apply). An interrupted upload leaves no metadata, and
+// the boot path refuses a bin without metadata anyway.
 //
-// The image is deliberately NOT applied here. updatefromSD() runs from setup(),
-// before the radio exists, so staging and applying are separate steps: upload now
-// (radio up — the only time the portal is reachable at all), reboot, and the flash
-// then happens with WiFi, I2S and the decoder all absent. That is the point: a
-// board playing a standalone show has its radio off and espota cannot reach it.
+// The query arguments are the browser's claim about the image. The device checks
+// them against the stream it actually received: board must match ECHOES_BOARD_ID,
+// size must match the byte count, and sha256 is computed while writing. A mismatch
+// removes the partial image and returns JSON the console can display.
 static File _stage_file;
+static bool _stage_opened = false;
 static size_t _stage_bytes = 0;
+static bool _stage_refused = false;
+static char _stage_reason[32] = {0};
+static char _stage_board[40] = {0};
+static char _stage_version[32] = {0};
+static char _stage_sha_expected[65] = {0};
+static uint32_t _stage_build = 0;
+static uint32_t _stage_size_expected = 0;
+static uint8_t _stage_first_byte = 0;
+#if ECHOES_OTA
+static EchoesFwSha256 _stage_sha;
+
+static void _stage_refuse(const char *reason)
+{
+    _stage_refused = true;
+    echoes_fw_copy_token(_stage_reason, sizeof(_stage_reason), reason);
+}
+
+static void _stage_discard_partial()
+{
+    _stage_sha.abort();
+    if (_stage_file)
+    {
+        _stage_file.close();
+        _stage_file = File();
+    }
+    if (_stage_opened)
+    {
+        SD_MMC.remove(ECHOES_FW_IMAGE_PATH);
+        SD_MMC.remove(ECHOES_FW_META_PATH);
+        SD_MMC.remove(ECHOES_FW_ARM_PATH);
+    }
+    _stage_opened = false;
+}
+#endif
 
 static void _portal_stage_fw_handler()
 {
@@ -2591,18 +3919,117 @@ static void _portal_stage_fw_handler()
     if (upload.status == UPLOAD_FILE_START)
     {
         _stage_bytes = 0;
+        _stage_refused = false;
+        _stage_reason[0] = '\0';
+        _stage_board[0] = '\0';
+        _stage_version[0] = '\0';
+        _stage_sha_expected[0] = '\0';
+        _stage_build = 0;
+        _stage_size_expected = 0;
+        _stage_first_byte = 0;
+        _stage_opened = false;
         if (_stage_file)
+        {
             _stage_file.close();
-        _stage_file = SD_MMC.open("/firmware.bin", FILE_WRITE);
-        LOG("[PORTAL] Staging firmware to /firmware.bin (%s)\n",
-                      _stage_file ? "open" : "OPEN FAILED");
+            _stage_file = File();
+        }
+
+        String board = portal_server.arg("board");
+        board.trim();
+        echoes_fw_copy_token(_stage_board, sizeof(_stage_board), board.c_str());
+
+        String version = portal_server.arg("version");
+        echoes_fw_copy_token(_stage_version, sizeof(_stage_version), version.c_str());
+
+        long requested_build = portal_server.arg("build").toInt();
+        if (requested_build > 0)
+            _stage_build = (uint32_t)requested_build;
+
+        long requested_size = portal_server.arg("size").toInt();
+        if (requested_size > 0)
+            _stage_size_expected = (uint32_t)requested_size;
+        else if (requested_size < 0)
+            _stage_refuse("bad_size");
+
+        String sha = portal_server.arg("sha256");
+        sha.trim();
+        if (sha.length() > 0)
+        {
+            if (sha.length() == 64 && echoes_fw_sha256_valid(sha.c_str()))
+                strncpy(_stage_sha_expected, sha.c_str(), 64);
+            else
+                _stage_refuse("bad_sha256");
+        }
+
+        if (_stage_board[0] == '\0')
+            _stage_refuse("board_required");
+        else if (strcmp(_stage_board, ECHOES_BOARD_ID) != 0)
+            _stage_refuse("wrong_board");
+        else if (!sdcard)
+            _stage_refuse("no_sd");
+        else if (player != nullptr && player->isRunning())
+            _stage_refuse("playing");
+        else if (_stage_size_expected > (8u * 1024u * 1024u))
+            _stage_refuse("too_large");
+        else if (_stage_size_expected > 0)
+        {
+            uint64_t total = SD_MMC.totalBytes();
+            uint64_t used = SD_MMC.usedBytes();
+            uint64_t free_bytes = (total > used) ? (total - used) : 0;
+            if ((uint64_t)_stage_size_expected + 262144ULL > free_bytes)
+                _stage_refuse("no_space");
+        }
+
+        if (!_stage_refused)
+        {
+            // A new upload cancels any previous "armed" state, and removes the old
+            // metadata so a crash mid-upload cannot leave a bin that looks verified.
+            SD_MMC.remove(ECHOES_FW_ARM_PATH);
+            SD_MMC.remove(ECHOES_FW_META_PATH);
+            SD_MMC.remove(ECHOES_FW_BAD_PATH);
+            _stage_file = SD_MMC.open(ECHOES_FW_IMAGE_PATH, FILE_WRITE);
+            if (!_stage_file)
+            {
+                _stage_refuse("open_failed");
+            }
+            else
+            {
+                _stage_opened = true;
+                _stage_sha.abort();
+                _stage_sha.begin();
+            }
+        }
+
+        if (_stage_refused)
+            LOG("[PORTAL] Firmware staging refused: %s\n", _stage_reason);
+        else
+            LOG("[PORTAL] Staging firmware for %s (%lu bytes expected)\n",
+                ECHOES_BOARD_ID, (unsigned long)_stage_size_expected);
     }
     else if (upload.status == UPLOAD_FILE_WRITE)
     {
-        if (_stage_file)
+        if (_stage_file && !_stage_refused)
         {
-            _stage_file.write(upload.buf, upload.currentSize);
-            _stage_bytes += upload.currentSize;
+            if (_stage_bytes + upload.currentSize > (8u * 1024u * 1024u))
+            {
+                _stage_refuse("too_large");
+            }
+            else
+            {
+                if (_stage_bytes == 0 && upload.currentSize > 0)
+                    _stage_first_byte = upload.buf[0];
+
+                size_t written = _stage_file.write(upload.buf, upload.currentSize);
+                if (written != upload.currentSize)
+                {
+                    _stage_refuse("write_failed");
+                }
+                else
+                {
+                    _stage_sha.update(upload.buf, upload.currentSize);
+                    _stage_bytes += upload.currentSize;
+                }
+            }
         }
         esp_task_wdt_reset(); // a 2 MB upload must not look like a hung loop
     }
@@ -2611,8 +4038,16 @@ static void _portal_stage_fw_handler()
         if (_stage_file)
         {
             _stage_file.close();
-            LOG("[PORTAL] Firmware staged: %u bytes\n", (unsigned)_stage_bytes);
+            _stage_file = File();
         }
+    }
+    else if (upload.status == UPLOAD_FILE_ABORTED)
+    {
+        // The final handler is not called on an aborted multipart body, so close
+        // and remove here rather than leaving a handle and a partial bin behind.
+        _stage_refuse("aborted");
+        _stage_discard_partial();
+        LOG("%s\n", "[PORTAL] Firmware upload aborted — partial image removed");
     }
 #else
     // 4 MB build (-DECHOES_NO_OTA=1): no inactive slot exists, so don't write a
@@ -2627,53 +4062,124 @@ static void _portal_stage_fw_done()
 {
     power_saving_note_http();
 #if ECHOES_OTA
-    // A truncated image is worse than none: updatefromSD() would flash it and the
-    // board would reboot into something broken. An ESP32 app image here is ~2 MB,
-    // so anything under 256 KB is a failed upload — delete it, do not leave a trap.
-    if (_stage_bytes < 262144)
+    // A refusal before the file was opened (wrong board, no SD, bad query) leaves
+    // any previously staged image untouched.
+    if (!_stage_opened)
     {
-        SD_MMC.remove("/firmware.bin");
-        LOG("[PORTAL] Rejected staged firmware: %u bytes (removed)\n",
-                      (unsigned)_stage_bytes);
-        char kv[64];
-        snprintf(kv, sizeof(kv), "ev=rejected,why=too_small,bytes=%lu",
-                 (unsigned long)_stage_bytes);
-        telemetry_event(TELEM_FW, kv);
-        portal_server.send(400, "text/plain",
-                           "Upload too small (" + String((unsigned)_stage_bytes) +
-                           " bytes) - removed. Expected a ~2 MB firmware image.");
+        _stage_discard_partial();
+        if (_stage_reason[0] == '\0')
+            _stage_refuse("not_started");
+        char reply[160];
+        snprintf(reply, sizeof(reply),
+                 "{\"ok\":false,\"error\":\"%s\",\"detail\":\"Upload was not accepted\"}",
+                 _stage_reason);
+        LOG("[PORTAL] Firmware staging failed: %s\n", _stage_reason);
+        portal_server.send(400, "application/json", reply);
         return;
     }
 
-    // Flush now: the next thing the user does is usually POST /api/reboot, and a
-    // queued event would be lost by the restart.
-    char kv[64];
-    snprintf(kv, sizeof(kv), "ev=staged,build=%d,bytes=%lu",
-             FIRMWARE_BUILD, (unsigned long)_stage_bytes);
+    if (_stage_refused)
+    {
+        _stage_discard_partial();
+        char reply[160];
+        snprintf(reply, sizeof(reply),
+                 "{\"ok\":false,\"error\":\"%s\",\"detail\":\"Image removed\"}",
+                 _stage_reason);
+        LOG("[PORTAL] Firmware staging failed: %s (%u bytes)\n",
+            _stage_reason, (unsigned)_stage_bytes);
+        char kv[64];
+        snprintf(kv, sizeof(kv), "ev=refused,why=%s", _stage_reason);
+        telemetry_event(TELEM_FW, kv);
+        telemetry_flush_now();
+        portal_server.send(400, "application/json", reply);
+        return;
+    }
+
+    char actual[65] = {0};
+    if (!_stage_sha.finish(actual))
+        _stage_refuse("sha_failed");
+    if (_stage_first_byte != 0xE9)
+        _stage_refuse("not_esp_image");
+    if (_stage_bytes < 262144)
+        _stage_refuse("too_small");
+    if (_stage_size_expected > 0 && _stage_bytes != _stage_size_expected)
+        _stage_refuse("size_mismatch");
+    if (_stage_sha_expected[0] != '\0' && !echoes_fw_sha256_equal(actual, _stage_sha_expected))
+        _stage_refuse("sha_mismatch");
+
+    if (!_stage_refused && !echoes_fw_is_app_image(SD_MMC, ECHOES_FW_IMAGE_PATH))
+        _stage_refuse("not_app_image");
+
+    if (_stage_refused)
+    {
+        _stage_discard_partial();
+        char reply[160];
+        snprintf(reply, sizeof(reply),
+                 "{\"ok\":false,\"error\":\"%s\",\"detail\":\"Image removed\"}",
+                 _stage_reason);
+        LOG("[PORTAL] Firmware staging failed: %s (%u bytes)\n",
+            _stage_reason, (unsigned)_stage_bytes);
+        char kv[64];
+        snprintf(kv, sizeof(kv), "ev=refused,why=%s", _stage_reason);
+        telemetry_event(TELEM_FW, kv);
+        telemetry_flush_now();
+        portal_server.send(400, "application/json", reply);
+        return;
+    }
+
+    EchoesFwMeta meta = EchoesFwMeta{};
+    echoes_fw_copy_token(meta.board, sizeof(meta.board), ECHOES_BOARD_ID);
+    echoes_fw_copy_token(meta.version, sizeof(meta.version), _stage_version);
+    meta.build = _stage_build;
+    meta.bytes = (uint32_t)_stage_bytes;
+    strncpy(meta.sha256, actual, sizeof(meta.sha256) - 1);
+
+    if (!echoes_fw_meta_save(SD_MMC, meta))
+    {
+        _stage_refuse("meta_failed");
+        _stage_discard_partial();
+        LOG("[PORTAL] Firmware staged but metadata could not be written\n");
+        portal_server.send(500, "application/json",
+                           "{\"ok\":false,\"error\":\"meta_failed\",\"detail\":\"Image removed\"}");
+        return;
+    }
+
+    char kv[96];
+    snprintf(kv, sizeof(kv), "ev=staged,board=%s,build=%lu,bytes=%lu",
+             ECHOES_BOARD_ID, (unsigned long)meta.build, (unsigned long)_stage_bytes);
     telemetry_event(TELEM_FW, kv);
     telemetry_flush_now();
 
-    portal_server.send(200, "text/plain",
-                       "Staged " + String((unsigned)_stage_bytes) +
-                       " bytes at /firmware.bin - POST /api/reboot to apply");
+    String reply = "{\"ok\":true,\"board\":\"" + _json_escape(ECHOES_BOARD_ID) +
+                   "\",\"build\":" + String((unsigned long)meta.build) +
+                   ",\"version\":\"" + _json_escape(String(meta.version)) +
+                   "\",\"bytes\":" + String((unsigned long)_stage_bytes) +
+                   ",\"sha256\":\"" + String(actual) +
+                   "\",\"armed\":false}";
+    LOG("[PORTAL] Firmware staged: %u bytes, sha256=%s\n",
+        (unsigned)_stage_bytes, actual);
+    portal_server.send(200, "application/json", reply);
+    _stage_opened = false; // the image is now the verified staged one
 #else
     telemetry_event(TELEM_FW, "ev=refused,why=no_ota_slot");
     telemetry_flush_now();
-    portal_server.send(501, "text/plain",
-                       "This build has one app partition (4 MB flash) and no OTA slot. "
-                       "Flash over UART instead — see docs/four-mb-n4.md.");
+    portal_server.send(501, "application/json",
+                       "{\"ok\":false,\"error\":\"no_ota_slot\",\"detail\":"
+                       "\"This build has one app partition (4 MB flash) and no OTA slot. "
+                       "Flash over UART instead — see docs/four-mb-n4.md.\"}");
 #endif // ECHOES_OTA
 }
 
-// Restarts the board. Paired with staging above: updatefromSD() only runs during
-// setup(), so a staged image needs a reboot before it takes effect.
+// Restarts the board. A staged image is only applied when it was armed through
+// POST /api/firmware/apply; a plain reboot leaves it on the card.
 static void _portal_reboot()
 {
     power_saving_note_http();
     LOG("%s\n", "[PORTAL] Reboot requested");
 #if ECHOES_OTA
     portal_server.send(200, "text/plain",
-                       "Rebooting - updatefromSD() will apply /firmware.bin if it is staged");
+                       "Rebooting - staged images are only applied when armed via "
+                       "POST /api/firmware/apply");
 #else
     portal_server.send(200, "text/plain",
                        "Rebooting - this 4 MB build has no OTA slot, so /firmware.bin is ignored");
@@ -3527,11 +5033,16 @@ void start_wifi_portal()
     _radio_load_favorites();
 
     portal_server.on("/", HTTP_GET, _portal_root);
+    portal_server.on("/control", HTTP_GET, _portal_control);
+    portal_server.on("/control/", HTTP_GET, _portal_control);
     // Browsers ask for this unprompted; without a handler every page load logs
     // "request handler not found" at [E] level.
     portal_server.on("/favicon.ico", HTTP_GET, []()
                      { portal_server.send(204); });
     portal_server.on("/api/status", HTTP_GET, _portal_status);
+    portal_server.on("/api/info", HTTP_GET, _portal_info);
+    portal_server.on("/api/firmware", HTTP_GET, _portal_firmware);
+    portal_server.on("/api/firmware/apply", HTTP_POST, _portal_firmware_apply);
     portal_server.on("/api/files", HTTP_GET, _portal_files);
     portal_server.on("/api/play", HTTP_POST, _portal_play);
     portal_server.on("/api/stop", HTTP_POST, _portal_stop);
@@ -3540,9 +5051,14 @@ void start_wifi_portal()
     portal_server.on("/api/prev", HTTP_POST, _portal_prev);
     portal_server.on("/api/volume", HTTP_POST, _portal_volume);
     portal_server.on("/api/leds", HTTP_POST, _portal_leds);
+    portal_server.on("/api/leds/test", HTTP_POST, _portal_leds_test);
     portal_server.on("/api/logs", HTTP_GET, _portal_logs);
     portal_server.on("/api/logs", HTTP_POST, _portal_logs);
     portal_server.on("/api/logs/erase", HTTP_POST, _portal_logs_erase);
+    // Bench build: the card hides itself when /api/stress says enabled=false, so a
+    // release image keeps the endpoints but never shows the panel.
+    portal_server.on("/api/stress", HTTP_GET, _portal_stress);
+    portal_server.on("/api/stress", HTTP_POST, _portal_stress);
     portal_server.on("/api/delete", HTTP_POST, _portal_delete);
     portal_server.on("/api/rmdir", HTTP_POST, _portal_rmdir);
     portal_server.on("/api/mkdir", HTTP_POST, _portal_mkdir);

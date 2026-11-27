@@ -179,10 +179,12 @@ NVS namespace `radio`:
 
 ## 5. Console
 
-A new card between **Volume** and **Now Playing**:
+The radio lives inside the main window's **Now Playing** card, in a collapsed
+**Internet radio** section, so the five user-facing cards keep their order.
+Opening it shows:
 
 ```
-Web Radio  [experimental]
+Internet radio  [experimental]
 Stream URL  [ http://host:8000/stream.mp3 or .m3u        ]
 [ Play ]  [ Pause ]  [ Stop ]
 Streaming — ICY station / title, or the last error
@@ -191,6 +193,9 @@ Streaming — ICY station / title, or the last error
 3. https://studio.lofigirl.com/...   [Play] [Save here] [×]
 ```
 
+The section opens by itself when a stream is active, connecting, or failed, so
+the state is not hidden behind a click.
+
 - **Play** sends the field's URL; it does **not** set `stopPolling`, because the
   radio stays reachable (the page keeps polling `/api/status` and `/api/radio`).
 - **Save here** stores the current field into that slot; **×** clears it.
@@ -198,8 +203,9 @@ Streaming — ICY station / title, or the last error
   server sends them.
 - On a PSRAM-less board the line adds the small-buffer warning.
 
-The page is embedded in `src/services/wifi_portal.h` (no build step), matching
-the rest of the console.
+The pages are embedded in `src/services/wifi_portal.h` (no build step), matching
+the rest of the console. The radio is on `/`; the maintenance cards are on
+`/control`.
 
 ---
 

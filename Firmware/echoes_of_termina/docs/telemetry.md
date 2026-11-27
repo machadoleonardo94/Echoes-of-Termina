@@ -60,6 +60,7 @@ Implemented now:
 | `VOLT` | `mv`, `pct` | Every 120 s, plus one early sample so a fresh file has a baseline |
 | `WIFI` | `ev=up`, `rssi`, `ch`, `ip` | Once per association (portal start or a reconnect detected in `clock_poll`) |
 | `FW` | `ev=start\|applied\|failed\|refused\|rejected\|ota_start\|ota_end\|ota_error`, `from`, `bytes`, `step`, `err`, `why`, `code` | Staged image, SD apply, and OTA, each flushed before the reboot it precedes |
+| `STRESS` | `mode, supply, leds, tone, v_off, v_min, sag, r, last, result, end` | One line per power-bench run (`-DSTRESS_TEST=1` only); flushed after the result and before WiFi is restored |
 
 `BOOT` fields:
 - `reason` — `POWERON`, `EXT`, `SW`, `PANIC`, `INT_WDT`, `TASK_WDT`, `WDT`,
@@ -134,8 +135,9 @@ awk -F, '$1 >= "20:00:00" && $1 < "21:00:00"' /Volumes/SD/Echoes/logs/2026-11-25
 | `POST /api/logs` | `enabled=1\|0` — persists and applies live |
 | `POST /api/logs/erase` | Deletes every `.txt` in the folder, returns `{freed_kb}` |
 
-`/api/status` carries only `logs.enabled`; the numbers above are computed on
-demand so a one-second status poll never walks the directory.
+`/api/status` carries `logs.enabled` plus the live status fields (uptime, rail
+voltage, Wi-Fi RSSI, free heap); the numbers above are computed on demand so a
+status poll never walks the directory.
 
 ## Tooling
 
@@ -152,5 +154,5 @@ python tools/telemetry_summary.py 2026-11-26.txt
 python tools/telemetry_summary.py /Volumes/SD/Echoes/logs
 ```
 
-`build=` in `BOOT`/`FW` is `FIRMWARE_BUILD` from `shared/dependencies.h`
-(currently **11**), so a log says which image produced it.
+`build=` in `BOOT`/`FW` is `FIRMWARE_BUILD` from `shared/firmware_identity.h`
+(`ECHOES_BUILD_ID`, currently **21**), so a log says which image produced it.

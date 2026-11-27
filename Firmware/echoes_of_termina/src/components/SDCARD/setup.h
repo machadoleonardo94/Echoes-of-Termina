@@ -56,22 +56,29 @@ bool setup_SDCARD()
     return true;
 }
 
-// Flashes /firmware.bin from the SD root into the inactive OTA slot and reboots
-// into it. setup() only calls this when that file exists, so the ordinary boot
-// path never touches flash.
+// Flashes an armed /firmware.bin from the SD root into the inactive OTA slot and reboots
+// into it. setup() calls this only when that file exists, so the ordinary boot path never
+// touches flash.
 //
-// This is the update route that works with the radio OFF. A board playing a
-// standalone show cannot be reached by espota at all — wifi_disable_for_show()
-// leaves WiFi.mode(WIFI_OFF) — so the image is staged over the portal first
-// (POST /api/stage-firmware), and applied here on the next boot. The risky part
-// then runs before WiFi, I2S or the decoder have claimed any RAM.
+// This is the update route that works with the radio OFF. A board playing a standalone
+// show cannot be reached by espota at all — wifi_disable_for_show() leaves
+// WiFi.mode(WIFI_OFF) — so the image is staged over the portal first
+// (POST /api/stage-firmware) and armed explicitly from the console
+// (POST /api/firmware/apply, which writes /firmware.apply and reboots). Staging alone
+// never flashes: an accidental reboot between upload and "Install update" must not
+// change the firmware.
 //
-// The target slot comes from the partition table (ota_0/ota_1, 0x3F0000 each on
-// partitions_8mb.csv). Safety: /firmware.bin is renamed whatever the outcome, so
-// a bad image cannot put the board into a reflash-and-reboot loop. Success ->
-// /firmware.bak (the previous backup is dropped at the start of the next
-// attempt); failure -> /firmware.bad, which this function ignores and which can
-// be pulled off the card to inspect.
+// The risky part runs before WiFi, I2S or the decoder have claimed any RAM. The target
+// slot comes from the partition table (ota_0/ota_1, 0x3F0000 each on partitions_8mb.csv).
+// Safety:
+//   • /firmware.meta must name this board and the exact byte count;
+//   • its SHA-256 is verified against the file before Update.begin();
+//   • the image must be app-only (merged images are UART factory images);
+//   • /firmware.bin is renamed whatever the outcome, so a bad image cannot put the board
+//     into a reflash-and-reboot loop.
+// Success -> /firmware.bak (the previous backup is replaced only after a successful
+// Update.end()); failure -> /firmware.bad, which this function ignores and which can be
+// pulled off the card to inspect.
 // Log values must not contain commas; Update.errorString() sometimes does
 // ("Magic byte is wrong, not 0xE9").
 #if ECHOES_OTA
@@ -86,6 +93,29 @@ static void _fw_err_text(const char *s, char *out, size_t n)
     for (; s[i] != '\0' && i + 1 < n; i++)
         out[i] = (s[i] == ',') ? ';' : s[i];
     out[i] = '\0';
+}
+
+// Move the image out of the boot path, keep it as /firmware.bad for inspection, and drop
+// the intent/metadata so the next boot tries nothing. Never touches /firmware.bak.
+static void _fw_quarantine(const char *why)
+{
+    Update.abort(); // no-op if Update.begin() never ran
+
+    SD_MMC.remove(ECHOES_FW_BAD_PATH);
+    bool moved = false;
+    if (SD_MMC.exists(ECHOES_FW_IMAGE_PATH))
+        moved = SD_MMC.rename(ECHOES_FW_IMAGE_PATH, ECHOES_FW_BAD_PATH);
+
+    SD_MMC.remove(ECHOES_FW_META_PATH);
+    SD_MMC.remove(ECHOES_FW_ARM_PATH);
+    SD_MMC.remove(ECHOES_FW_FORCE_PATH);
+
+    LOG("[SD-UPDATE] Failed (%s) — %s; booting the current image\n",
+        why, moved ? "left as /firmware.bad" : "image removed");
+    char kv[96];
+    snprintf(kv, sizeof(kv), "ev=failed,why=%s", why);
+    telemetry_event(TELEM_FW, kv);
+    telemetry_flush_now();
 }
 #endif // ECHOES_OTA
 
@@ -103,25 +133,96 @@ void updatefromSD()
     telemetry_flush_now();
     return;
 #else
-    LOG("[SD-UPDATE] Current firmware build: %d\n", FIRMWARE_BUILD);
+    LOG("[SD-UPDATE] Current firmware %s build %d (board %s)\n",
+        ECHOES_FW_VERSION, FIRMWARE_BUILD, ECHOES_BOARD_ID);
 
-    File firmware = SD_MMC.open("/firmware.bin", FILE_READ);
-    if (!firmware)
+    if (!SD_MMC.exists(ECHOES_FW_IMAGE_PATH))
     {
         LOG("[SD-UPDATE] No /firmware.bin on the SD card\n");
         return;
     }
 
+    // /firmware.force is the manual recovery path: a bin dropped on the card by hand,
+    // without metadata, for a board that cannot reach the console. It also counts as
+    // the apply intent, so a bench recovery needs only two files.
+    const bool forced = SD_MMC.exists(ECHOES_FW_FORCE_PATH);
+    if (!forced && !SD_MMC.exists(ECHOES_FW_ARM_PATH))
+    {
+        LOG("[SD-UPDATE] /firmware.bin is staged but not armed — press Install update in the console\n");
+        return;
+    }
+
+    File firmware = SD_MMC.open(ECHOES_FW_IMAGE_PATH, FILE_READ);
+    if (!firmware)
+    {
+        LOG("[SD-UPDATE] Could not open /firmware.bin\n");
+        return;
+    }
     size_t size = firmware.size();
+    firmware.close();
+
     LOG("[SD-UPDATE] Found /firmware.bin: %u bytes\n", (unsigned)size);
     if (size == 0)
     {
-        firmware.close();
-        LOG("[SD-UPDATE] Empty image — ignoring\n");
-        SD_MMC.rename("/firmware.bin", "/firmware.bad");
-        telemetry_event(TELEM_FW, "ev=failed,step=empty");
-        telemetry_flush_now();
+        _fw_quarantine("empty");
         return;
+    }
+
+    // A merged factory image starts with the bootloader, not an app header. Writing it
+    // into an app slot would boot nothing useful; it belongs at 0x0 over UART.
+    if (!echoes_fw_is_app_image(SD_MMC, ECHOES_FW_IMAGE_PATH))
+    {
+        LOG("[SD-UPDATE] Not an app-only image (merged images go to 0x0 over UART)\n");
+        _fw_quarantine("not_app_image");
+        return;
+    }
+
+    EchoesFwMeta meta;
+    bool have_meta = echoes_fw_meta_load(SD_MMC, meta);
+    if (!forced)
+    {
+        if (!have_meta)
+        {
+            LOG("[SD-UPDATE] No valid /firmware.meta — refusing (use /firmware.force for recovery)\n");
+            _fw_quarantine("no_meta");
+            return;
+        }
+        if (strcmp(meta.board, ECHOES_BOARD_ID) != 0)
+        {
+            LOG("[SD-UPDATE] Image is for board %s, this board is %s\n",
+                meta.board, ECHOES_BOARD_ID);
+            _fw_quarantine("wrong_board");
+            return;
+        }
+        if ((size_t)meta.bytes != size)
+        {
+            LOG("[SD-UPDATE] Metadata says %lu bytes, file is %u bytes\n",
+                (unsigned long)meta.bytes, (unsigned)size);
+            _fw_quarantine("size_mismatch");
+            return;
+        }
+        if (meta.sha256[0] == '\0')
+        {
+            LOG("[SD-UPDATE] Metadata has no SHA-256 — refusing\n");
+            _fw_quarantine("no_sha");
+            return;
+        }
+
+        char actual[65] = {0};
+        LOG("[SD-UPDATE] Verifying SHA-256...\n");
+        if (!echoes_fw_sha256_file(SD_MMC, ECHOES_FW_IMAGE_PATH, actual) ||
+            !echoes_fw_sha256_equal(actual, meta.sha256))
+        {
+            LOG("[SD-UPDATE] SHA-256 mismatch (expected %s, got %s)\n",
+                meta.sha256, actual);
+            _fw_quarantine("sha_mismatch");
+            return;
+        }
+        LOG("[SD-UPDATE] SHA-256 OK\n");
+    }
+    else
+    {
+        LOG("[SD-UPDATE] /firmware.force present — skipping board/size/SHA checks\n");
     }
 
     {
@@ -131,45 +232,64 @@ void updatefromSD()
         telemetry_event(TELEM_FW, kv);
     }
 
-    // Keep exactly one generation of backup.
-    if (SD_MMC.remove("/firmware.bak"))
-        LOG("[SD-UPDATE] Old /firmware.bak removed\n");
-
+    // Keep exactly one generation of backup. Do not drop the previous one until
+    // the new image has completed Update.end(): a failed attempt must leave the
+    // last good backup on the card.
     if (!Update.begin(size, U_FLASH))
     {
         // Usual causes: the image is bigger than the target OTA slot, or the
         // partition table has no inactive slot to write.
         LOG("[SD-UPDATE] Update.begin failed: %s\n", Update.errorString());
-        firmware.close();
-        SD_MMC.rename("/firmware.bin", "/firmware.bad");
-        LOG("[SD-UPDATE] Left as /firmware.bad — continuing to boot the current image\n");
         char err[48], kv[96];
         _fw_err_text(Update.errorString(), err, sizeof(err));
         snprintf(kv, sizeof(kv), "ev=failed,step=begin,err=%s", err);
         telemetry_event(TELEM_FW, kv);
         telemetry_flush_now();
+        _fw_quarantine("begin");
         return;
     }
 
     Update.onProgress(progresscallback);
+    firmware = SD_MMC.open(ECHOES_FW_IMAGE_PATH, FILE_READ);
+    if (!firmware)
+    {
+        LOG("[SD-UPDATE] Could not reopen /firmware.bin\n");
+        _fw_quarantine("reopen");
+        return;
+    }
     size_t written = Update.writeStream(firmware);
     firmware.close();
     LOG("[SD-UPDATE] Wrote %u of %u bytes\n", (unsigned)written, (unsigned)size);
 
+    if (written != size)
+    {
+        LOG("[SD-UPDATE] Short write — refusing to switch slots\n");
+        _fw_quarantine("short_write");
+        return;
+    }
+
     if (!Update.end())
     {
         LOG("[SD-UPDATE] Update.end failed: %s\n", Update.errorString());
-        SD_MMC.rename("/firmware.bin", "/firmware.bad");
-        LOG("[SD-UPDATE] Left as /firmware.bad — NOT rebooting\n");
         char err[48], kv[96];
         _fw_err_text(Update.errorString(), err, sizeof(err));
         snprintf(kv, sizeof(kv), "ev=failed,step=end,err=%s", err);
         telemetry_event(TELEM_FW, kv);
         telemetry_flush_now();
+        _fw_quarantine("end");
         return;
     }
 
-    SD_MMC.rename("/firmware.bin", "/firmware.bak");
+    SD_MMC.remove(ECHOES_FW_ARM_PATH);
+    SD_MMC.remove(ECHOES_FW_META_PATH);
+    SD_MMC.remove(ECHOES_FW_FORCE_PATH);
+    if (SD_MMC.remove(ECHOES_FW_BACKUP_PATH))
+        LOG("[SD-UPDATE] Old /firmware.bak removed\n");
+    if (SD_MMC.rename(ECHOES_FW_IMAGE_PATH, ECHOES_FW_BACKUP_PATH))
+        LOG("[SD-UPDATE] Previous image kept as /firmware.bak\n");
+    else
+        LOG("[SD-UPDATE] Could not rename /firmware.bin to /firmware.bak\n");
+
     LOG("[SD-UPDATE] Update finished — rebooting into the new image\n");
     {
         // The next BOOT line (new image) carries the new build number; this line

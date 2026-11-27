@@ -367,12 +367,14 @@ per boot" without a second boot record and without trusting the stale clock.
   support harder. `-DECHOES_TELEMETRY=0` (or `ECHOES_LOG_LEVEL=0`) is the
   "silent" build. Enabling writes `ENABLED,ev=on,src=console` immediately so the
   file explains where its own history starts.
-- Console: new **"Diagnostics"** card (after "LED Strip", before "SD Card"):
+- Console: **Diagnostics** card on `/control` (the control panel), followed by a
+  **Download logs** card:
   - switch → `POST /api/logs` `enabled=1|0` (persists, applies live);
   - state line: `off | on — 14 files, 1.6 MB of 16 MB, oldest 2026-08-27, 12 lines today`;
   - `Erase logs` → `POST /api/logs/erase` (confirm in the UI);
-  - file list/download/delete: **reuse the media browser** (`/Echoes/logs` is
-    just another folder) — no new download endpoint needed.
+  - the Download logs card lists `/Echoes/logs` and downloads one day at a time
+    through the existing `GET /api/download`; the SD browser on `/` can still
+    navigate, download or delete the same folder.
 - `GET /api/status` gains only `logs:{"enabled":bool}`. The numbers (files, KB,
   oldest, free space) come from `GET /api/logs` on demand, so the one-second
   status poll never walks the directory.

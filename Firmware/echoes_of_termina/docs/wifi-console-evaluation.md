@@ -1,6 +1,11 @@
 # Echoes Wi-Fi console — evaluation
 
-**Status:** evaluation / proposal · 2026-11-25 · partially implemented through build 19  
+**Status:** evaluation / proposal · 2026-11-25 · partially implemented through build 21
+
+**Firmware update scaffold:** the firmware card, `/api/info`, `/api/firmware`,
+`/api/stage-firmware` metadata and `/api/firmware/apply` are implemented; see
+[`firmware-update.md`](firmware-update.md) for the current flow and test status.
+
 **Snapshot:** the builds, screens and memory tables below are the proposal as
 written. Current measurements live in
 [`webradio-memory-review.md`](webradio-memory-review.md),
@@ -31,7 +36,7 @@ same conclusion for the editor: a hosted HTTPS page cannot talk to
 | Pairing model | Device AP + captive portal, then `echoes.local`; optional PIN/token for the console | The browser cannot join a Wi-Fi network for the user |
 | Firmware identity | Add `GET /api/info` with board, build, flash, OTA capability, partition | A multi-image console cannot safely guess |
 | Firmware catalog | Versioned folders + `latest.json`, filtered by board | Three production images, one development image |
-| 8/16 MB update | Keep `stage → reboot → updatefromSD()` | Already implemented, runs before Wi-Fi/I2S claim RAM |
+| 8/16 MB update | Keep stage → arm → reboot → `updatefromSD()` | Already implemented; runs before Wi-Fi/I2S claim RAM |
 | 4 MB update | **UART only** | N4 is a development/debug board, not a production SKU |
 | Live control during playback | Not on PSRAM-less boards; design for hand-off and return | Playing drops Wi-Fi to free ~40 KB |
 | Trust boundary | Add a device token/PIN before shipping Wi-Fi firmware upload | The portal currently has no auth |
@@ -129,7 +134,8 @@ paths on 8/16 MB boards.
 
 `src/services/wifi_portal.h` serves an embedded page at `/` with:
 
-- device status (IP, SD, playing, track, volume, LED count/cap/current);
+- device status (IP, SD, playing, track, volume, LED count/cap/current, rail
+  voltage in mV, Wi-Fi RSSI and uptime);
 - volume, LED count and generated-animation selection;
 - transport (play/pause/stop/next/prev);
 - an SD browser with upload, download, rename, delete and mkdir;
@@ -145,7 +151,7 @@ The API is small and form-encoded:
 | `POST /api/play`, `/api/stop`, `/api/pause`, `/api/next`, `/api/prev` | transport |
 | `POST /api/volume`, `/api/leds` | volume, strip length, animation |
 | `POST /api/upload`, `/api/download`, `/api/delete`, `/api/rmdir`, `/api/mkdir`, `/api/rename` | file management |
-| `POST /api/stage-firmware`, `/api/reboot` | SD firmware update |
+| `POST /api/stage-firmware`, `/api/firmware/apply` | SD firmware update |
 | `GET /api/radio` | stream state and three favorite URLs |
 | `POST /api/radio/play`, `/pause`, `/stop`, `/favorite` | web radio (experimental; keeps Wi-Fi up — see [`web-radio.md`](web-radio.md)) |
 
@@ -383,8 +389,16 @@ blocked before it is sent.
 
 ### 5.1 Shape
 
-A single page with a persistent device header and five tabs. It should feel
-like a device panel, not a dashboard.
+**Implemented split (build 21):** the console is two device-hosted pages.
+
+- `/` — the main window, for everyday use: Now Playing (with the experimental
+  internet radio inside it), Volume, LED Strip, Alarm, SD Card.
+- `/control` — the control panel: Device Status, Diagnostics, Download logs,
+  Updates, Technical data (plus the bench-only Power bench card).
+
+The single-page tab sketch below is the original rationale, kept as design
+history. The split keeps maintenance controls off the page a user opens during a
+show, and each page only loads the handlers for the cards it shows.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
@@ -469,7 +483,7 @@ Controls:
 - play, pause, stop, next, prev;
 - seek (needs a new endpoint);
 - volume (persisted);
-- LED count, brightness ceiling (read-only derived), animation mode;
+- LED count, brightness (percent of the derived safety ceiling), animation mode;
 - mode switch (Wi-Fi ↔ Bluetooth) — this reboots the board, so it is a
   deliberate action with a confirmation;
 - “return to console after playback” toggle (needs firmware support).
@@ -510,7 +524,19 @@ that board only. Until it is measured, do not expose a toggle that promises it.
 
 ### 5.5 Firmware
 
-The firmware tab is the reason the console needs identity.
+**Implemented scaffold (build 20; moved to the control panel in build 21):** the
+device-hosted control panel (`/control`) carries a **Firmware** card with the
+three actions this section proposed — **Check for updates** (browser fetches a
+manifest over HTTPS), **Provide .bin** (local file
+over the LAN), and **Install update** (stage → arm → reboot). `/api/info`,
+`/api/firmware`, `/api/stage-firmware` metadata and `/api/firmware/apply` exist;
+`updatefromSD()` verifies board, size and SHA-256 before writing the inactive
+slot. The detailed flow, manifest and release tooling are in
+[`firmware-update.md`](firmware-update.md). The paragraphs below remain the
+design rationale; the “Catalog” and “Install” bullets are now implemented in the
+shape described there.
+
+The firmware card is the reason the console needs identity.
 
 **Identity card**
 
@@ -534,10 +560,11 @@ Running    ota_1 · staged: none
 
 1. Preconditions: board identity matches, `ota: true`, SD mounted, enough free
    space (~3 MB), no playback.
-2. Upload the app image to `POST /api/stage-firmware` with progress.
-3. Device writes `/firmware.bin` (and, proposed, `/firmware.meta`), validates,
-   replies with bytes written and SHA-256.
-4. `POST /api/reboot`.
+2. Upload the app image to `POST /api/stage-firmware` with progress, board,
+   build, size and SHA-256.
+3. Device writes `/firmware.bin` and `/firmware.meta` (with the SHA-256 it
+   computed), validates, replies with bytes written and SHA-256.
+4. `POST /api/firmware/apply` re-verifies and writes `/firmware.apply`.
 5. The board reboots and applies the image **before Wi-Fi starts**, so the
    browser sees a gap rather than flash progress. If a serial monitor is open,
    it shows `[SD-UPDATE]` percentages; otherwise wait and poll.
@@ -724,6 +751,16 @@ Add:
 - `rail_mv`, `cell_mv` where available;
 - `staged_firmware` (path/size/state) if a staged image exists.
 
+**Implemented in build 21:** `uptime_s`, `rail_mv` and `rssi` are returned by
+`/api/status`, and the **Device Status** card shows them as metric tiles along
+with the existing free-heap field. The rail is sampled through the one ADC path
+in `services/readings.h`, refreshed at most once a second. The status object also
+carries the LED strip's `bright` (user level, percent of the safety cap) and
+`eff` (the value handed to `setBrightness`), which the console's brightness
+slider uses. Not implemented: `cell_mv` (the `adc_cell` channel has no
+read/calibration path), `sd_total` / `sd_used` (they live in `/api/firmware`),
+`reset_reason` and `boot_count`.
+
 Do not add the Wi-Fi password, ever.
 
 ### 6.3 New control endpoints
@@ -731,7 +768,8 @@ Do not add the Wi-Fi password, ever.
 | Endpoint | Body | Notes |
 |---|---|---|
 | `POST /api/seek` | `seconds` | Clamp to duration; only when playing/paused |
-| `POST /api/leds` | `brightness` (0–255 or 0–100) | Current endpoint only has count/anim; brightness is derived. Add only if the ceiling model can accept it |
+| `POST /api/leds` | `count`, `anim`, `bright` (0–100) | **Implemented in build 21.** `bright` is a percentage of the per-count safety ceiling, persisted in NVS, applied live (it does not stop a show). It is a separate setting from the audio volume |
+| `POST /api/leds/test` | — | **Implemented in build 21.** Steady white at the saved brightness for 1.5 s, then back to the show/animation |
 | `POST /api/mode` | `mode=wifi` or `bt` | Saves and reboots; confirm in UI |
 | `GET /api/log` | `since` | Optional ring buffer, ~2 KB; return `{lines, next}` |
 | `GET /api/firmware` | — | Current/staged image metadata, SD free space |
@@ -942,7 +980,7 @@ needed. A `built` timestamp and a free-text `source` complete the record.
 4. Generate `manifest.json` + `SHA256SUMS.txt`.
 5. Update `latest.json` to point at the new folder.
 6. Keep the previous version folder.
-7. Test at least: one 8 MB board (stage + reboot), the N4 (UART), and a wrong
+7. Test at least: one 8 MB board (stage + apply), the N4 (UART), and a wrong
    board image (must be refused).
 
 ---
@@ -1079,9 +1117,9 @@ easy. Minimum changes before shipping:
 4. **Origin check + custom header** on mutating requests. This does not stop a
    determined LAN attacker, but it stops a malicious website from CSRF-ing a
    browser that has the token.
-5. **Firmware authorization.** Require the token for `/api/stage-firmware` and
-   `/api/reboot`; validate board/size/hash; never auto-apply an unverified
-   image without an explicit force marker.
+5. **Firmware authorization.** Require the token for `/api/stage-firmware`,
+   `/api/firmware/apply` and `/api/reboot`; validate board/size/hash; never
+   auto-apply an unverified image without an explicit force marker.
 6. **Do not return secrets.** No Wi-Fi password, no token in `/api/status`.
 7. **Rate-limit** token attempts and staging.
 
@@ -1185,7 +1223,7 @@ Test on a real phone at 360 px, not only desktop DevTools.
 
 | Board | Flash | OTA | Tests |
 |---|---|---|---|
-| Echoes V1 N8 | 8 MB | yes | stage + reboot, wrong image, interrupted, NVS preserved |
+| Echoes V1 N8 | 8 MB | yes | stage + apply, wrong image, interrupted, NVS preserved |
 | Echoes V1 N4 | 4 MB | no | identity, 501, UART flash, merged image, boot log |
 | Echoes V2 | 8 MB | yes | build-only; pinout/buttons |
 | Marajoara V3 | 8 MB + PSRAM | yes | playback + Wi-Fi experiment, stage, LEDs |
@@ -1238,19 +1276,23 @@ Test on a real phone at 360 px, not only desktop DevTools.
 | Route | Method | Auth | Notes |
 |---|---|---|---|
 | `/` | GET | none | embedded portal HTML |
-| `/api/status` | GET | none | IP, SD, playing, track, volume, LEDs |
+| `/api/info` | GET | none | board, fw, build, OTA capability, manifest URL |
+| `/api/firmware` | GET | none | identity + staged state + SD space |
+| `/api/status` | GET | none | IP, SD, playback, volume, LEDs, uptime, rail mV, RSSI, heap |
 | `/api/files` | GET | none | `?path=` under `/Echoes` |
 | `/api/play` | POST | none | queues, then drops Wi-Fi |
 | `/api/stop` | POST | none | only while portal reachable |
 | `/api/pause` | POST | none | `state=pause` or `resume`; toggle if absent |
 | `/api/next`, `/api/prev` | POST | none | only while portal reachable |
 | `/api/volume` | POST | none | `v=0..100`, persisted |
-| `/api/leds` | POST | none | `count=1..200`, `anim=0..2` |
+| `/api/leds` | POST | none | `count=1..200`, `anim=0..2`, `bright=0..100` |
+| `/api/leds/test` | POST | none | steady white at the saved brightness for 1.5 s |
 | `/api/upload` | POST | none | multipart `file`, `?dir=` |
 | `/api/download` | GET | none | `?path=` |
 | `/api/delete`, `/api/rmdir`, `/api/mkdir`, `/api/rename` | POST | none | path-validated |
-| `/api/stage-firmware` | POST | none | multipart `file`; 501 on N4 |
-| `/api/reboot` | POST | none | reboots |
+| `/api/stage-firmware` | POST | none | multipart `file`; board/build/size/SHA-256 query; 501 on N4 |
+| `/api/firmware/apply` | POST | none | verify, arm `/firmware.apply`, reboot; 501 on N4 |
+| `/api/reboot` | POST | none | reboots; does not apply a staged image |
 | `/api/clock` | GET | none | time source, local time, alarm state |
 | `/api/clock/sync` | POST | none | request NTP; 409 without Wi-Fi |
 | `/api/clock/set` | POST | none | manual date/time fields |
@@ -1279,10 +1321,12 @@ Test on a real phone at 360 px, not only desktop DevTools.
 1. Decide the three questions that change the architecture: audience, N4
    shipping, live-playback requirement.
 2. Add `/api/info` and the board/version build flags. This is small and
-   unblocks everything else.
+   unblocks everything else. **Done in build 20.**
 3. Write the manifest generator and publish the four images (including N4).
+   **Generator and local server are in `tools/`; publishing is a release step.**
 4. Build the console firmware tab first, because it forces the identity,
-   compatibility and failure UX to be correct.
+   compatibility and failure UX to be correct. **Implemented scaffold; hardware
+   bench pass still required.**
 5. Then build the control/library/files UI around it.
 6. Add the localhost companion only when 4 MB flashing or serial logs are
    actually needed.

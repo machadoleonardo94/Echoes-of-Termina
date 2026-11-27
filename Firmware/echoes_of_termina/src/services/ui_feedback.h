@@ -40,8 +40,9 @@ uint16_t lightshow_frame_period_ms();
 enum UiFeedbackMode : uint8_t
 {
     UI_FB_IDLE = 0,
-    UI_FB_VOLUME, // a bar filled to the current level
-    UI_FB_FLASH,  // N blinks, framed in a colour that says what was confirmed
+    UI_FB_VOLUME,  // a bar filled to the current level
+    UI_FB_FLASH,   // N blinks, framed in a colour that says what was confirmed
+    UI_FB_PREVIEW, // a steady fill held for a duration (console's "Test light")
 };
 
 static UiFeedbackMode ui_fb_mode = UI_FB_IDLE;
@@ -87,15 +88,36 @@ void ui_flash(uint8_t blinks, uint32_t color)
     ui_fb_last_frame_ms = 0;
 }
 
+// Steady fill at `color` for `duration_ms`. The console's "Test light" uses this to
+// answer "is the strip working?" and to show the configured brightness without
+// needing a song playing. It is just another overlay: a running show/animation
+// stands down for the duration and resumes where its playhead says it should be.
+void ui_preview(uint32_t color, uint32_t duration_ms)
+{
+    if (duration_ms < 100)
+        duration_ms = 100;
+    if (duration_ms > 10000)
+        duration_ms = 10000; // a stuck request must not leave the strip lit forever
+    ui_fb_mode = UI_FB_PREVIEW;
+    ui_fb_color = color;
+    ui_fb_until_ms = millis() + duration_ms;
+    ui_fb_last_frame_ms = 0;
+}
+
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
 
-static void _ui_fb_clear()
+static void _ui_fb_fill(uint32_t color)
 {
     for (uint16_t i = 0; i < majora_led_count; i++)
-        majora.setPixelColor(i, 0);
+        majora.setPixelColor(i, color);
     majora.show();
+}
+
+static void _ui_fb_clear()
+{
+    _ui_fb_fill(0);
 }
 
 // A single fill from the strip's start. Kept deliberately plain: a bar is read at a
@@ -159,9 +181,7 @@ static void _ui_fb_draw_flash(uint32_t now)
     bool on = (elapsed % slot) < (slot / 2);
 
     uint32_t color = on ? ui_fb_color : 0;
-    for (uint16_t i = 0; i < majora_led_count; i++)
-        majora.setPixelColor(i, color);
-    majora.show();
+    _ui_fb_fill(color);
 }
 
 // Frame pump. Call once per loop(), after buttons_poll().
@@ -189,6 +209,8 @@ void ui_feedback_pump()
 
     if (ui_fb_mode == UI_FB_VOLUME)
         _ui_fb_draw_volume();
+    else if (ui_fb_mode == UI_FB_PREVIEW)
+        _ui_fb_fill(ui_fb_color);
     else
         _ui_fb_draw_flash(now);
 }

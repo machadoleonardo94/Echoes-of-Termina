@@ -2,7 +2,8 @@
 #define SERVICE_LED_CONFIG
 
 //? ------------------------------------------------------------------------------------------
-//*! LED strip configuration — runtime LED count and the brightness ceiling.
+//*! LED strip configuration — runtime LED count, the brightness ceiling and the
+//*!  user brightness level.
 //*!
 //*  Both used to be compile-time assumptions (MAJORA_LEDS 28). They are settings
 //*  now, because the same firmware drives either the 28-LED Majora mask or a strip
@@ -24,6 +25,15 @@
 //*  would be 1.83 A at 200 LEDs, leaving ~170 mA for the ESP32, the amplifier and
 //*  the SD card, which is not safe.
 //*!
+//*  BRIGHTNESS IS A SEPARATE SETTING, NOT A CEILING
+//*  The ceiling is the safety maximum for the attached strip. The persisted
+//*  brightness level (0..100) is scaled INTO that ceiling, so 100% means "as bright
+//*  as this strip length allows" and 50% means half of that. This is what the
+//*  console's brightness slider controls, and it is deliberately independent of
+//*  the audio volume: the two are different quantities and must not share a widget.
+//*  It also means the slider can never exceed the current budget — the safety model
+//*  is unchanged, only the point below the ceiling became adjustable.
+//*!
 //*  The step table is the intent; _led_ceiling_clamp() is a derived safety net so
 //*  the table cannot be edited into an unsafe state later. With the steps above the
 //*  clamp never binds (it would allow 35 at 200 LEDs where the table gives 31).
@@ -39,6 +49,8 @@
 
 #define LED_NVS_NAMESPACE "leds"
 #define LED_NVS_KEY_COUNT "count"
+#define LED_NVS_KEY_BRIGHT "bright"
+#define LED_BRIGHTNESS_DEFAULT 100 // percent of the per-count ceiling
 
 // The lightshow engine walks the wildcard through a uint8_t index, so the array
 // bound must stay inside that type. Raising MAJORA_MAX_LEDS past 255 needs that
@@ -49,6 +61,8 @@ static_assert(MAJORA_MAX_LEDS <= 255, "MAJORA_MAX_LEDS must fit the uint8_t wild
 // ESP32, the MAX98357A and the SD card need the difference.
 #define LED_STRIP_BUDGET_MA 1700
 #define LED_PER_LED_MA 60 // WS2812 worst case at full white, all three channels
+
+static uint8_t led_brightness_pct = LED_BRIGHTNESS_DEFAULT;
 
 // Step table (the intended ceiling for a given strip length).
 static uint8_t _led_ceiling_step(uint16_t n)
@@ -86,11 +100,24 @@ static uint8_t _led_ceiling_for(uint16_t n)
     return step < clamp ? step : clamp;
 }
 
-// Rough worst-case strip current at the given ceiling, for the log line. Only a
-// diagnostic: it assumes every LED at full white on all three channels.
-static uint16_t _led_estimate_ma(uint16_t n, uint8_t ceiling)
+// The value actually handed to setBrightness(): the user's level scaled into the
+// per-count ceiling. 100% is the safe maximum for this strip length, not 255.
+static uint8_t _led_effective_brightness()
 {
-    return (uint16_t)((uint32_t)LED_PER_LED_MA * n * (uint32_t)(ceiling + 1) / 256UL);
+    uint8_t ceiling = _led_ceiling_for(majora_led_count);
+    if (ceiling == 0 || led_brightness_pct == 0)
+        return 0;
+    return (uint8_t)(((uint32_t)ceiling * led_brightness_pct + 50) / 100);
+}
+
+// Rough worst-case strip current at the given setBrightness value, for the log
+// line and the console. Only a diagnostic: it assumes every LED at full white on
+// all three channels.
+static uint16_t _led_estimate_ma(uint16_t n, uint8_t level)
+{
+    if (level == 0)
+        return 0; // setBrightness(0) scales every 8-bit channel to zero
+    return (uint16_t)((uint32_t)LED_PER_LED_MA * n * (uint32_t)(level + 1) / 256UL);
 }
 
 // ---------------------------------------------------------------------------
@@ -129,34 +156,64 @@ void save_led_count(uint16_t n)
     LOG("[LED] Saved count: %u\n", (unsigned)n);
 }
 
+// Brightness level, 0..100. Persisted separately from the volume ("audio"
+// namespace) on purpose: they are unrelated settings.
+static uint8_t _led_clamp_brightness(int p)
+{
+    if (p < 0)
+        return 0;
+    if (p > 100)
+        return 100;
+    return (uint8_t)p;
+}
+
+uint8_t load_led_brightness()
+{
+    internal_storage.begin(LED_NVS_NAMESPACE, false);
+    uint8_t p = internal_storage.getUChar(LED_NVS_KEY_BRIGHT, (uint8_t)LED_BRIGHTNESS_DEFAULT);
+    internal_storage.end();
+    led_brightness_pct = _led_clamp_brightness(p);
+    return led_brightness_pct;
+}
+
+void save_led_brightness(uint8_t p)
+{
+    internal_storage.begin(LED_NVS_NAMESPACE, false);
+    internal_storage.putUChar(LED_NVS_KEY_BRIGHT, p);
+    internal_storage.end();
+    LOG("[LED] Saved brightness: %u%%\n", (unsigned)p);
+}
+
 // ---------------------------------------------------------------------------
 // Applying the configuration
 // ---------------------------------------------------------------------------
 
-// Resizes the strip and applies the ceiling. Safe to call at runtime (the web UI
-// does): updateLength() reallocates the pixel buffer and clears it, and the
-// per-LED buffers are all sized MAJORA_MAX_LEDS so nothing can be overrun.
+// Resizes the strip and applies the ceiling scaled by the saved brightness. Safe
+// to call at runtime (the web UI does): updateLength() reallocates the pixel
+// buffer and clears it, and the per-LED buffers are all sized MAJORA_MAX_LEDS so
+// nothing can be overrun.
 static void _led_apply(uint16_t count)
 {
     majora_led_count = count;
     majora.updateLength(majora_led_count);
 
     uint8_t ceiling = _led_ceiling_for(majora_led_count);
-    majora.setBrightness(ceiling);
+    uint8_t eff = _led_effective_brightness();
+    majora.setBrightness(eff);
 
-    LOG("[LED] count=%u (max %u) ceiling=%u/255 (~%u%% , ~%u mA worst case)\n",
+    LOG("[LED] count=%u (max %u) ceiling=%u/255 bright=%u%% eff=%u/255 (~%u mA worst case)\n",
         (unsigned)majora_led_count, (unsigned)MAJORA_MAX_LEDS,
-        (unsigned)ceiling,
-        (unsigned)((uint32_t)(ceiling + 1) * 100UL / 256UL),
-        (unsigned)_led_estimate_ma(majora_led_count, ceiling));
+        (unsigned)ceiling, (unsigned)led_brightness_pct, (unsigned)eff,
+        (unsigned)_led_estimate_ma(majora_led_count, eff));
 }
 
-// Boot path: read the persisted count and apply it. MUST run before the first
-// show() — Adafruit's ESP32 driver grows its RMT encoding buffer to fit the
-// largest frame ever transmitted and never shrinks it (esp.c:54-61, ~96 bytes per
-// LED), so showing 200 LEDs once permanently commits 18.8 KB.
+// Boot path: read the persisted count and brightness, then apply them. MUST run
+// before the first show() — Adafruit's ESP32 driver grows its RMT encoding buffer
+// to fit the largest frame ever transmitted and never shrinks it (esp.c:54-61,
+// ~96 bytes per LED), so showing 200 LEDs once permanently commits 18.8 KB.
 void apply_led_config()
 {
+    load_led_brightness();
     _led_apply(load_led_count());
 }
 
@@ -176,17 +233,46 @@ void set_led_count(uint16_t n)
     _led_apply(n);
 }
 
+// Runtime brightness setter for the web UI. Unlike a count change this neither
+// resizes the buffer nor stops a running show: setBrightness() scales at
+// setPixelColor() time, so the next frame already uses the new level.
+void set_led_brightness(uint8_t p)
+{
+    p = _led_clamp_brightness(p);
+    if (p == led_brightness_pct)
+        return;
+    led_brightness_pct = p;
+    save_led_brightness(p);
+    uint8_t eff = _led_effective_brightness();
+    majora.setBrightness(eff);
+    LOG("[LED] brightness=%u%% (eff %u/255, ceiling %u/255, ~%u mA worst case)\n",
+        (unsigned)p, (unsigned)eff,
+        (unsigned)_led_ceiling_for(majora_led_count),
+        (unsigned)_led_estimate_ma(majora_led_count, eff));
+}
+
 // Current ceiling and its worst-case current draw, for the web UI. Surfacing these
 // matters: the ceiling is derived from the count, so changing the count silently
-// changes how bright the strip can be, and the user should see why.
+// changes how bright the strip can be, and the user should see why. The user
+// brightness is a percentage of this ceiling, not of 255.
 uint8_t led_brightness_ceiling()
 {
     return _led_ceiling_for(majora_led_count);
 }
 
+uint8_t led_brightness_percent()
+{
+    return led_brightness_pct;
+}
+
+uint8_t led_effective_brightness()
+{
+    return _led_effective_brightness();
+}
+
 uint16_t led_worst_case_ma()
 {
-    return _led_estimate_ma(majora_led_count, _led_ceiling_for(majora_led_count));
+    return _led_estimate_ma(majora_led_count, _led_effective_brightness());
 }
 
 #endif // SERVICE_LED_CONFIG
