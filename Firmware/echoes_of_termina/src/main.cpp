@@ -156,6 +156,9 @@ void loop()
   if (active_mode == MODE_WIFI)
   {
     handle_wifi_portal();
+    // The radio's state machine: polled association, drops and retries. Never
+    // blocks, so the console keeps answering while the station attempt runs.
+    net_poll();
   }
 
   // Power stress test. A pending run starts here, after the HTTP reply has had its

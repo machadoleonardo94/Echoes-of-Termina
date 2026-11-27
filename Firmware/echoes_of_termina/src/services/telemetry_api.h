@@ -88,6 +88,11 @@ void telemetry_flush_now();
 // is how many 10 s sleep cycles the record aggregates (1 for a button wake).
 void telemetry_note_wake(uint32_t slept_s, const char *cause, uint32_t cycles);
 
+// One battery sample recorded NOW, as a VOLT event (mv + pct). Shared by the
+// 2-minute poll and by the off-state monitor, which wakes once an hour while the
+// main loop is not running and has to make its own record.
+void telemetry_note_volt();
+
 // Called after EVERY light-sleep cycle, not just the aggregated WAKE. Resets the
 // loop-stall baseline without writing a record: telemetry_note_wake() only
 // reports once per outer window (POWER_WAKE_LOG_CYCLES), but each 10 s cycle
@@ -109,6 +114,7 @@ inline void telemetry_set_enabled(bool) {}
 inline void telemetry_event(uint8_t, const char *) {}
 inline void telemetry_flush_now() {}
 inline void telemetry_note_wake(uint32_t, const char *, uint32_t) {}
+inline void telemetry_note_volt() {}
 inline void telemetry_note_sleep_gap() {}
 inline String telemetry_status_json() { return String("{\"enabled\":false,\"files\":0,\"bytes\":0,\"kb\":0,\"oldest\":\"\",\"free_kb\":0}"); }
 inline uint32_t telemetry_erase_all() { return 0; }

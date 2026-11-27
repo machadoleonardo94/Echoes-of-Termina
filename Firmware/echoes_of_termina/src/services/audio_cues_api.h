@@ -7,11 +7,11 @@
 //*!  This header exists for one reason: INCLUDE ORDER. The state cues are requested from
 //*!  places that are compiled before the cue engine itself can be:
 //*!
-//*!      services/wifi_settings.h      the WiFiManager config-portal callback (hotspot up)
+//*!      services/net_manager.h       AP up, associated, failed (the radio's answers)
 //*!      services/mode_manager.h       right after a2dp_sink.start() (waiting for a source)
-//*!      services/wifi_portal.h        wifi_enable() after a standalone show
+//*!      services/wifi_portal.h        the alarm's restore after it stops
 //*!
-//*!  All three are pulled in by shared/dependencies.h *before* services/audio_cues.h,
+//*!  All of them are pulled in by shared/dependencies.h *before* services/audio_cues.h,
 //*!  because the engine needs `active_mode`, `a2dp_sink` and `player` to exist first. So
 //*!  the enum and the two entry points live here, the engine implements them there, and
 //*!  the early headers can call them without knowing anything about how they are played.
@@ -48,6 +48,7 @@ enum CueKind : uint8_t
     CUE_AP_UP,      // WiFi mode, config hotspot created: "phone, configure me"
     CUE_WIFI_OK,    // WiFi mode, associated and addressed
     CUE_WIFI_FAIL,  // WiFi mode, no network (portal timeout / reconnect failed)
+    CUE_LOW_BATTERY,// rail sagging: playback suspended, entering standby
     CUE_VOLUME_TICK,
     CUE_KIND_COUNT
 };

@@ -163,9 +163,12 @@ static uint32_t pending_play_at_ms = 0;
 
 // Forward declarations: the clock/alarm block sits above the player teardown
 // and the Wi-Fi restore, so it can be declared before the definitions below.
+// (The radio restore itself is net_restore(), declared in services/net_api.h.)
 static void _release_audio();
 void audio_stop_all();
-void wifi_enable();
+// Declared here because services/power_saving.h is included AFTER this file: the
+// console's Power off button reaches a function the portal cannot otherwise see.
+void power_saving_power_off();
 bool clock_request_ntp(bool force);
 void clock_set_manual_epoch(time_t epoch);
 static void _alarm_start_playback(const String &source);
@@ -773,7 +776,10 @@ static void _radio_stop(bool clear_error = true)
 static void _save_last_source(const char *kind)
 {
     internal_storage.begin("audio", false);
-    String current = internal_storage.getString("last", "");
+    // isKey() before getString(): reading a key that does not exist makes
+    // Preferences log `[E] getString(): nvs_get_str len fail: last NOT_FOUND` on
+    // every first boot and every play (bench, 2026-11-27 14:11).
+    String current = internal_storage.isKey("last") ? internal_storage.getString("last", "") : String();
     if (current == kind)
     {
         internal_storage.end();
@@ -789,7 +795,7 @@ bool audio_last_source_is_radio()
     // Read-WRITE on purpose: a namespace that has never been written does not
     // exist, and a read-only open logs nvs_open NOT_FOUND on the first boot.
     internal_storage.begin("audio", false);
-    String kind = internal_storage.getString("last", "");
+    String kind = internal_storage.isKey("last") ? internal_storage.getString("last", "") : String();
     internal_storage.end();
     return kind == "radio";
 }
@@ -1324,6 +1330,9 @@ details[open] summary{margin-bottom:10px}
     <summary>Internet radio <span class="tag">experimental</span></summary>
     <label for="radio-url">Stream URL</label>
     <input type="text" id="radio-url" placeholder="http://host:8000/stream.mp3 or .m3u" autocomplete="off" spellcheck="false">
+    <div class="note err" id="radio-degraded" hidden>The hotspot has no internet, so a
+      stream cannot open. Join a network in the control panel first &mdash; SD playback
+      works either way.</div>
     <div class="ctl">
       <button class="btn play" id="radio-play">Play</button>
       <button class="btn" id="radio-pause">Pause</button>
@@ -1642,6 +1651,15 @@ function refreshStatus(){
     }
     document.getElementById('vol').value=d.volume;
     document.getElementById('vol-val').textContent=d.volume;
+
+    // Degraded mode (docs/gesture-map-v3.md §6.7): on the hotspot there is no uplink,
+    // so a stream cannot open. Say why and disable Play rather than failing at it.
+    // SD playback is unaffected, and the clock card says "manual" on its own.
+    var noNet=(d.net==='ap');
+    var rd=document.getElementById('radio-degraded');
+    if(rd) rd.hidden=!noNet;
+    var rp=document.getElementById('radio-play');
+    if(rp) rp.disabled=noNet;
     if(d.leds!==undefined){
       // Don't fight the user mid-drag: only echo the device's value when the
       // slider isn't the thing being changed right now.
@@ -2071,6 +2089,44 @@ code{font-family:ui-monospace,monospace;font-size:.72rem;color:#aadcff;overflow-
 </div>
 
 <div class="card">
+  <h2>Network</h2>
+  <div id="net-summary" class="stat">Loading&hellip;</div>
+  <div class="metrics" id="net-metrics" hidden>
+    <div class="metric"><div class="k">Hotspot</div><div class="v" id="n-ap">&mdash;</div></div>
+    <div class="metric"><div class="k">Saved network</div><div class="v" id="n-sta">&mdash;</div></div>
+  </div>
+  <div id="net-slots" style="margin-top:10px"></div>
+  <div class="ctl" style="margin-top:12px">
+    <input type="text" id="net-ssid" placeholder="Network name (SSID)" autocomplete="off" spellcheck="false">
+    <input type="text" id="net-pass" placeholder="Password" autocomplete="off" spellcheck="false">
+  </div>
+  <div class="ctl">
+    <label class="switch">Save to
+      <select id="net-slot" style="width:auto"><option value="0">Slot 1</option><option value="1">Slot 2</option></select>
+    </label>
+    <button class="btn" id="net-scan">Scan</button>
+    <button class="btn play" id="net-save">Save &amp; connect</button>
+  </div>
+  <div id="net-scan-list" style="margin-top:8px" hidden></div>
+  <div class="note" id="net-note">&nbsp;</div>
+  <div class="note" style="margin-top:8px">The hotspot is always up: <b>Echoes</b> at
+    <b>192.168.4.1</b>, WPA2. Once a saved network answers, the console is also on the
+    LAN and the clock syncs from it. There is no login on this console &mdash; the
+    hotspot password is the only gate, so change it before the mask goes on a wall.</div>
+  <details style="margin-top:10px">
+    <summary class="note" style="cursor:pointer">Hotspot name and password</summary>
+    <div class="ctl" style="margin-top:8px">
+      <input type="text" id="ap-ssid" placeholder="Hotspot name" autocomplete="off" spellcheck="false">
+      <input type="text" id="ap-pass" placeholder="New password (8+ characters)" autocomplete="off" spellcheck="false">
+      <button class="btn del" id="ap-save">Apply</button>
+    </div>
+    <div class="note">Applying drops every client, including this page. Reconnect to the
+      new name. An empty password keeps the current one &mdash; the hotspot is never
+      opened.</div>
+  </details>
+</div>
+
+<div class="card">
   <h2>Diagnostics <span class="tag">opt-in</span></h2>
   <label class="switch"><input type="checkbox" id="logs-enabled"><span>Write logs to the SD card</span></label>
   <div class="note" id="logs-meta">Loading&hellip;</div>
@@ -2082,10 +2138,10 @@ code{font-family:ui-monospace,monospace;font-size:.72rem;color:#aadcff;overflow-
     and device state changes. Off by default &mdash; nothing is written until you
     enable it. Download individual days in the card below, or manage the folder
     from the main window's SD Card browser. Serial timestamps are always on.</div>
-  <div class="note" style="margin-top:8px">This page polls the board from the
-    background, so it will <b>sleep after 10 minutes without a click</b> (5 minutes
-    when no page has been opened). Press either button to wake it; the page
-    reconnects on its own.</div>
+  <div class="note" style="margin-top:8px">This page polls the board in the
+    background, and a poll is <b>not</b> activity: the radio drops five minutes after
+    your last click, and the page goes offline with it. Press the mask (or hold
+    PROG) and the console comes back; this page reconnects on its own.</div>
 </div>
 
 <div class="card">
@@ -2121,6 +2177,31 @@ code{font-family:ui-monospace,monospace;font-size:.72rem;color:#aadcff;overflow-
     this phone or computer over the LAN. Neither installs anything. <b>Install update</b>
     arms the staged image and reboots, and only then does the board verify board, size and
     SHA-256 before writing the inactive slot. Keep this page open while an upload runs.</div>
+</div>
+
+<div class="card">
+  <h2>Mode</h2>
+  <div id="mode-state" class="stat">Wi-Fi mode &mdash; this console is the only screen it has</div>
+  <div class="ctl" style="margin-top:10px">
+    <button class="btn" id="mode-bt">Switch to Bluetooth</button>
+  </div>
+  <div class="note">In Bluetooth mode there is no Wi-Fi and no console: the mask is a
+    speaker until you <b>triple-click</b> it. Switching restarts the board.</div>
+  <div class="note" id="mode-note">&nbsp;</div>
+</div>
+
+<div class="card">
+  <h2>Power</h2>
+  <div class="note">Reset restarts the board and touches nothing else. Power off is the
+    same quiet state as holding PROG for four seconds: audio, radios and lights stop and
+    a touch on the mask brings it back. Neither drops the supply &mdash; on this board
+    only the low-voltage cutoff does that, and it needs external power to leave.</div>
+  <div class="ctl" style="margin-top:10px">
+    <button class="btn" id="pwr-reboot">Reset board</button>
+    <button class="btn del" id="pwr-off">Power off</button>
+    <button class="btn" id="pwr-cue">Test cue</button>
+  </div>
+  <div class="note" id="pwr-note">&nbsp;</div>
 </div>
 
 <div class="card">
@@ -2828,13 +2909,194 @@ document.getElementById('stress-run').addEventListener('click', function () {
   }).catch(function (e) { alert('Could not start: ' + e.message); });
 });
 
+// ── Network ────────────────────────────────────────────────────────────────
+// The card reports the radio as it is and is the only place a network is configured.
+// The hotspot is always up, so the page keeps working while a saved network is
+// missing, wrong, or out of range.
+var netInfo = {};
+
+function netNote(t, cls) {
+  var n = document.getElementById('net-note');
+  n.textContent = t || '\u00a0';
+  n.className = 'note' + (cls ? ' ' + cls : '');
+}
+
+function netRow(slot, active) {
+  var row = document.createElement('div');
+  row.className = 'row';
+  var name = document.createElement('span');
+  name.className = 'fname';
+  name.textContent = slot.ssid || '(empty)';
+  row.appendChild(name);
+  var meta = document.createElement('span');
+  meta.className = 'fsize';
+  meta.innerHTML = 'slot ' + slot.n + (active ? ' &middot; <span class="ok">last good</span>' : '');
+  row.appendChild(meta);
+  if (slot.ssid) {
+    var c = document.createElement('button');
+    c.className = 'btn';
+    c.textContent = 'Connect';
+    c.onclick = function () {
+      netNote('Connecting to ' + slot.ssid + '\u2026');
+      post('/api/net/connect', 'slot=' + (slot.n - 1)).then(function () {
+        setTimeout(refreshNet, 2500);   // give the attempt a moment to win
+      });
+    };
+    row.appendChild(c);
+    var f = document.createElement('button');
+    f.className = 'btn del';
+    f.textContent = 'Forget';
+    f.onclick = function () {
+      if (!confirm('Forget ' + slot.ssid + '?')) return;
+      post('/api/net/forget', 'slot=' + (slot.n - 1)).then(refreshNet);
+    };
+    row.appendChild(f);
+  }
+  return row;
+}
+
+function renderNet(d) {
+  netInfo = d;
+  var ap = d.ap || {}, sta = d.sta || {};
+  document.getElementById('net-metrics').hidden = false;
+  document.getElementById('net-summary').innerHTML =
+    d.state === 'sta' ? 'Connected to <b>' + esc(sta.ssid || '?') + '</b> &middot; console also on the LAN'
+  : d.state === 'ap'  ? 'Hotspot only &mdash; no saved network is answering'
+  :                     'Radio off (idle) &mdash; a press brings it back';
+
+  document.getElementById('n-ap').innerHTML = ap.up
+    ? esc(ap.ssid) + ' <small>' + esc(ap.ip) + ' &middot; ' + ap.clients +
+      ' client' + (ap.clients === 1 ? '' : 's') + '</small>'
+    : '&mdash;';
+  document.getElementById('n-sta').innerHTML = sta.up
+    ? esc(sta.ssid) + ' <small>' + esc(sta.ip) + ' &middot; ' + sta.rssi + ' dBm</small>'
+    : '&mdash;';
+
+  var host = document.getElementById('net-slots');
+  host.innerHTML = '';
+  (d.slots || []).forEach(function (sl) { host.appendChild(netRow(sl, d.active === sl.n - 1)); });
+
+  // Prefill the hotspot name only: the password is never sent back to the page.
+  document.getElementById('ap-ssid').value = ap.ssid || '';
+}
+
+function refreshNet() {
+  fetch('/api/net').then(function (r) { return r.json(); }).then(renderNet).catch(function () {
+    document.getElementById('net-summary').textContent = 'Board unreachable — reconnect to Echoes and reload.';
+  });
+}
+
+document.getElementById('net-scan').addEventListener('click', function () {
+  var btn = this;
+  btn.disabled = true;
+  netNote('Scanning…');
+  post('/api/net/scan', '')
+    .then(function (r) { return r.json(); })
+    .then(function (list) {
+      var host = document.getElementById('net-scan-list');
+      host.hidden = false;
+      host.innerHTML = '';
+      if (!list.length) host.innerHTML = '<span class="empty">No networks found.</span>';
+      list.sort(function (a, b) { return b.rssi - a.rssi; }).forEach(function (n) {
+        var row = document.createElement('div');
+        row.className = 'row';
+        var name = document.createElement('span');
+        name.className = 'fname';
+        name.textContent = n.ssid;
+        row.appendChild(name);
+        var meta = document.createElement('span');
+        meta.className = 'fsize';
+        meta.textContent = n.rssi + ' dBm' + (n.enc ? '' : ' · open');
+        row.appendChild(meta);
+        var use = document.createElement('button');
+        use.className = 'btn';
+        use.textContent = 'Use';
+        use.onclick = function () {
+          document.getElementById('net-ssid').value = n.ssid;
+          document.getElementById('net-pass').focus();
+          netNote('Name filled in — type the password and save.');
+        };
+        row.appendChild(use);
+        host.appendChild(row);
+      });
+      netNote(list.length ? list.length + ' network(s) found.' : 'No networks found.');
+    })
+    .catch(function () { netNote('Scan failed — the radio may be off.', 'err'); })
+    .then(function () { btn.disabled = false; });
+});
+
+document.getElementById('net-save').addEventListener('click', function () {
+  var ssid = document.getElementById('net-ssid').value.trim();
+  var pass = document.getElementById('net-pass').value;
+  var slot = document.getElementById('net-slot').value;
+  if (!ssid) { netNote('Type the network name first.', 'err'); return; }
+  netNote('Saving…');
+  post('/api/net/slot', 'slot=' + slot + '&ssid=' + encodeURIComponent(ssid) +
+                        '&pass=' + encodeURIComponent(pass))
+    .then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error(t); });
+    })
+    .then(function () {
+      document.getElementById('net-pass').value = '';
+      netNote('Saved to slot ' + (Number(slot) + 1) + ' — trying it now.');
+      return post('/api/net/connect', 'slot=' + slot);
+    })
+    .then(function () { setTimeout(refreshNet, 3000); })
+    .catch(function (e) { netNote('Could not save: ' + e.message, 'err'); });
+});
+
+document.getElementById('ap-save').addEventListener('click', function () {
+  var ssid = document.getElementById('ap-ssid').value.trim();
+  var pass = document.getElementById('ap-pass').value;
+  if (!ssid) { netNote('Type the hotspot name first.', 'err'); return; }
+  if (pass && pass.length < 8) { netNote('The hotspot password needs 8 characters or more.', 'err'); return; }
+  if (!confirm('Apply and restart the hotspot?\n\nEvery client, including this page, will drop.')) return;
+  post('/api/net/ap', 'ssid=' + encodeURIComponent(ssid) + '&pass=' + encodeURIComponent(pass))
+    .then(function () { netNote('Hotspot restarting — reconnect to the new name.'); });
+});
+
+// ── Mode and power ─────────────────────────────────────────────────────────
+document.getElementById('mode-bt').addEventListener('click', function () {
+  if (!confirm('Switch to Bluetooth?\n\nThe console disappears until you triple-click the mask.\n\nContinue?')) return;
+  document.getElementById('mode-note').textContent = 'Switching — the board restarts. Triple-click the mask to come back.';
+  post('/api/mode', 'mode=bluetooth');
+});
+
+// Reset keeps the marker in the board log ("Reset requested from the console"), which
+// is what a serial capture is aligned to. The page simply waits to reconnect.
+document.getElementById('pwr-reboot').addEventListener('click', function () {
+  if (!confirm('Restart the board now?\n\nThe console drops for a few seconds and reconnects by itself.')) return;
+  document.getElementById('pwr-note').textContent = 'Resetting — this page will reconnect.';
+  post('/api/reboot', '');
+});
+
+document.getElementById('pwr-off').addEventListener('click', function () {
+  if (!confirm('Power off?\n\nThe mask goes dark and silent. Touch it to wake it again.')) return;
+  document.getElementById('pwr-note').textContent = 'Powering off — touch the mask to wake it.';
+  post('/api/power/off', '');
+});
+
+// Bench tool: proves the speaker path without a gesture. In WiFi mode this installs
+// I2S for the length of the cue, which is exactly the path a real WiFi-mode cue takes.
+document.getElementById('pwr-cue').addEventListener('click', function () {
+  var note = document.getElementById('pwr-note');
+  note.textContent = 'Playing the confirmation cue…';
+  post('/api/cue', '').then(function (r) {
+    return r.text().then(function (t) { note.textContent = t; });
+  }).catch(function () { note.textContent = 'Cue request failed.'; });
+});
+
 refreshStatus();
+refreshNet();
 refreshFirmware();
 refreshLogs();
 refreshLogFiles();
 refreshTechnical();
 stressRefresh();
 setInterval(refreshStatus,3000);
+// The network card moves slowly (an association takes seconds) but it is what a user
+// watches after pressing Connect, so it polls on its own beat.
+setInterval(refreshNet,10000);
 // The log summary and the log-file list walk the card, so they refresh on a
 // button (and after a toggle/erase) rather than on a timer.
 </script>
@@ -2914,7 +3176,13 @@ static void _portal_status()
         pos = player->getAudioCurrentTime();    // seconds
         dur = player->getAudioFileDuration();   // seconds
     }
-    String json = "{\"ip\":\"" + WiFi.localIP().toString() + "\""
+    // The address the console is being read over: the station's when associated,
+    // the AP's when only the hotspot is up (a fresh device, or after a drop).
+    String json = "{\"ip\":\"" + net_ip() + "\""
+                  // Which interface that address belongs to. The pages use it for the
+                  // degraded note: on the hotspot there is no uplink, so the radio card
+                  // says why instead of failing at Play (§6.7).
+                  ",\"net\":\"" + (net_sta_up() ? "sta" : (net_ap_up() ? "ap" : "down")) + "\""
                   ",\"sd\":" + (sdcard ? "true" : "false") +
                   ",\"playing\":" + (running ? "true" : "false") +
                   ",\"show\":" + (is_lightshow_playing() ? "true" : "false") +
@@ -3633,6 +3901,229 @@ static void _portal_leds_test()
         (unsigned)led_effective_brightness(),
         (unsigned)led_worst_case_ma());
     portal_server.send(200, "text/plain", "OK");
+}
+
+// ---------------------------------------------------------------------------
+// Network console (/api/net) — docs/gesture-map-v3.md §6.6
+// ---------------------------------------------------------------------------
+//
+// One GET for everything the Network card shows, and small POSTs for the things it
+// does. The hotspot password is deliberately never returned: the console has no
+// login, and a credential the board already holds does not need to be readable back
+// into a page. The user can replace it without ever seeing it.
+
+static void _portal_net()
+{
+    power_saving_note_poll();
+
+    String ap_ssid, ap_pass;
+    net_ap_credentials(ap_ssid, ap_pass);
+    const bool ap_up = net_ap_up();
+    const bool sta_up = net_sta_up();
+    const uint8_t active = net_active_slot();
+
+    String json = "{\"state\":\"";
+    json += sta_up ? "sta" : (ap_up ? "ap" : "down");
+    json += "\"";
+
+    json += ",\"ap\":{\"up\":" + String(ap_up ? "true" : "false") +
+            ",\"ssid\":\"" + _json_escape(ap_ssid) + "\"" +
+            ",\"ip\":\"" + _json_escape(ap_up ? WiFi.softAPIP().toString() : String("")) + "\"" +
+            ",\"clients\":" + String((unsigned)net_ap_clients()) +
+            ",\"pass_set\":" + String(ap_pass.length() ? "true" : "false") + "}";
+
+    json += ",\"sta\":{\"up\":" + String(sta_up ? "true" : "false") +
+            ",\"ssid\":\"" + _json_escape(sta_up ? WiFi.SSID() : String("")) + "\"" +
+            ",\"ip\":\"" + _json_escape(sta_up ? WiFi.localIP().toString() : String("")) + "\"" +
+            ",\"rssi\":" + String(sta_up ? (int)WiFi.RSSI() : 0) + "}";
+
+    // -1 = no slot has worked yet, otherwise 0/1.
+    json += ",\"active\":" + String(active < NET_SLOT_COUNT ? (int)active : -1);
+
+    json += ",\"slots\":[";
+    for (uint8_t i = 0; i < NET_SLOT_COUNT; i++)
+    {
+        String ssid;
+        net_slot_ssid(i, ssid);
+        if (i)
+            json += ",";
+        json += "{\"n\":" + String((unsigned)i + 1) +
+                ",\"ssid\":\"" + _json_escape(ssid) + "\"}";
+    }
+    json += "]}";
+
+    portal_server.send(200, "application/json", json);
+}
+
+// Shared validation for a slot's credentials. WPA2 wants 8..63 characters, and an
+// empty password is a deliberate open network — but a 1..7 character one is always
+// a mistake, and letting it through would fail as "no association" 15 s later.
+static bool _net_args_valid(bool require_ssid)
+{
+    String ssid = portal_server.hasArg("ssid") ? portal_server.arg("ssid") : String("");
+    String pass = portal_server.hasArg("pass") ? portal_server.arg("pass") : String("");
+    if (require_ssid && (ssid.length() == 0 || ssid.length() > 32))
+    {
+        portal_server.send(400, "text/plain", "the network name must be 1..32 characters");
+        return false;
+    }
+    if (pass.length() > 0 && pass.length() < 8)
+    {
+        portal_server.send(400, "text/plain",
+                           "the password must be at least 8 characters (or empty for an open network)");
+        return false;
+    }
+    return true;
+}
+
+static void _portal_net_slot()
+{
+    power_saving_note_http();
+    if (!portal_server.hasArg("slot"))
+    {
+        portal_server.send(400, "text/plain", "slot is required");
+        return;
+    }
+    int slot = portal_server.arg("slot").toInt();
+    if (slot < 0 || slot >= NET_SLOT_COUNT)
+    {
+        portal_server.send(400, "text/plain", "slot must be 0 or 1");
+        return;
+    }
+    if (!_net_args_valid(true))
+        return;
+
+    String pass = portal_server.hasArg("pass") ? portal_server.arg("pass") : String("");
+    net_slot_save((uint8_t)slot, portal_server.arg("ssid").c_str(), pass.c_str());
+    portal_server.send(200, "text/plain", "OK");
+}
+
+static void _portal_net_forget()
+{
+    power_saving_note_http();
+    if (!portal_server.hasArg("slot"))
+    {
+        portal_server.send(400, "text/plain", "slot is required");
+        return;
+    }
+    int slot = portal_server.arg("slot").toInt();
+    if (slot < 0 || slot >= NET_SLOT_COUNT)
+    {
+        portal_server.send(400, "text/plain", "slot must be 0 or 1");
+        return;
+    }
+    net_slot_forget((uint8_t)slot);
+    portal_server.send(200, "text/plain", "OK");
+}
+
+static void _portal_net_connect()
+{
+    power_saving_note_http();
+    if (!portal_server.hasArg("slot"))
+    {
+        portal_server.send(400, "text/plain", "slot is required");
+        return;
+    }
+    int slot = portal_server.arg("slot").toInt();
+    if (slot < 0 || slot >= NET_SLOT_COUNT)
+    {
+        portal_server.send(400, "text/plain", "slot must be 0 or 1");
+        return;
+    }
+    // The attempt is queued by net_manager and reported by /api/net: the reply does
+    // not wait for an address, which may be 15 s away.
+    net_connect_slot((uint8_t)slot);
+    portal_server.send(200, "text/plain", "OK");
+}
+
+static void _portal_net_ap()
+{
+    power_saving_note_http();
+    if (!_net_args_valid(true))
+        return;
+
+    String ssid = portal_server.arg("ssid");
+    String pass = portal_server.hasArg("pass") ? portal_server.arg("pass") : String("");
+    if (pass.length() == 0)
+    {
+        // An empty field means "keep the current password", never "open the AP": the
+        // console has no login, so the password is the only gate (§6.3).
+        String cur_ssid, cur_pass;
+        net_ap_credentials(cur_ssid, cur_pass);
+        pass = cur_pass;
+    }
+
+    net_ap_credentials_set(ssid.c_str(), pass.c_str());
+    portal_server.send(200, "text/plain", "OK");
+    delay(250); // let the reply reach the browser before its socket disappears
+    net_ap_restart();
+}
+
+static void _portal_net_scan()
+{
+    // A scan blocks the loop for a second or two, so it counts as a user action and
+    // is only ever triggered by a button (§6.6).
+    power_saving_note_http();
+    String json;
+    net_scan(json);
+    portal_server.send(200, "application/json", json);
+}
+
+// ---------------------------------------------------------------------------
+// Mode and power (/api/mode, /api/power/off)
+// ---------------------------------------------------------------------------
+//
+// The console's half of the two service actions: a user standing at the desk should
+// not have to hold a button whose meaning they cannot see. The gestures remain the
+// only way to do either from the mask itself.
+
+static void _portal_mode()
+{
+    power_saving_note_http();
+    String want = portal_server.hasArg("mode") ? portal_server.arg("mode") : String("");
+
+    // One direction only. The reverse (Bluetooth -> WiFi) has no console to ask from:
+    // the triple-click is the documented way back (§5).
+    if (want != "bluetooth")
+    {
+        portal_server.send(400, "text/plain",
+                           "only mode=bluetooth is available here: a triple-click on the mask returns to WiFi");
+        return;
+    }
+
+    // Reply first, then acknowledge on the strip: mode_request_switch() saves, waits
+    // 300 ms and restarts, so nothing after it will be sent anywhere.
+    portal_server.send(200, "text/plain", "Switching — the board restarts");
+    delay(250);
+    LOG("%s\n", "[PORTAL] Mode switch requested from the console -> Bluetooth");
+    ui_flash_blocking(3, majora.Color(255, 255, 255));
+    mode_request_switch(true); // does not return
+}
+
+// Power off from the console. Same state as PROG 4 s: audio, radios and lights stop
+// and a touch on the mask brings it back (docs/gesture-map-v3.md §4.2). It does NOT
+// drop the latch — that is the battery cutoff's job, not a user action.
+static void _portal_power_off()
+{
+    power_saving_note_http();
+    LOG("%s\n", "[PORTAL] Power off requested from the console");
+    portal_server.send(200, "text/plain", "Powering off — touch the mask to wake it");
+    delay(250); // let the reply drain before the radio goes
+    power_saving_power_off(); // does not return
+}
+
+// POST /api/cue — play the confirmation cue now.
+//
+// A bench tool, not a feature: it answers "can this board be heard in WiFi mode?"
+// without walking through a gesture and a reboot. The reply says which sink took it,
+// and the cue itself logs the frame count it pushed to the wire.
+static void _portal_cue()
+{
+    power_saving_note_http();
+    bool ok = cue_play_now(CUE_CONFIRM);
+    portal_server.send(ok ? 200 : 409, "text/plain",
+                       ok ? "Played on the I2S wire"
+                          : "No wire: the decoder or the stream owns I2S right now");
 }
 
 // ---------------------------------------------------------------------------
@@ -4851,6 +5342,11 @@ static void _telemetry_wifi_up()
 
 void clock_on_network_connected()
 {
+    // Only a station has a time source. The AP is a console, not a route to the
+    // internet, so an NTP request sent from it would just wait for a reply that
+    // cannot arrive (docs/gesture-map-v3.md §6.7).
+    if (WiFi.status() != WL_CONNECTED)
+        return;
     // Association is the trigger, not just boot: a board that roams or rejoins
     // must not keep yesterday's time.
     clock_wifi_was_connected = true;
@@ -5109,7 +5605,7 @@ static void _alarm_finish(bool by_button, bool wifi_mode)
     }
 
     if (wifi_mode)
-        wifi_enable();
+        net_restore();
 }
 
 void alarm_exit(bool wifi_mode)
@@ -5153,6 +5649,16 @@ void start_wifi_portal()
     player_volume = _volume_step(_load_volume_percent());
     _radio_load_favorites();
 
+    // Routes are registered ONCE per boot. This function runs again on every radio
+    // restore — standby wake, 4 s with the radios down, alarm finish — and
+    // WebServer::on() APPENDS to its handler list rather than replacing, so
+    // re-registering leaked a full set of ~45 handlers on each wake (bench
+    // 2026-11-27: 89 KB free at boot, 77 KB after one wake cycle). close() only
+    // closes the socket; it does not clear the list, and begin() re-listens.
+    static bool routes_registered = false;
+    if (!routes_registered)
+    {
+    routes_registered = true;
     portal_server.on("/", HTTP_GET, _portal_root);
     portal_server.on("/control", HTTP_GET, _portal_control);
     portal_server.on("/control/", HTTP_GET, _portal_control);
@@ -5173,6 +5679,18 @@ void start_wifi_portal()
     portal_server.on("/api/volume", HTTP_POST, _portal_volume);
     portal_server.on("/api/leds", HTTP_POST, _portal_leds);
     portal_server.on("/api/leds/test", HTTP_POST, _portal_leds_test);
+    // Network card (docs/gesture-map-v3.md §6.6). The scan is a POST because it holds
+    // the loop for a second or two and must never be triggered by a page load.
+    portal_server.on("/api/net", HTTP_GET, _portal_net);
+    portal_server.on("/api/net/slot", HTTP_POST, _portal_net_slot);
+    portal_server.on("/api/net/forget", HTTP_POST, _portal_net_forget);
+    portal_server.on("/api/net/connect", HTTP_POST, _portal_net_connect);
+    portal_server.on("/api/net/ap", HTTP_POST, _portal_net_ap);
+    portal_server.on("/api/net/scan", HTTP_POST, _portal_net_scan);
+    // Mode and power: the console's half of the two service actions.
+    portal_server.on("/api/mode", HTTP_POST, _portal_mode);
+    portal_server.on("/api/power/off", HTTP_POST, _portal_power_off);
+    portal_server.on("/api/cue", HTTP_POST, _portal_cue);
     portal_server.on("/api/logs", HTTP_GET, _portal_logs);
     portal_server.on("/api/logs", HTTP_POST, _portal_logs);
     portal_server.on("/api/logs/erase", HTTP_POST, _portal_logs_erase);
@@ -5199,25 +5717,32 @@ void start_wifi_portal()
     portal_server.on("/api/radio/pause", HTTP_POST, _portal_radio_pause);
     portal_server.on("/api/radio/stop", HTTP_POST, _portal_radio_stop);
     portal_server.on("/api/radio/favorite", HTTP_POST, _portal_radio_favorite);
+    } // end: routes registered once per boot
+
     portal_server.begin();
 
     // Advertise the portal via mDNS so it is reachable at http://echoes.local
+    // (docs/gesture-map-v3.md §6.3 warns not to DEPEND on that name on the AP: some
+    // phones do not resolve mDNS from a hotspot, which is why the address is also
+    // logged and published). The IP line has to say which interface is up: on the AP
+    // there is no station address, and printing 0.0.0.0 would send the user nowhere.
     if (MDNS.begin("echoes"))
     {
         MDNS.addService("http", "tcp", 80);
         LOG("[PORTAL] started at http://echoes.local (or http://%s/)\n",
-            WiFi.localIP().toString().c_str());
+            net_ip().c_str());
     }
     else
     {
-        LOG("[PORTAL] mDNS failed — use http://%s/\n",
-            WiFi.localIP().toString().c_str());
+        LOG("[PORTAL] mDNS failed — use http://%s/\n", net_ip().c_str());
     }
 
-    // The network is up: this is the "update the time source when it connects"
-    // trigger. clock_request_ntp() is non-blocking; the first fix lands in
-    // clock_poll() and is visible in the console's clock card.
-    clock_on_network_connected();
+    // The LAN is the time source: without a station there is no NTP to ask, and the
+    // clock card says so (manual clock, alarm still works from the card). With a
+    // station the association path also calls this, which is what makes a late
+    // association get a fix without restarting the portal.
+    if (net_sta_up())
+        clock_on_network_connected();
 
     // FTP server for power-user file management (serves the SD card).
     // Disabled by default: the portal covers file management, and FTP eats
@@ -5313,6 +5838,9 @@ void run_audio_lightshow()
 }
 
 // Frees the WiFi stack's heap so the audio path can allocate what it needs.
+// This is the single radio teardown: standby, the off state, the low-rail guard and
+// a standalone show all come through here. The network state machine has to be told,
+// or it would still believe its AP is running and never start another attempt.
 void wifi_disable_for_show()
 {
     LOG("[MEM] Free heap before WiFi off: %u KB\n",
@@ -5326,6 +5854,7 @@ void wifi_disable_for_show()
     MDNS.end();
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
+    net_note_down();
     delay(300);
     LOG("[MEM] Free heap after WiFi off: %u KB\n",
                   (unsigned)(ESP.getFreeHeap() / 1024));
@@ -5569,21 +6098,32 @@ static void _play_standalone(const String &path, const char *show_path)
     // free figure below the one the rebuild will actually see.
     _release_audio();
 
-    const bool with_show = (show_path != nullptr && show_path[0] != '\0');
+    const bool explicit_show = (show_path != nullptr && show_path[0] != '\0');
+
+    // _play_path() always calls _sync_lightshow(), so a sibling .echoes is attached
+    // even when no show path was passed — which is how the alarm and the portal's
+    // Play button call this (show_path == nullptr). Gating on the audio-only figure
+    // (70 KB) while a show then runs is what left 12 KB free on the bench
+    // (2026-11-27 15:13, alarm playback). Ask the same lookup _sync_lightshow uses:
+    // if a show exists, the show figure is the one that applies.
+    const bool show_expected = explicit_show || _find_lightshow_for(path).length() > 0;
+
     const uint32_t free_kb = ESP.getFreeHeap() / 1024;
-    const uint32_t need_kb = with_show ? SD_KEEP_WIFI_SHOW_KB : SD_KEEP_WIFI_AUDIO_KB;
+    const uint32_t need_kb = show_expected ? SD_KEEP_WIFI_SHOW_KB : SD_KEEP_WIFI_AUDIO_KB;
     const bool keep_wifi = (free_kb >= need_kb) && (majora_led_count <= SD_KEEP_WIFI_MAX_LEDS);
 
     if (keep_wifi)
     {
-        LOG("[PLAY] Wi-Fi %s: free %u KB (need %u), %u LEDs\n",
+        LOG("[PLAY] Wi-Fi %s: free %u KB (need %u, %s), %u LEDs\n",
             (WiFi.status() == WL_CONNECTED) ? "stays up" : "already off",
-            (unsigned)free_kb, (unsigned)need_kb, (unsigned)majora_led_count);
+            (unsigned)free_kb, (unsigned)need_kb,
+            show_expected ? "show" : "audio only", (unsigned)majora_led_count);
     }
     else
     {
-        LOG("[PLAY] Wi-Fi off: free %u KB (need %u), %u LEDs\n",
-            (unsigned)free_kb, (unsigned)need_kb, (unsigned)majora_led_count);
+        LOG("[PLAY] Wi-Fi off: free %u KB (need %u, %s), %u LEDs\n",
+            (unsigned)free_kb, (unsigned)need_kb,
+            show_expected ? "show" : "audio only", (unsigned)majora_led_count);
         wifi_disable_for_show();
     }
 
@@ -5600,7 +6140,7 @@ static void _play_standalone(const String &path, const char *show_path)
 
     _play_path(path);
 
-    if (with_show && !is_lightshow_playing())
+    if (explicit_show && !is_lightshow_playing())
     {
         if (load_lightshow(show_path))
             lightshow_play();
@@ -5624,86 +6164,12 @@ static void _service_pending_play()
 }
 
 // Re-enables WiFi + the portal after a standalone show, so uploads resume
-// without rebooting. Uses the saved credentials from NVS.
-// NOTE: only call this in WiFi mode — in Bluetooth mode the radio belongs to
-// the A2DP stack (the button handler guards this).
-void wifi_enable()
-{
-    if (WiFi.status() == WL_CONNECTED && portal_running)
-    {
-        LOG("%s\n", "[WIFI] Already up");
-        return;
-    }
-
-    LOG("%s\n", "[WIFI] Re-enabling WiFi...");
-
-    // Give the radio back the RAM the decoder is holding. Without this the
-    // re-init runs with ~6 KB free and aborts inside lwIP/newlib (see
-    // _release_audio above). This stops playback — which is the intent anyway.
-    if (player != nullptr)
-        LOG("%s\n", "[WIFI] Stopping playback to free the audio buffers");
-    _release_audio();
-
-    // Refuse rather than abort. Measured on Echoes V1: a WiFi off/on cycle costs
-    // ~45 KB, and the portal + mDNS want a few KB of slack on top of that, so
-    // anything below this threshold will fail inside the radio's own allocators.
-    uint32_t heap_kb = ESP.getFreeHeap() / 1024;
-    if (heap_kb < WIFI_MIN_HEAP_KB)
-    {
-        LOG("[WIFI] Only %u KB free (need ~%u KB) — not re-enabling WiFi\n",
-                      (unsigned)heap_kb, (unsigned)WIFI_MIN_HEAP_KB);
-        return;
-    }
-
-    char ssid[33] = "", pass[33] = "";
-    loadCredentials(ssid, pass);
-
-    // Clean driver re-init after the standalone teardown
-    WiFi.mode(WIFI_OFF);
-    delay(100);
-    WiFi.mode(WIFI_STA);
-    WiFi.setSleep(false);
-#if defined(ECHOES_WIFI_TX_DBM) && (ECHOES_WIFI_TX_DBM > 0)
-    // The same cap setup_WIFI() applies, and for the same reason: association is the
-    // sustained-current part of bringing the radio up. Leaving it out of THIS path is
-    // what the 2026-11-27 13:15 wake showed — a cold radio start at full power on a
-    // 4.18 V rail, a POWERON_RESET, and a reboot instead of a wake. Boot caps it; the
-    // wake path did not, so the two "start the radio" paths disagreed.
-    WiFi.setTxPower((wifi_power_t)(ECHOES_WIFI_TX_DBM * 4));
-    LOG("[WIFI] TX power capped at %d dBm until connected\n", (int)ECHOES_WIFI_TX_DBM);
-#endif
-    WiFi.begin(ssid, pass);
-
-    int tries = 0;
-    while (WiFi.status() != WL_CONNECTED && tries < 40)
-    {
-        delay(250);
-        tries++;
-    }
-
-    if (WiFi.status() == WL_CONNECTED)
-    {
-#if defined(ECHOES_WIFI_TX_DBM) && (ECHOES_WIFI_TX_DBM > 0)
-        // Association is over: full power again, exactly as setup_WIFI() does.
-        WiFi.setTxPower(WIFI_POWER_19_5dBm);
-#endif
-        LOG("[WIFI] Reconnected: %s\n", WiFi.localIP().toString().c_str());
-        if (!portal_running)
-            start_wifi_portal();   // re-registers routes, mDNS, FTP (and starts NTP)
-        setup_OTA();               // idempotent; re-binds port 3232 on the new netif
-        LOG("[MEM] Free heap after WiFi on: %u KB\n",
-                      (unsigned)(ESP.getFreeHeap() / 1024));
-        // The gesture that got here is a 4 s hold, and until now its only answer was a
-        // serial line plus a green double-flash. _release_audio() has just handed the
-        // decoder's I2S back, so the wire is free and the cue announces the result.
-        cue_play_now(CUE_WIFI_OK);
-    }
-    else
-    {
-        LOG("%s\n", "[WIFI] Reconnect failed — check saved credentials");
-        cue_play_now(CUE_WIFI_FAIL);
-    }
-}
+// without rebooting.
+//
+// The blocking waiter that used to live here (WiFi.begin() then 40 × 250 ms) is
+// gone: net_restore() in services/net_manager.h brings the AP up immediately and
+// lets the station attempt run from loop(). Only call it in WiFi mode — in
+// Bluetooth mode the radio belongs to the A2DP stack (the callers guard it).
 
 // Long-press trigger: picks a random Lightshows project, tears WiFi down and
 // plays its audio with the synced lightshow — all from the SD card.

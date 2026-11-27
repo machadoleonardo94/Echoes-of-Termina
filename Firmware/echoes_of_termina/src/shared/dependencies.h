@@ -42,11 +42,11 @@
 #include "pinout.h"
 
 //* ---------------------- Libraries --------------------------
-//* WiFi
+//* WiFi. No WiFiManager: services/net_manager.h owns the radio (AP from boot, polled
+//* station attempt) — see docs/gesture-map-v3.md §8.1 package 3.
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
-#include <WiFiManager.h>
 //* mDNS (so the portal is reachable at http://echoes.local)
 #include <ESPmDNS.h>
 //* Watchdog
@@ -114,11 +114,17 @@
 // Diagnostics for the boot-time heap corruption (temporary)
 #include "services/heap_probe.h"
 // The cue vocabulary (kinds + the two entry points) on its own, BEFORE the services
-// that request a state cue: the WiFiManager portal callback lives in wifi_settings.h
-// and mode_manager.h announces the Bluetooth state right after a2dp_sink.start(), and
-// both of them are compiled before audio_cues.h can be. See audio_cues_api.h.
+// that request a state cue: net_manager.h announces the AP and the association, and
+// mode_manager.h announces the Bluetooth state right after a2dp_sink.start(), both
+// compiled before audio_cues.h can be. See audio_cues_api.h.
 #include "services/audio_cues_api.h"
-#include "services/wifi_settings.h"
+// The network's declarations, before everything that brings the radio back:
+// power_saving.h (wake) and controls.h (4 s) call net_restore(), and the
+// implementation can only live after the portal it starts. See net_api.h.
+#include "services/net_api.h"
+// The console's one request into mode_manager.h, which is compiled after the portal
+// (the mode enum cannot be forward-declared). See mode_api.h.
+#include "services/mode_api.h"
 #include "services/led_scripts.h"
 // LED strip configuration (runtime count + brightness ceiling). Must precede
 // lightshow.h, which walks the strip with the configured count.
@@ -146,6 +152,10 @@
 // Standby monitor. After buttons.h so a light-sleep wake can re-arm the button
 // state machine, and before controls.h, which consumes its wake guard.
 #include "services/power_saving.h"
+// The network implementation. After the portal (it starts it) and after
+// power_saving.h (whose wake path calls net_restore), and before controls.h, which
+// calls net_restore from the 4 s gesture. Declarations live in net_api.h.
+#include "services/net_manager.h"
 // Telemetry implementation. After power_saving.h (which phase 3 will instrument)
 // and after wifi_portal.h / lightshow.h, whose audio and show state it reads to
 // decide whether a flush is safe.
@@ -157,8 +167,8 @@
 #include "services/controls.h"
 #include "services/readings.h"
 // Power stress test implementation. After readings.h (ADC), controls.h (the button
-// handler it re-arms) and telemetry.h (the STRESS event), and after wifi_portal.h
-// (wifi_disable_for_show / wifi_enable / audio_stop_all). Compiles to stubs unless
+// handler it re-arms), telemetry.h (the STRESS event) and net_manager.h
+// (net_restore / wifi_disable_for_show / audio_stop_all). Compiles to stubs unless
 // -DSTRESS_TEST=1.
 #include "services/stress_test.h"
 

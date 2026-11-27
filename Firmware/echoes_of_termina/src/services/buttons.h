@@ -184,8 +184,18 @@ static const char *button_event_name(ButtonEvent event)
 
 static void button_emit(ButtonId id, ButtonEvent event, uint16_t held_ms)
 {
+#if BUTTON_TRACE
     LOG("[BTN] %s %s (%u ms)\n", button_id_name(id),
-                  button_event_name(event), (unsigned)held_ms);
+        button_event_name(event), (unsigned)held_ms);
+#else
+    // REPEAT is still emitted — it is the tick that proves a long hold is alive —
+    // but it has no consumer in the wall map and it fires every 150 ms, which put
+    // ~27 lines into the port for one 4 s gesture on the bench (2026-11-27 13:58)
+    // and buried the events that matter. Diagnostic builds keep it.
+    if (event != BTN_EV_REPEAT)
+        LOG("[BTN] %s %s (%u ms)\n", button_id_name(id),
+            button_event_name(event), (unsigned)held_ms);
+#endif
     if (button_handler != nullptr)
         button_handler(id, event, held_ms);
 }

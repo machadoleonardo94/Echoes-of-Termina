@@ -760,7 +760,7 @@ static void stress_run()
         {
             LOG("%s\n", "[STRESS] aborted in the unplug window");
             buttons_begin(on_button_event);
-            wifi_enable();
+            net_restore(); // the run took the radio down (services/net_api.h)
             return;
         }
         delay(100);
@@ -830,7 +830,7 @@ static void stress_run()
 
     // The PROG press that ended an aborted run must not be replayed as a gesture.
     buttons_begin(on_button_event);
-    wifi_enable();
+    net_restore(); // the run took the radio down (services/net_api.h)
 }
 
 void stress_test_loop()

@@ -97,6 +97,18 @@
 // DMA fault can never hold up a mode transition or the boot.
 #define CUE_WIRE_MAX_MS 2000
 
+// Silence pushed after WE install the peripheral, before the first tone.
+//
+// In WiFi mode nothing keeps I2S running between cues: the driver is installed for
+// the length of the cue and removed after it. The MAX98357A derives everything from
+// those clocks, and it does not pass audio the instant they appear — it needs a few
+// tens of milliseconds to come out of its own shutdown/ramp. A 45 ms blip that starts
+// on the first period therefore loses most of itself to the amplifier waking up.
+// Bluetooth mode does not need this: the A2DP sink installed the driver at boot and
+// its clocks never stop (bench report 2026-11-27: cues audible in Bluetooth, silent
+// in WiFi).
+#define CUE_WIRE_LEAD_MS 60
+
 struct CuePattern
 {
     const char *name;
@@ -132,6 +144,11 @@ static const CuePattern cue_patterns[CUE_KIND_COUNT] = {
     {"wifi-ok", 3, {{659, 70}, {880, 70}, {1319, 130}, {0, 0}}},
     // Falling, ending low and long: no network. The mirror image of wifi-ok.
     {"wifi-fail", 3, {{523, 80}, {415, 80}, {330, 200}, {0, 0}}},
+    // Low, slow, ending at the bottom of the range: "the cell is nearly empty".
+    // Deliberately slower and much lower than deny (440/330 at 60/90 ms), so a
+    // shutdown is never mistaken for a refused gesture — and a shutdown is exactly
+    // what follows it.
+    {"low-battery", 3, {{330, 140}, {262, 140}, {196, 260}, {0, 0}}},
     {"tick", 1, {{0, 25}, {0, 0}, {0, 0}, {0, 0}}}, // pitch computed per call
 };
 
@@ -427,6 +444,10 @@ static bool cue_wire_free()
 // the sink's driver is borrowed, never owned, and must not be uninstalled.
 static bool cue_wire_owned = false;
 
+// Bytes accepted by i2s_write for the cue being played now. Logged with the cue: a
+// non-zero count with no sound is an amplifier/level problem, zero is a driver one.
+static uint32_t cue_wire_bytes = 0;
+
 // Returns the sample rate to render at, or 0 when there is no usable wire.
 static uint32_t cue_wire_open()
 {
@@ -522,7 +543,21 @@ static bool cue_wire_write_chunk(CueVoice &v, TickType_t wait)
     }
     size_t written = 0;
     i2s_write(I2S_NUM_0, buf, sizeof(buf), &written, wait);
+    cue_wire_bytes += written;
     return written == sizeof(buf);
+}
+
+// Silence before the first tone when we own the peripheral — see CUE_WIRE_LEAD_MS.
+static void cue_wire_lead_in()
+{
+    static int16_t silence[CUE_WIRE_CHUNK * 2];
+    memset(silence, 0, sizeof(silence));
+    const uint32_t frames = (uint32_t)CUE_WIRE_RATE * CUE_WIRE_LEAD_MS / 1000UL;
+    for (uint32_t done = 0; done < frames; done += CUE_WIRE_CHUNK)
+    {
+        size_t written = 0;
+        i2s_write(I2S_NUM_0, silence, sizeof(silence), &written, portMAX_DELAY);
+    }
 }
 
 // Plays a cue to completion, here and now.
@@ -549,6 +584,12 @@ bool cue_play_now(CueKind kind)
         return false;
     }
 
+    // Only when this cue installed the peripheral: in Bluetooth the clocks never
+    // stopped, so there is nothing to wake up.
+    if (active_mode != MODE_BLUETOOTH)
+        cue_wire_lead_in();
+
+    cue_wire_bytes = 0;
     cue_voice_start(cue_wire_voice, (uint8_t)kind, 0, rate);
 
     uint32_t deadline = millis() + CUE_WIRE_MAX_MS;
@@ -564,7 +605,8 @@ bool cue_play_now(CueKind kind)
     }
 
     cue_wire_close(true);
-    LOG("[CUE] %s (%u Hz on the wire)\n", name, (unsigned)rate);
+    LOG("[CUE] %s (%u Hz, %u frames on the wire)\n", name,
+        (unsigned)rate, (unsigned)(cue_wire_bytes / 4)); // 4 bytes per stereo 16-bit frame
     return true;
 }
 

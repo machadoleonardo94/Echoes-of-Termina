@@ -70,6 +70,12 @@ static bool ctrl_very_long_seen = false;
 // closes that gap.
 static bool ctrl_lights_off_pending = false;
 
+// Standby grace (docs/gesture-map-v3.md §7): 0 = not counting down. A new raw press
+// cancels; the press that made the 4 s gesture does not (it is already on the line).
+#define CTRL_STANDBY_GRACE_MS 3000UL
+static uint32_t ctrl_standby_at_ms = 0;
+static uint8_t ctrl_standby_mask = 0; // raw press mask as of the previous pass
+
 static const uint32_t CTRL_BLUE = 0x0000FF;   // majora.Color() packs NEO_RGB; see ctrl_lights()
 static const uint32_t CTRL_WHITE = 0xFFFFFF;
 static const uint32_t CTRL_RED = 0xFF0000;
@@ -131,12 +137,28 @@ static bool ctrl_may_run(const char *what)
 #endif
 }
 
+// A synchronous cue needs the I2S wire, and a PAUSED player still holds it: the
+// driver stays installed even while it produces no samples. Attempting the wire
+// anyway makes the audio library log `E I2S: register I2S object to platform
+// failed` and the cue is skipped (bench, 2026-11-27 14:11:58, right after a
+// hold-pause). So anything loaded means the mixer, not the wire.
+//
+// In WiFi mode "the mixer" is nothing at all — the stream mixer is off — so a queued
+// cue there is dropped by design; the strip answers instead (§4.5).
+static void ctrl_cue(CueKind kind)
+{
+    if (audio_has_track() || is_lightshow_playing())
+        cue_play(kind);
+    else if (!cue_play_now(kind))
+        cue_play(kind);
+}
+
 // One red blink + the falling buzz (docs/gesture-map-v3.md §4.5).
 static void ctrl_deny(const char *why)
 {
     LOG("[CTRL] denied: %s\n", why);
     ui_flash(1, CTRL_RED);
-    cue_play(CUE_DENY);
+    ctrl_cue(CUE_DENY); // through the same chooser: WiFi idle has no queued sink
 }
 
 // ---------------------------------------------------------------------------
@@ -363,11 +385,9 @@ static void ctrl_switch_mode()
     //
     // cue_play_now() is the synchronous variant because everything after it blocks
     // or reboots, so the pump in loop() never gets a chance to render the arpeggio.
-    // It plays on the I2S wire in both modes (in WiFi mode it borrows the peripheral
-    // for ~200 ms) and declines when a stream owns it — in which case the arpeggio
-    // goes through the mixer instead, with ~260 ms of slack to play out.
-    if (!cue_play_now(CUE_MODE))
-        cue_play(CUE_MODE);
+    // ctrl_cue() keeps it on the wire when the wire is free and on the mixer when a
+    // player holds it. Blocks ~200 ms either way.
+    ctrl_cue(CUE_MODE);
     delay(260);
     ui_flash_blocking(3, CTRL_WHITE);
     switch_mode(active_mode == MODE_BLUETOOTH ? MODE_WIFI : MODE_BLUETOOTH);
@@ -389,8 +409,7 @@ static void ctrl_power_off()
     if (led_off_override_active())
         set_led_off_override(false);
 
-    if (!cue_play_now(CUE_CONFIRM))
-        cue_play(CUE_CONFIRM);
+    ctrl_cue(CUE_CONFIRM); // the mixer when a player is loaded, the wire when it is not
 
     // Red fade, ~0.5 s. Blocking on purpose: nothing else is going to run.
     for (int16_t s = 32; s >= 0; s--)
@@ -408,13 +427,48 @@ static void ctrl_power_off()
 }
 
 // ---------------------------------------------------------------------------
-// The 4 s gesture — network / standby
+// The 4 s gesture — network / standby (docs/gesture-map-v3.md §6.4)
 // ---------------------------------------------------------------------------
 //
-// The table in docs/gesture-map-v3.md §6.4 is the target. Only two of its rows
-// can be honoured until the net_* state machine (phase 2) and standby (phase 4)
-// exist: Bluetooth's deny, and "bring the radio back", which is what the old 4 s
-// gesture did and what the bench still needs after a standalone show.
+// | state                                   | 4 s does                        |
+// |-----------------------------------------|---------------------------------|
+// | Bluetooth mode                          | deny (A2DP teardown is not built) |
+// | station up, or AP up                    | standby, after a 3 s grace      |
+// | radios down                             | bring the AP back and retry     |
+//
+// The "radios down, no saved slots" row is the same call: net_restore() starts the
+// AP unconditionally and only then arms an attempt, which is the deliberate
+// difference from the original table — a fresh device must be reachable at once,
+// not after a failed association.
+static void ctrl_standby_begin()
+{
+    // An alarm owns the device: it must not be silenced by a gesture meant for
+    // later. A firmware update would be worse, but the N4 has no OTA slot, so
+    // there is nothing to guard against here.
+    if (alarm_is_ringing())
+    {
+        ctrl_deny("standby: the alarm is ringing");
+        return;
+    }
+
+    ctrl_standby_mask = buttons_pressed_mask();
+    ctrl_standby_at_ms = millis() + CTRL_STANDBY_GRACE_MS;
+
+    // Three blinks over the grace: the strip is the countdown, so the user can see
+    // what is about to happen and cancel it.
+    ui_flash(3, CTRL_BLUE);
+    ctrl_cue(CUE_CONFIRM);
+    LOG("%s\n", "[CTRL] standby in 3 s — a new press cancels");
+}
+
+static void ctrl_standby_cancel()
+{
+    ctrl_standby_at_ms = 0;
+    ui_flash(1, CTRL_WHITE);
+    ctrl_cue(CUE_DENY); // falling: "not now"
+    LOG("%s\n", "[CTRL] standby cancelled");
+}
+
 static void ctrl_four_second()
 {
     if (active_mode == MODE_BLUETOOTH)
@@ -425,13 +479,18 @@ static void ctrl_four_second()
         return;
     }
 
-    // TODO(§6.4, phase 3/4): STA up or AP up -> standby; radios down + saved
-    // networks -> bounded reconnect then AP; no slots -> start the AP.
-    LOG("%s\n", "[CTRL] 4 s — restoring the radio (standby lands in phase 4)");
-    if (!cue_play_now(CUE_CONFIRM))
-        cue_play(CUE_CONFIRM);
+    if (net_sta_up() || net_ap_up())
+    {
+        ctrl_standby_begin();
+        return;
+    }
+
+    // Radios down: this is the explicit opener. It brings the AP up and arms the
+    // station attempt; both are polled, so this returns immediately.
+    LOG("%s\n", "[CTRL] 4 s — radios down, bringing the console back");
+    ctrl_cue(CUE_CONFIRM);
     ui_flash_blocking(2, majora.Color(0, 255, 0));
-    wifi_enable();
+    net_restore();
 }
 
 // ---------------------------------------------------------------------------
@@ -479,8 +538,12 @@ void on_button_event(ButtonId id, ButtonEvent event, uint16_t held_ms)
             ctrl_power_off();
             return;
         }
-        LOG("[CTRL] PROG %s ignored (service button; 4 s = power off)\n",
-            button_event_name(event));
+        // REPEAT is the state machine's own tick: logging it put ~27 lines in the
+        // port for a single 4 s PROG hold (bench, 2026-11-27 13:59). One line per
+        // deliberate event is enough to prove the service button is inert.
+        if (event != BTN_EV_REPEAT)
+            LOG("[CTRL] PROG %s ignored (service button; 4 s = power off)\n",
+                button_event_name(event));
         return;
     }
 
@@ -533,6 +596,30 @@ void controls_poll()
     {
         ctrl_lights_off_pending = false;
         set_led_off_override(true);
+    }
+
+    if (ctrl_standby_at_ms == 0)
+        return;
+
+    // Cancel on a NEW raw press, not on the burst events: a CLICK is only emitted
+    // after the 400 ms window, so a press at 2.9 s would otherwise be confirmed
+    // after the board had already slept. The mask is compared against the previous
+    // pass, so the 4 s gesture's own finger (already down at the start) does not
+    // cancel, but lifting and pressing again does.
+    const uint8_t mask = buttons_pressed_mask();
+    if (mask & (uint8_t)~ctrl_standby_mask)
+    {
+        ctrl_standby_cancel();
+        return;
+    }
+    ctrl_standby_mask = mask;
+
+    if ((int32_t)(millis() - ctrl_standby_at_ms) >= 0)
+    {
+        ctrl_standby_at_ms = 0;
+        LOG("%s\n", "[CTRL] standby — audio off, radios off, sleep");
+        audio_stop_all();
+        power_saving_sleep_now(); // radios off, CPU 80 MHz, dark, light sleep
     }
 }
 

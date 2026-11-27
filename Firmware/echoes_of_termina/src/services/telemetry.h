@@ -162,6 +162,17 @@ static int _telem_battery_pct(uint32_t mv)
     return (int)(((mv - 3300) * 100U) / 900U);
 }
 
+// One battery record, now. Shared by the 2-minute poll below and by the off-state
+// monitor in power_saving.h, which wakes hourly with the main loop stopped.
+void telemetry_note_volt()
+{
+    adc_sample_battery();
+    char kv[48];
+    snprintf(kv, sizeof(kv), "mv=%lu,pct=%d",
+             (unsigned long)adcVoltage, _telem_battery_pct(adcVoltage));
+    telemetry_event(TELEM_VOLT, kv);
+}
+
 static void _telem_hhmmss(time_t t, char *out, size_t n)
 {
     if (!log_clock_valid(t))
@@ -849,11 +860,7 @@ void telemetry_poll()
     {
         telem_volt_primed = true;
         telem_last_volt_ms = now_ms;
-        adc_sample_battery();
-        char kv[48];
-        snprintf(kv, sizeof(kv), "mv=%lu,pct=%d",
-                 (unsigned long)adcVoltage, _telem_battery_pct(adcVoltage));
-        telemetry_event(TELEM_VOLT, kv);
+        telemetry_note_volt();
     }
 
     // Hourly memory and thermal state: the board's most common failure mode is
