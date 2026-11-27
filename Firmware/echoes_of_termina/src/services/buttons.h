@@ -231,10 +231,22 @@ void buttons_begin(ButtonHandler handler)
         b.pressed_ms = millis();
         b.from_boot = b.stable;
 
-        LOG("[BTN] %s on GPIO%u, active %s — idle level %s\n",
-                      w.name, (unsigned)w.pin,
-                      (w.active_level == LOW) ? "LOW (press to GND)" : "HIGH (press to 3V3)",
-                      b.stable ? "PRESSED AT BOOT (ignored until release)" : "released");
+        // Once per boot, and again only when a pin is actually down at this call.
+        //
+        // buttons_begin() runs again after EVERY light-sleep wake — every 10 s while
+        // standby holds — so an unconditional line here wrote two banners per cycle,
+        // ~17k lines a day, which is what buried the bench log (2026-11-27 20:03-20:09,
+        // one pair per wake for forty minutes). The setting is not news; a pin that is
+        // down when this runs is, because that is a wake press being adopted.
+        static bool banner_logged = false;
+        if (!banner_logged || b.stable)
+        {
+            banner_logged = true;
+            LOG("[BTN] %s on GPIO%u, active %s — idle level %s\n",
+                          w.name, (unsigned)w.pin,
+                          (w.active_level == LOW) ? "LOW (press to GND)" : "HIGH (press to 3V3)",
+                          b.stable ? "PRESSED AT BOOT (ignored until release)" : "released");
+        }
     }
 }
 

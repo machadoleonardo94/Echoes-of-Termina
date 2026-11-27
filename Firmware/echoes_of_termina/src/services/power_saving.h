@@ -132,8 +132,18 @@ static bool _power_active()
 
 static void _power_cpu(uint32_t mhz)
 {
-    if (getCpuFrequencyMhz() != mhz)
-        setCpuFrequencyMhz(mhz);
+    if (getCpuFrequencyMhz() == mhz)
+        return;
+
+    // Drain the UART BEFORE the divider changes. setCpuFrequencyMhz() re-divides
+    // the UART clock, and whatever is still queued comes out as noise: the bench
+    // log (2026-11-27 20:03 onwards) shows lines cut in half at exactly the two
+    // moments per sleep cycle when the CPU moves 80 <-> 240 MHz —
+    // `[BTN] EXT on GPIO4, activ<garbage>evel released`. It was never memory
+    // corruption, just a baud rate change mid-line.
+    Serial.flush();
+    delay(20);
+    setCpuFrequencyMhz(mhz);
 }
 
 static void _power_clear_strip()
@@ -215,8 +225,13 @@ static void _power_sleep()
 {
     uint32_t idle_s = (millis() - power_idle_since_ms) / 1000UL;
     uint32_t heap_kb = (uint32_t)(ESP.getFreeHeap() / 1024);
-    LOG("[POWER] light sleep (idle %lu s), heap %u KB\n",
-        (unsigned long)idle_s, (unsigned)heap_kb);
+
+    // One line per standby SESSION, not per 10 s sleep cycle. A sleeping board that
+    // re-enters every 10 s wrote this line 6 times a minute, all day; the bench log
+    // from 2026-11-27 20:03 is a column of them.
+    if (!power_sleep_logged)
+        LOG("[POWER] light sleep (idle %lu s), heap %u KB\n",
+            (unsigned long)idle_s, (unsigned)heap_kb);
 
     // Must reach the card before the CPU stops: nothing runs until the wake. One
     // line per standby session, not per 10 s sleep cycle.
@@ -292,9 +307,13 @@ static void _power_sleep()
         alarm_poll(active_mode == MODE_WIFI, true);
     }
 
-    LOG("[POWER] wake cause=%d, time=%ld, heap=%u KB\n",
-        (int)cause, (long)time(nullptr),
-        (unsigned)(ESP.getFreeHeap() / 1024));
+    // A 10 s timer wake is housekeeping, not news: the board goes straight back to
+    // sleep. Logging one line per timer wake was half the flood (6 a minute, all day),
+    // so only a real wake is reported — a touch, or anything unexpected.
+    if (cause != ESP_SLEEP_WAKEUP_TIMER)
+        LOG("[POWER] wake cause=%d, time=%ld, heap=%u KB\n",
+            (int)cause, (long)time(nullptr),
+            (unsigned)(ESP.getFreeHeap() / 1024));
 
     // Record the wake for the file. telemetry_note_wake() re-probes the card
     // first: light sleep is documented as a risk for the SD state on this board.

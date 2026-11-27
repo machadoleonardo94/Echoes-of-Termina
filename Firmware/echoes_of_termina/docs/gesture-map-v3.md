@@ -1139,6 +1139,21 @@ log line that proves it is quoted next to the relevant section.
     "stop". This is the second time a "safer on release" rule has cost the primary
     gesture; the general lesson is that on a single-input device the first 600 ms must
     do something visible or the user assumes the press was missed.
+21. **Serial "gibberish" from the sleep cycle (fixed build 42).** Two unrelated things
+    that read as one symptom.
+    *Corruption*: bytes turned to junk mid-line at exactly the two moments per cycle when
+    the CPU moves 80 ↔ 240 MHz, because `setCpuFrequencyMhz()` re-divides the UART and
+    was called with output still queued (`[BTN] EXT on GPIO4, activ<garbage>evel
+    released`). `_power_cpu()` now flushes and waits 20 ms before changing frequency —
+    the sleep/wake path had no such guard at all, only the power-off path did.
+    *Volume*: a 10 s timer wake logged the button banner twice, the light-sleep line, the
+    wake-cause line and the envelope telemetry line — six lines, ten times a minute, all
+    day, which is what made a forty-minute standby fill a screen. The banner is now once
+    per boot (and again whenever a pin is actually down), the light-sleep line once per
+    session, the wake line only for a real wake, and `LED_ENV_TELEMETRY` defaults off
+    because it is a calibration instrument rather than a status line.
+    The lesson: a sleep loop logs per *event*, never per *cycle*. Any per-cycle line
+    becomes a flood the moment something sleeps more often than it used to.
 
 ---
 

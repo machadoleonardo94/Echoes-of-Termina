@@ -255,11 +255,15 @@ static void led_pcm_analyze(uint16_t window, uint32_t *mean_abs_out, uint32_t *p
 #define LED_ENV_CEIL 0.070f
 #define LED_ENV_GAMMA 0.6f
 
-// Logs the raw short-window level and the resulting bar height once a second. This
-// is what makes the next calibration a measurement rather than a guess. Set to 0
-// once the envelope looks right.
+// Logs the raw short-window level and the resulting bar height every LED_ENV_TELEMETRY_MS
+// (10 s). This is what makes the next calibration a measurement rather than a guess.
+//
+// OFF by default (changed 2026-11-27): it is an instrument, not a status line, and
+// leaving it on wrote one line per 10 s forever — including from every standby timer
+// wake, which is what made the bench log unreadable. Turn it on for a calibration
+// session with -DLED_ENV_TELEMETRY=1 and off again afterwards.
 #ifndef LED_ENV_TELEMETRY
-#define LED_ENV_TELEMETRY 1
+#define LED_ENV_TELEMETRY 0
 #endif
 
 // Time constants, in SECONDS, so the animation behaves identically at 66 fps and
