@@ -181,10 +181,20 @@ The power-off gesture is only valid after boot.
   clears `pause_pending` so a 4 s network/standby attempt does not pause first.
   This replaces the volume ramp's “undo the ramp” rule.
 - **Double = lights.** Cycle `LED_ANIM_NONE → ENVELOPE → FFT → off`. The fourth
-  state is the existing brightness set to 0 with the previous level saved, not
-  a new `anim` enum value; the strip shows 1/2/3 blue blinks and 4 blinks then
-  dark. The next double restores the saved brightness and returns to `NONE`.
-  The portal's `anim=0..2` contract is unchanged.
+  state is a **session-only** brightness override, not a new `anim` enum value
+  and not a persisted setting; the strip shows 1/2/3 blue blinks and 4 blinks
+  then dark. The next double restores the level and returns to `NONE`. The
+  portal's `anim=0..2` contract is unchanged.
+  - **Do not call `set_led_brightness(0)` for this state.** That setter writes
+    `leds/bright` to NVS ([`led_config.h`](../src/services/led_config.h:239)),
+    so a fourth tap would make every later boot come up dark with the console
+    reporting `bright: 0` — on a mask that is already on a wall, with no
+    recovery but the console. Drive `majora.setBrightness(0)` directly and keep
+    the previous level and the override flag in RAM; a power cycle then returns
+    at the saved level, which is the correct default for a wall product.
+  - The override has to be re-applied after any code path that recomputes
+    brightness (`_led_apply()`, `set_led_count()`), and cleared by the next
+    double.
 - **Triple = switch mode.** Persist, acknowledge (3 white flashes + arpeggio),
   reboot. This is the only way out of Bluetooth mode, which has no console.
 - **4 s = network/standby.** See §6.4.
@@ -331,6 +341,12 @@ fresh device lives in, and there would be no button path to standby from AP.
 
 - **5 minutes without user HTTP activity** (background polls do not count) →
   AP/STA radio off, CPU 80 MHz, strip dark.
+  - **One window, 5 minutes.** The current 10-minute extended window once a
+    console page has been served (`POWER_SAVING_RADIO_IDLE_PAGE_MS`,
+    [`power_saving.h`](../src/services/power_saving.h:38)) is removed in v3: a
+    wall mask must not stay awake because a tab was opened once. The console is
+    cheap to bring back (a press restores the AP), so the longer window buys
+    nothing and hides the idle behaviour.
 - **30 minutes** → light sleep, 10 s timer + GPIO wake on TOUCH1.
 - **Wake and open are the same path:** after an idle timeout or standby, any
   press restores the network — AP if no STA, STA if a saved network is
@@ -349,7 +365,7 @@ fresh device lives in, and there would be no button path to standby from AP.
 |---|---|
 | Network card | scan, slot 0/1, save/forget/connect, AP SSID/password, STA/AP IP, RSSI, active slot |
 | Mode card | “Switch to Bluetooth” → save + ack + reboot |
-| Power card | “Power off” with confirmation; existing “Reboot” stays |
+| Power card | “Power off” with confirmation **and** “Reboot”. Neither exists in the `/control` page today — only the endpoint ([`wifi_portal.h`](../src/services/wifi_portal.h:5069), handler at [`:4175`](../src/services/wifi_portal.h:4175)) — so both buttons are new, not a rewire. |
 | Status | show AP IP when in AP, STA IP when connected, and a clear “offline” state |
 | Login | **not in this version**; note the risk on the page |
 
@@ -493,6 +509,74 @@ Rules:
 7. Boot reads no buttons before 2 s; the latch is driven first.
 8. Alarm and standby precedence stay above the gesture map.
 
+### 8.4 Pre-implementation audit (2026-11-27)
+
+The map was checked line by line against the tree before any code changed. The
+verdict on the status line is correct — **none of §8.1 is implemented**:
+`BTN_BOOT_GUARD_MS`, `buttons_pressed_mask()`, `STANDBY_GRACE_MS`,
+`net_begin`/`net_restore`/`net_poll` and `pause_pending` do not exist anywhere,
+WiFiManager is still the only network path, and the two-button map is still
+bound in `controls.h`.
+
+What the audit added to the plan — each of these is work the map promised but
+the code has nowhere, so none of them is a rename:
+
+| # | the map says | the tree has | what it costs |
+|---|---|---|---|
+| 1 | click = “next radio favourite”, N blinks (§4.1, §4.5) | favourites load/save only; **no advance-to-next action**, and `_radio_open()` connects inline | a new action, queued through the existing `radio_pending` mechanism so the handler stays non-blocking |
+| 2 | click from idle plays “the last source (persisted)” (§4.3) | `radio_url` is RAM-only; `ctrl_play_from_idle()` always picks a **random** show | a new NVS key for the last source, and `ctrl_play_from_idle()` branches on it |
+| 3 | hold = pause, idempotent (§4.3) | `audio_toggle_pause()` and `_radio_toggle_pause()` only toggle; resume is refused while WiFi is up ([`wifi_portal.h`](../src/services/wifi_portal.h:5235)) | pause-only wrappers for the SD player and the radio, plus removing the guard |
+| 4 | §6.1 “polled STA state machine” | `wifi_enable()` blocks up to 10 s (40 × 250 ms) | package 3 is a rewrite of the connect path, not a rename of `wifi_enable()` |
+| 5 | §6.6 “existing **Reboot** stays” | `/control` has no Reboot and no Power-off button; only the endpoints | both buttons are new |
+| 6 | PROG 4 s powers off (§4.2) | nothing drives `latch` low; boot only drives it high | new code, plus a bench check: with USB attached the 5 V rail may bypass the PMOS latch, in which case “power off” only works on battery |
+| 7 | §5 keeps the AP up when no network is found | `setup_wifi_mode()` falls back to **Bluetooth** | the fallback goes away, and with it a documented boot behaviour |
+| 8 | lights off = brightness 0, saved level (§4.3) | `set_led_brightness()` persists to NVS | amended in §4.3 above: session-only override |
+
+Decisions taken with the owner on 2026-11-27, now part of the map:
+
+- **Lights-off is session-only.** `leds/bright` in NVS is never written by the
+  gesture; a power cycle returns at the saved level. (§4.3)
+- **One idle window: 5 minutes.** The 10-minute “page seen” window is removed.
+  (§6.5)
+- **Phase 1 lands first, on today's network stack**, and is bench-tested before
+  the AP/`net_*` rewrite starts — so the wall gestures can be judged on the
+  device while the portal still behaves as it does today.
+- The WIP console/telemetry/release tree was committed as `f0d2aba` before v3
+  work began, so the v3 diffs are reviewable on their own.
+
+Anchors in §11 were re-checked against the tree in the same pass: `main.cpp:72`
+was wrong (the latch is `main.cpp:25`, `buttons_begin()` `main.cpp:33`) and the
+drift list was missing the volume commentary in `buttons.h` / `controls.h`.
+
+### 8.5 Phase 1 bench pass (build 22)
+
+What landed: the input layer (§3), the gesture map (§4) except the 4 s state
+machine, pause-on-release, the fourth lights state, PROG 4 s power-off, and the
+portal-side transport commands. The 4 s gesture still does the old "bring the
+radio back" until phase 4.
+
+Flash (UART only): `pio run -e echoes-v1-n4 -t upload --upload-port COM7`.
+Confirm build 22 on the console (`/api/info`, `"build":22`) — if it still says
+21, the flash did not take.
+
+| # | do | expect |
+|---|---|---|
+| 1 | hold TOUCH1 through power-on, keep the finger down until it lets go | `[BTN] EXT ... PRESSED AT BOOT (ignored until release)`, `guard released at 2000 ms — ... adopted`, then `release after boot press ... ignored`. **No pause, no blink.** |
+| 2 | touch at ~1.5 s during boot and hold 6 s | same adoption: no `hold`, no pause at the module's 5 s release |
+| 3 | click while a show plays | `[CTRL] next track`, 1 blue blink, `CUE_NEXT` |
+| 4 | pause, then click | `[CTRL] resumed (SD player)` **with WiFi still up** — no `Resume blocked` line |
+| 5 | click on a playing radio | `[CTRL] radio favourite N queued`, N blue blinks, `CUE_CONFIRM` |
+| 6 | idle click → show, then let the radio play once, then idle click again | second idle click logs `[CTRL] last source was the radio` path: it restarts the favourite, not a random show |
+| 7 | hold 1 s, release | `[CTRL] paused (SD player)`, 2 white blinks, `CUE_PAUSE` |
+| 8 | hold 1 s on an already-paused source, release | silent: no blink, no `paused` line |
+| 9 | hold 4.2 s (until the module releases) | `4 s` branch only (`restoring the radio` in WiFi, `denied` in Bluetooth); the release must **not** print `paused` |
+| 10 | double ×4 | envelope (2 blinks) → fft (3) → off (4 blinks then dark) → on (1 blink, `none`). `/api/status` `bright` unchanged at the saved level; reboot comes back lit |
+| 11 | PROG 4 s | red fade, then silent. On USB the board may stay powered in deep sleep — check the rail on battery |
+| 12 | any hold | no volume change anywhere: no `[CTRL] volume` line except the boot one |
+
+`-DBUTTON_TRACE=1` local env for the raw-edge pass: `guard released`, the
+adopted press, REPEAT still emitted and ignored, PROG clicks logged as ignored.
+
 ---
 
 ## 9. Test matrix
@@ -559,7 +643,7 @@ Current anchors (pre-v3):
 
 | item | location |
 |---|---|
-| latch + `buttons_begin()` | [`main.cpp`](../src/main.cpp:72) |
+| latch drive + `buttons_begin()` | [`main.cpp`](../src/main.cpp:25) (latch), [`:33`](../src/main.cpp:33) (buttons) |
 | gesture constants and wiring | [`buttons.h`](../src/services/buttons.h:86) |
 | `from_boot` / poll | [`buttons.h`](../src/services/buttons.h:172) |
 | current two-button map | [`controls.h`](../src/services/controls.h:419) |
@@ -585,3 +669,14 @@ Known drift to fix while implementing:
   keeps it up for ≤56 LEDs and enough heap.
 - `power-saving.md` describes the WiFiManager portal and the old button wake;
   it needs the AP console and 2 s guard notes.
+- **The volume map is documented in more places than the table.** Checked
+  against the tree on 2026-11-27, these all describe the ramp and must go with
+  it: [`buttons.h`](../src/services/buttons.h:33) (the ladder walkthrough calls
+  REPEAT “what a volume ramp runs on”) and [`:88`](../src/services/buttons.h:88)
+  (“press-and-hold starts here (volume ramps)”);
+  [`controls.h`](../src/services/controls.h:18) (the file header table) and
+  [`:527`](../src/services/controls.h:527) (the `[CTRL] map:` lines printed at
+  boot); `two-button-ui.md` §9 and `button-operating-summary.md` §4.
+- **Default mode is still Bluetooth.** `mode_manager.h:48` defaults
+  `load_mode()` to `MODE_BLUETOOTH` when there is no key; §5 makes first boot
+  WiFi, so the default changes with the map, not with the docs.
