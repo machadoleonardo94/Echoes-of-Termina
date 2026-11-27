@@ -5663,6 +5663,15 @@ void wifi_enable()
     delay(100);
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);
+#if defined(ECHOES_WIFI_TX_DBM) && (ECHOES_WIFI_TX_DBM > 0)
+    // The same cap setup_WIFI() applies, and for the same reason: association is the
+    // sustained-current part of bringing the radio up. Leaving it out of THIS path is
+    // what the 2026-11-27 13:15 wake showed — a cold radio start at full power on a
+    // 4.18 V rail, a POWERON_RESET, and a reboot instead of a wake. Boot caps it; the
+    // wake path did not, so the two "start the radio" paths disagreed.
+    WiFi.setTxPower((wifi_power_t)(ECHOES_WIFI_TX_DBM * 4));
+    LOG("[WIFI] TX power capped at %d dBm until connected\n", (int)ECHOES_WIFI_TX_DBM);
+#endif
     WiFi.begin(ssid, pass);
 
     int tries = 0;
@@ -5674,6 +5683,10 @@ void wifi_enable()
 
     if (WiFi.status() == WL_CONNECTED)
     {
+#if defined(ECHOES_WIFI_TX_DBM) && (ECHOES_WIFI_TX_DBM > 0)
+        // Association is over: full power again, exactly as setup_WIFI() does.
+        WiFi.setTxPower(WIFI_POWER_19_5dBm);
+#endif
         LOG("[WIFI] Reconnected: %s\n", WiFi.localIP().toString().c_str());
         if (!portal_running)
             start_wifi_portal();   // re-registers routes, mDNS, FTP (and starts NTP)

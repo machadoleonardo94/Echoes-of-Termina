@@ -165,11 +165,25 @@ need `BTN_VERY_LONG_MS` retuned; keep it in one place.
 
 | event | action |
 |---|---|
-| 4 s | power off: acknowledge, red fade, drive `latch` LOW |
+| 4 s | power off: acknowledge, red fade, `latch` LOW, then light sleep and wait for a touch |
 | click / double / triple / hold / repeat | logged and ignored by `controls.h`; still visible in `BUTTON_TRACE` |
 
 PROG is the boot-strap pin: holding it during reset enters the ROM loader.
 The power-off gesture is only valid after boot.
+
+**The off state (settled 2026-11-27).** Latch off plus **light sleep**, not deep
+sleep, and no timer:
+
+- **On battery** the rail collapses as the gate drops, so the firmware stops
+  there and the device is off. The load is gone, which lets the TP4056 reach its
+  end-of-charge state instead of trickling into a running board.
+- **On USB** the 5 V path keeps the rail up, so the board survives in light sleep
+  with the gate low. A touch on `TOUCH1` wakes it, the gate is re-asserted and the
+  board restarts. Deep sleep cannot do this — it has no way back without
+  unplugging — which is why it was replaced.
+- Only `TOUCH1` is a wake source. PROG is still held when the gesture fires, so a
+  low-level wake on it would trigger immediately.
+- No timer wake: "off" must not come back on its own.
 
 ### 4.3 Semantics
 
@@ -548,34 +562,37 @@ Anchors in §11 were re-checked against the tree in the same pass: `main.cpp:72`
 was wrong (the latch is `main.cpp:25`, `buttons_begin()` `main.cpp:33`) and the
 drift list was missing the volume commentary in `buttons.h` / `controls.h`.
 
-### 8.5 Phase 1 bench pass (build 22)
+### 8.5 Phase 1 bench pass (build 23)
 
 What landed: the input layer (§3), the gesture map (§4) except the 4 s state
-machine, pause-on-release, the fourth lights state, PROG 4 s power-off, and the
-portal-side transport commands. The 4 s gesture still does the old "bring the
-radio back" until phase 4.
+machine, pause-on-release, the fourth lights state, PROG 4 s power-off with the
+light-sleep off state (§4.2), the TX cap on the wake path, and the portal-side
+transport commands. The 4 s gesture still does the old "bring the radio back"
+until phase 4.
 
 Flash (UART only): `pio run -e echoes-v1-n4 -t upload --upload-port COM7`.
-Confirm build 22 on the console (`/api/info`, `"build":22`) — if it still says
-21, the flash did not take.
+Confirm build 23 on the console (`/api/info`, `"build":23`) — 22 was the map
+without the power fixes, so the number is the only way to tell them apart.
 
 | # | do | expect |
 |---|---|---|
-| 1 | hold TOUCH1 through power-on, keep the finger down until it lets go | `[BTN] EXT ... PRESSED AT BOOT (ignored until release)`, `guard released at 2000 ms — ... adopted`, then `release after boot press ... ignored`. **No pause, no blink.** |
+| 1 | hold TOUCH1 through power-on, keep the finger down until it lets go | `[BTN] EXT ... PRESSED AT BOOT (ignored until release)`, `first poll at N ms (guard 2000 ms) — ...` (the boundary is the end of setup, ~3.7 s on the bench), then `release after boot press ... ignored`. **No pause, no blink.** |
 | 2 | touch at ~1.5 s during boot and hold 6 s | same adoption: no `hold`, no pause at the module's 5 s release |
 | 3 | click while a show plays | `[CTRL] next track`, 1 blue blink, `CUE_NEXT` |
 | 4 | pause, then click | `[CTRL] resumed (SD player)` **with WiFi still up** — no `Resume blocked` line |
 | 5 | click on a playing radio | `[CTRL] radio favourite N queued`, N blue blinks, `CUE_CONFIRM` |
-| 6 | idle click → show, then let the radio play once, then idle click again | second idle click logs `[CTRL] last source was the radio` path: it restarts the favourite, not a random show |
+| 6 | idle click → show, then let the radio play once, then idle click again | second idle click leaves `last source: radio` in play: it logs `idle click — restarting the radio (favourite N)`, not a random show |
 | 7 | hold 1 s, release | `[CTRL] paused (SD player)`, 2 white blinks, `CUE_PAUSE` |
 | 8 | hold 1 s on an already-paused source, release | silent: no blink, no `paused` line |
 | 9 | hold 4.2 s (until the module releases) | `4 s` branch only (`restoring the radio` in WiFi, `denied` in Bluetooth); the release must **not** print `paused` |
 | 10 | double ×4 | envelope (2 blinks) → fft (3) → off (4 blinks then dark) → on (1 blink, `none`). `/api/status` `bright` unchanged at the saved level; reboot comes back lit |
-| 11 | PROG 4 s | red fade, then silent. On USB the board may stay powered in deep sleep — check the rail on battery |
-| 12 | any hold | no volume change anywhere: no `[CTRL] volume` line except the boot one |
+| 11 | PROG 4 s on battery | red fade → `power off — latch LOW, touch to wake if USB stays` → power gone. Touch: nothing (no rail). Reconnect USB: normal boot. The TP4056 should report end of charge without a load |
+| 12 | PROG 4 s on USB | same fade and log, then `touch while off — latch re-asserted, restarting` on a touch, and a clean boot. No `rst:0x1` |
+| 13 | let it idle 30 min, then touch to wake | `[WIFI] TX power capped at 11 dBm until connected` → `[WIFI] Reconnected: …` → full power restored. **A `rst:0x1 (POWERON_RESET)` here is the bug of §10.11, not a pass** |
+| 14 | any hold | no volume change anywhere: no `[CTRL] volume` line except the boot one |
 
-`-DBUTTON_TRACE=1` local env for the raw-edge pass: `guard released`, the
-adopted press, REPEAT still emitted and ignored, PROG clicks logged as ignored.
+`-DBUTTON_TRACE=1` local env for the raw-edge pass: `first poll`, the adopted
+press, REPEAT still emitted and ignored, PROG clicks logged as ignored.
 
 ---
 
@@ -626,7 +643,21 @@ adopted press, REPEAT still emitted and ignored, PROG clicks logged as ignored.
 9. **400 ms click window** now applies to every user click (the only button).
    Acceptable for next/resume; tunable later if it feels slow.
 10. **PROG 4 s power-off** is a service gesture on the boot-strap pin; holding
-    it during reset still enters the ROM loader.
+    it during reset still enters the ROM loader. The off state is light sleep
+    with the latch low (§4.2): on USB a touch brings it back, on battery the rail
+    is gone. The one thing it cannot survive is a USB-only board whose touch
+    module stops driving the pin — there is no console and no timer in that
+    state, so `TOUCH1` is the single way out. Worth a deliberate bench test.
+11. **The wake path used to brown out.** Bench log, 2026-11-27 13:15: a 30-minute
+    light-sleep wake restored the radio and the board took a `POWERON_RESET`
+    (`boot:0x7` download, then `0x1f`) — i.e. the rail dropped far enough to
+    reset the chip, at 4.18 V, at the moment the radio started. The boot path
+    caps TX at `ECHOES_WIFI_TX_DBM` (11 dBm) for association; `wifi_enable()`,
+    the wake path, did not. It now applies the same cap and restores 19.5 dBm on
+    connect. **Not confirmed as the root cause** — the build that produced that
+    log also contains a 1200 ms "soft-start" / rail-check streak that is not in
+    this tree, so the two need reconciling before the next flash. Verify by
+    waking from idle and watching for `rst:0x1` vs a clean `[WIFI] Reconnected`.
 11. **N4 heap is unmeasured.** AP+STA+console may not fit without PSRAM;
     measure the nine points in §6.8 and take the AP-only fallback if the idle
     console falls below `WIFI_MIN_HEAP_KB`. The bench image also has

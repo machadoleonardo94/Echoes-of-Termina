@@ -237,6 +237,12 @@ void buttons_poll()
     // at the boundary, and a pin that is down there is adopted as a boot press
     // and swallowed until release.
     //
+    // The boundary is the FIRST POLL, not literally 2000 ms: setup() does not
+    // poll, so on the bench the first pass lands at the end of setup (~3.7 s with
+    // an SD mount). A press that starts after the guard but before that first poll
+    // is therefore adopted too, which is the safe direction — the alternative is
+    // measuring it from `pressed_ms` and fabricating a hold.
+    //
     // Both halves are load-bearing. Skipping the guard lets the press that
     // powered the board be measured from the first poll. Skipping the adoption
     // does the same for a press that started *during* the window: HOLD would
@@ -262,8 +268,8 @@ void buttons_poll()
             b.hold_reported = false;
             b.very_long_reported = false;
 
-            LOG("[BTN] %s guard released at %u ms — level is %s\n",
-                w.name, (unsigned)now,
+            LOG("[BTN] %s first poll at %u ms (guard %u ms) — level is %s\n",
+                w.name, (unsigned)now, (unsigned)BTN_BOOT_GUARD_MS,
                 down ? "PRESSED (adopted as a boot press, ignored until release)" : "released");
         }
         return; // the next pass starts the state machine on a settled level

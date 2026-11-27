@@ -298,34 +298,73 @@ void power_saving_begin()
 // ---------------------------------------------------------------------------
 //
 // The board is held on by a PMOS latch, so driving its gate LOW removes power.
-// There is deliberately no wake source: this is terminal until the board is
-// powered again (battery reconnected, or USB removed and re-inserted). The RTC
-// domain keeps the pad driven through the reset boundary, so the gate cannot
-// float high again on the way down.
+// What happens next depends on how the board is powered, and the design covers
+// both cases with one state:
 //
-// Caveat, to verify on the bench: with USB attached, the 5 V rail feeds the board
-// independently of the latch, so this only actually cuts power on battery. Deep
-// sleep is the USB case's behaviour — CPU stopped, audio gone, silent until it is
-// unplugged — which is the closest honest equivalent.
+//   battery only  the rail collapses as the gate drops, so the chip dies here and
+//                 nothing below runs. The load is gone, which is what lets the
+//                 TP4056 reach its end-of-charge state. The device is off.
+//   USB attached  the 5 V path keeps the rail up, so the board survives in LIGHT
+//                 SLEEP with the gate low — the "off" state. A touch wakes it,
+//                 the gate is re-asserted and the board restarts. Nothing else
+//                 brings it back: the radio is off and there is no timer.
+//
+// Light sleep rather than deep sleep is the whole point: deep sleep has no way to
+// re-assert the latch, so with USB plugged the device would be unrecoverable
+// without unplugging it. A timer is deliberately NOT armed — "off" must not wake
+// on its own.
+//
+// EXT only as a wake source. PROG is the button still being held when this runs,
+// and a low-level wake on it would fire immediately.
 //
 // The telemetry record goes out as SLEEP with reason=power_off: it is the same
 // event to the log reader (the board going down) with a different cause.
 void power_saving_power_off()
 {
-    LOG("%s\n", "[POWER] power off — latch LOW, no wake source");
+    LOG("%s\n", "[POWER] power off — latch LOW, touch to wake if USB stays");
     telemetry_event(TELEM_SLEEP, "reason=power_off");
     telemetry_flush_now();
 
+    // Nothing keeps running behind a low latch: a decoder left mid-stream would
+    // hold the I2S DMA and keep drawing on USB, and an associated radio in light
+    // sleep defeats the point of the state.
+    audio_stop_all();
+    wifi_disable_for_show();
+    _power_cpu(80);
     _power_clear_strip();
+
     // Drive the gate low FIRST and only then hold it: rtc_gpio_hold_en() freezes
     // the pad at the level it has when the hold is armed, so arming it before the
     // write would freeze the gate high — the board would stay powered.
     digitalWrite(latch, LOW);
-    delay(50); // let the gate settle before the CPU stops
+    delay(50); // let the gate settle
     rtc_gpio_hold_en((gpio_num_t)latch);
 
+    gpio_wakeup_enable((gpio_num_t)button, GPIO_INTR_HIGH_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
+
+    esp_light_sleep_start();
+    // On battery the rail is already gone and this is never reached.
+
+    // USB case: a touch woke us. The latch goes back up before anything else, or
+    // the board drops again the moment it stops drawing.
+    rtc_gpio_hold_dis((gpio_num_t)latch);
+    digitalWrite(latch, HIGH);
+    delay(50);
+    rtc_gpio_hold_en((gpio_num_t)latch); // survive the restart below, like switch_mode()
+
+    gpio_wakeup_disable((gpio_num_t)button);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
-    esp_deep_sleep_start(); // does not return
+    // GPIO wake routed the pad through the RTC IO mux, and the RTC domain survives
+    // a CPU reset — so hand the pin back to the digital domain before restarting,
+    // or the next boot's buttons_begin() would configure a pad the RTC still owns.
+    // Same reason _power_sleep() does this.
+    rtc_gpio_deinit((gpio_num_t)button);
+
+    // Restart rather than resume: the radio, the decoder and the player were all
+    // torn down for the off state, and the boot sequence is the honest way back.
+    LOG("%s\n", "[POWER] touch while off — latch re-asserted, restarting");
+    ESP.restart();
 }
 
 // A user action — a POST, opening a file, loading the page. Counts as activity
