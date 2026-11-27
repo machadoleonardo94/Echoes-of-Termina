@@ -58,11 +58,9 @@ static void ctrl_play_from_idle();
 // Gesture state that spans events
 // ---------------------------------------------------------------------------
 //
-// A hold is only committed on RELEASE, and a 4 s gesture has to cancel it: the
-// pause is a separate decision from the press, because the same press may still
-// turn into something else while the finger is down.
-static bool ctrl_pause_pending = false; // HOLD seen; pause when the finger lifts
-static bool ctrl_very_long_seen = false;
+// There is none for the hold any more: it acts the moment it is recognised (600 ms).
+// The old design committed the pause on RELEASE so that a hold which went on to 4 s
+// would not pause on its way — see the note at BTN_EV_HOLD for why that was wrong.
 
 // The lights-off state runs its four confirmation blinks FIRST and switches the
 // strip off afterwards, because setBrightness() scales the ui_feedback overlay
@@ -453,14 +451,21 @@ static void ctrl_standby_begin()
         return;
     }
 
+    // The cue first, the clock second. Arming the 3 s before playing the cue meant the
+    // cue itself ate most of the window: with the Marionette pack the standby line is
+    // 1.96 s, so the deadline had already run 2 s by the time the log line claimed "3 s"
+    // (bench 2026-11-27 19:25:32 gesture, 19:25:34 cue finished, 19:25:36 sleep). The
+    // countdown the user is told about is the countdown they should get.
+    ctrl_cue(CUE_STANDBY);
+
+    // Re-read the mask after the cue: the finger that made the 4 s gesture may have
+    // lifted while it played, so "already down" must mean down *now*.
     ctrl_standby_mask = buttons_pressed_mask();
     ctrl_standby_at_ms = millis() + CTRL_STANDBY_GRACE_MS;
 
     // Three blinks over the grace: the strip is the countdown, so the user can see
-    // what is about to happen and cancel it. Its own cue, not the generic confirm:
-    // "going quiet in 3 s" is a warning, and a voice pack records it as one.
+    // what is about to happen and cancel it.
     ui_flash(3, CTRL_BLUE);
-    ctrl_cue(CUE_STANDBY);
     LOG("%s\n", "[CTRL] standby in 3 s — a new press cancels");
 }
 
@@ -502,18 +507,8 @@ static void ctrl_four_second()
 
 static void ctrl_hold_release()
 {
-    // A 4 s gesture has already cancelled the pause it started with.
-    if (ctrl_very_long_seen)
-    {
-        ctrl_very_long_seen = false;
-        ctrl_pause_pending = false;
-        return;
-    }
-    if (!ctrl_pause_pending)
-        return;
-
-    ctrl_pause_pending = false;
-    ctrl_pause_now();
+    // Nothing to do: the pause already happened at BTN_EV_HOLD. Kept as the named
+    // place for RELEASE so the event table reads complete.
 }
 
 void on_button_event(ButtonId id, ButtonEvent event, uint16_t held_ms)
@@ -565,9 +560,18 @@ void on_button_event(ButtonId id, ButtonEvent event, uint16_t held_ms)
         break;
 
     case BTN_EV_HOLD:
-        // Arm the pause and forget any stale 4 s claim from a previous gesture.
-        ctrl_pause_pending = true;
-        ctrl_very_long_seen = false;
+        // Pause NOW, not on release.
+        //
+        // Release-based pause looked safer — a hold that continued to 4 s would not
+        // pause on its way there — but it makes the one thing a hand actually reaches
+        // for feel broken: at 600 ms nothing happens, so the hand keeps holding, and at
+        // 4 s the network gesture takes the press instead. Bench 2026-11-27 19:01:33:
+        // `EXT hold (600 ms)` produced nothing, `very-long (4005 ms)` then restored the
+        // radio and released the audio path, killing the track. Reported as "could not
+        // stop a song". 600 ms IS the gesture. A 4 s hold now pauses first and still
+        // does its own job on a track that is already stopped, which is coherent: both
+        // mean "stop".
+        ctrl_pause_now();
         break;
 
     case BTN_EV_REPEAT:
@@ -576,9 +580,6 @@ void on_button_event(ButtonId id, ButtonEvent event, uint16_t held_ms)
         break;
 
     case BTN_EV_VERY_LONG:
-        // Claims the gesture: the release must not pause on top of it.
-        ctrl_very_long_seen = true;
-        ctrl_pause_pending = false;
         ctrl_four_second();
         break;
 
