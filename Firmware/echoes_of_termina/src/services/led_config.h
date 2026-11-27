@@ -110,6 +110,18 @@ static uint8_t _led_effective_brightness()
     return (uint8_t)(((uint32_t)ceiling * led_brightness_pct + 50) / 100);
 }
 
+// ---------------------------------------------------------------------------
+// Session-only "lights off" override — the gesture layer's fourth lights state
+// ---------------------------------------------------------------------------
+//
+// Deliberately NOT persisted. The fourth double-tap (docs/gesture-map-v3.md
+// §4.3) switches the strip off, and `leds/bright` must keep meaning "how bright
+// this mask is", not "was it switched off last night": a mask already mounted on
+// a wall has no touch path back to a lit strip if its next boot comes up at 0.
+// So the saved level is left alone and only the value handed to setBrightness()
+// is overridden for this session.
+static bool led_off_override = false;
+
 // Rough worst-case strip current at the given setBrightness value, for the log
 // line and the console. Only a diagnostic: it assumes every LED at full white on
 // all three channels.
@@ -198,13 +210,14 @@ static void _led_apply(uint16_t count)
     majora.updateLength(majora_led_count);
 
     uint8_t ceiling = _led_ceiling_for(majora_led_count);
-    uint8_t eff = _led_effective_brightness();
+    uint8_t eff = led_off_override ? 0 : _led_effective_brightness();
     majora.setBrightness(eff);
 
-    LOG("[LED] count=%u (max %u) ceiling=%u/255 bright=%u%% eff=%u/255 (~%u mA worst case)\n",
+    LOG("[LED] count=%u (max %u) ceiling=%u/255 bright=%u%% eff=%u/255 (~%u mA worst case)%s\n",
         (unsigned)majora_led_count, (unsigned)MAJORA_MAX_LEDS,
         (unsigned)ceiling, (unsigned)led_brightness_pct, (unsigned)eff,
-        (unsigned)_led_estimate_ma(majora_led_count, eff));
+        (unsigned)_led_estimate_ma(majora_led_count, eff),
+        led_off_override ? " [session off]" : "");
 }
 
 // Boot path: read the persisted count and brightness, then apply them. MUST run
@@ -239,7 +252,15 @@ void set_led_count(uint16_t n)
 void set_led_brightness(uint8_t p)
 {
     p = _led_clamp_brightness(p);
-    if (p == led_brightness_pct)
+    // Any deliberate brightness from the console ends the gesture's session-only
+    // "off" state: a user who drags the slider wants light, not to find the strip
+    // still overridden off. This has to force the apply below even when the level
+    // itself did not change, which is exactly the case it will meet (the slider
+    // shows the saved level while the strip is overridden dark).
+    bool was_overridden = led_off_override;
+    if (p > 0)
+        led_off_override = false;
+    if (p == led_brightness_pct && !was_overridden)
         return;
     led_brightness_pct = p;
     save_led_brightness(p);
@@ -267,12 +288,38 @@ uint8_t led_brightness_percent()
 
 uint8_t led_effective_brightness()
 {
-    return _led_effective_brightness();
+    // The value the strip is actually rendering at, so the console's `eff` cannot
+    // disagree with the panel while the session-only override is on.
+    return led_off_override ? 0 : _led_effective_brightness();
 }
 
 uint16_t led_worst_case_ma()
 {
+    if (led_off_override)
+        return 0; // setBrightness(0) scales every channel to zero
     return _led_estimate_ma(majora_led_count, _led_effective_brightness());
+}
+
+// Session-only "lights off" — the gesture layer's fourth lights state
+// (docs/gesture-map-v3.md §4.3). Never touches NVS; see the note at
+// led_off_override above.
+//
+// The OFF direction must be applied by the CALLER only after its confirmation
+// blinks have finished: setBrightness() scales the ui_feedback overlay too, so
+// switching off first would render the four blinks invisible.
+bool led_off_override_active()
+{
+    return led_off_override;
+}
+
+void set_led_off_override(bool on)
+{
+    if (on == led_off_override)
+        return;
+    led_off_override = on;
+    majora.setBrightness(on ? 0 : _led_effective_brightness());
+    LOG("[LED] lights %s (session only; saved brightness %u%%)\n",
+        on ? "off" : "on", (unsigned)led_brightness_pct);
 }
 
 #endif // SERVICE_LED_CONFIG

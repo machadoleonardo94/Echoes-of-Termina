@@ -3,6 +3,15 @@
 
 void setup()
 {
+  //* --- POWER LATCH, FIRST ---
+  //* The board is held on by a PMOS latch whose gate must be re-asserted as soon
+  //* as the digital domain comes back, or the rail drops out from under a reset.
+  //* Deliberately before serial, the strip self-test, the SD mount and any
+  //* firmware apply: everything below can take seconds.
+  rtc_gpio_hold_dis((gpio_num_t)latch); // Release any hold from previous restart
+  pinMode(latch, OUTPUT);
+  digitalWrite(latch, HIGH); // Latch power on
+
   //* --- SERIAL BEGIN ---
   //* Begin serial communication with Serial Monitor.
   log_begin(115200);
@@ -15,24 +24,23 @@ void setup()
   //* The record itself waits in RAM until the clock and the SD card exist.
   telemetry_boot_capture();
 
+  //* --- BUTTON INPUT, SECOND ONLY TO THE LATCH ---
+  //* buttons_begin() samples both pins once, and a pin already pressed here is
+  //* the press that powered the board on (or woke it): it is flagged `from_boot`
+  //* and swallowed until release. Arming this before the first slow step of boot
+  //* is what makes that flag meaningful. buttons_poll() then stays silent until
+  //* BTN_BOOT_GUARD_MS and adopts whatever is down at that boundary — see
+  //* docs/gesture-map-v3.md §3.2 and services/buttons.h.
+  buttons_begin(on_button_event);
+  delay(100);
+  heap_probe("button+delay");
+
   setup_ESP32(); //* Enables watchdog
   heap_probe("setup_ESP32");
   clock_begin();        //* Restore TZ and the last known time before anything logs timestamps
   alarm_begin();        //* Load the persisted alarm (enabled, HH:MM, source)
   power_saving_begin(); //* Arm the standby monitor (5 min radios, 30 min light sleep)
   setup_GPIOs();        //* Configures GPIOs
-
-  rtc_gpio_hold_dis((gpio_num_t)latch); // Release any hold from previous restart
-  pinMode(latch, OUTPUT);
-  digitalWrite(latch, HIGH); // Latch power on
-
-  //* Two-button input: PROG (GPIO0) + the external button on `button` (board-dependent, see pinout.h).
-  //* buttons_begin() owns both pins' modes (pull-up for the active-LOW PROG
-  //* button, pull-down for the active-HIGH external one) — see services/buttons.h
-  //* for the gesture ladder and services/controls.h for what each gesture does.
-  buttons_begin(on_button_event);
-  delay(100);
-  heap_probe("button+delay");
 
   majora.begin();
 
@@ -176,6 +184,12 @@ void loop()
   // gesture; run_lightshow()/run_led_animation() stand down while it does, so this
   // runs after them and never draws a second frame on top of a live show.
   ui_feedback_pump();
+
+  // Deferred gesture work that must not block the handler: today the lights-off
+  // state, which can only be applied once its confirmation blinks have finished
+  // (setBrightness() scales the overlay too). Runs after the pump so it sees the
+  // overlay's final state for this pass. See services/controls.h.
+  controls_poll();
 
   // State cues that were posted from an event callback rather than played on the spot
   // (the Bluetooth connection cue). One DMA period per pass, so this never blocks the

@@ -2,7 +2,7 @@
 #define SERVICE_CONTROLS
 
 //? ------------------------------------------------------------------------------------------
-//*! Controls — the action layer: what each button gesture does.
+//*! Controls — the action layer: what each gesture means.
 //*!
 //*!  services/buttons.h turns pin levels into gestures and knows nothing else.
 //*!  This file is the only place that decides what a gesture MEANS, so the
@@ -10,75 +10,82 @@
 //*!  machine.
 //*!
 //*!  ── The map ────────────────────────────────────────────────────────────────
-//*!  The map that shipped after the two-button evaluation (docs/two-button-ui.md
-//*!  §9). PROG is single-purpose, so buttons.h emits every tap as its own CLICK
-//*!  and this file never sees a DOUBLE or TRIPLE from it; EXT carries the ladder
-//*!  and pays the 400 ms click window.
+//*!  The wall product (docs/gesture-map-v3.md §4). One reachable input, TOUCH1 on
+//*!  `button`; PROG is the service button and appears nowhere in this table.
 //*!
-//*!    gesture            PROG (GPIO0)                  EXT (GPIO4)
-//*!    click              play / pause                  play when idle, else next song
-//*!    double             — (no ladder)                 cycle LED animation
-//*!    triple             — (no ladder)                 switch mode (reboots)
-//*!    hold + repeat      volume down                   volume up
-//*!    very long (4 s)    restart the current song      bring WiFi back
+//*!    gesture          action
+//*!    click            resume / play / next   (the "most useful thing" rule)
+//*!    hold + release   pause — never resume
+//*!    double           lights: none → envelope → fft → off
+//*!    triple           switch mode (reboots)
+//*!    4 s              network / standby state machine (§6.4)
+//*!    PROG 4 s         power off (service gesture, §4.2)
 //*!
-//*!  A click in WiFi mode with nothing loaded means "play": it starts a
-//*!  standalone show off the SD card (see ctrl_play_from_idle), on either button.
+//*!  There is no volume gesture any more: the level is console/phone only, and
+//*!  the ramp that used to ride REPEAT was removed rather than left unbound
+//*!  (§4.4). REPEAT is still emitted and logged by buttons.h; nothing here
+//*!  consumes it, which is what keeps a long hold from doing anything at all
+//*!  until it is released.
 //*!
 //*!  ── Why there is a mode branch in every action ───────────────────────────
 //*!  The device has two playback backends and they are not interchangeable:
 //*!    Bluetooth mode  — the phone is the transport. AVRCP passthrough commands
-//*!                      (play/pause/next/previous) are the only way in, and
-//*!                      there is no local track, no playlist and no seek.
-//*!    WiFi/standalone — the SD player is the transport: real playlist index,
-//*!                      real restart, real pause. But the radio is DOWN while a
-//*!                      track plays (see _play_standalone), so the portal is
-//*!                      unreachable and AVRCP does not exist.
+//*!                      (play/pause/next) are the only way in, and there is no
+//*!                      local track, no playlist and no seek.
+//*!    WiFi/standalone — the SD player or the radio is the transport: real
+//*!                      playlist index, real pause, real favourites.
 //*!  Same gesture, two backends. Keeping the branch in one visible place is the
 //*!  point of this file.
 //*!
 //*!  ── Volume ────────────────────────────────────────────────────────────────
-//*!  One model: a percent in NVS ("audio"/"volume"), applied to whichever
-//*!  backend is live — a2dp_sink.set_volume(0..127) in Bluetooth mode,
-//*  player->setVolume(0..21) locally. The percent is what survives a mode
-//*  switch, so the two backends cannot drift apart.
+//*!  One model, owned by wifi_portal.h: a percent in NVS ("audio"/"volume"),
+//*!  applied to whichever backend is live — a2dp_sink.set_volume(0..127) in
+//*!  Bluetooth mode, player->setVolume(0..21) locally. No gesture touches it, so
+//*!  all this file still does is push the saved level into the backend at boot.
 //? ------------------------------------------------------------------------------------------
 
 #include "shared/dependencies.h"
 
-// One hold tick of the ramp. At 150 ms per tick (buttons.h BTN_REPEAT_MS) a full
-// 0..100 sweep takes ~3 s of holding.
-#define CTRL_VOLUME_STEP_PERCENT 5
-
 void on_button_event(ButtonId id, ButtonEvent event, uint16_t held_ms);
+void controls_poll();
+void controls_begin();
 
-// Defined further down, next to the other playback actions; play/pause falls back
-// to it when there is nothing loaded to pause.
+// Defined further down, next to the other playback actions; the click falls back
+// to it when there is nothing loaded to resume or advance.
 static void ctrl_play_from_idle();
 
 // ---------------------------------------------------------------------------
-// Volume
+// Gesture state that spans events
+// ---------------------------------------------------------------------------
+//
+// A hold is only committed on RELEASE, and a 4 s gesture has to cancel it: the
+// pause is a separate decision from the press, because the same press may still
+// turn into something else while the finger is down.
+static bool ctrl_pause_pending = false; // HOLD seen; pause when the finger lifts
+static bool ctrl_very_long_seen = false;
+
+// The lights-off state runs its four confirmation blinks FIRST and switches the
+// strip off afterwards, because setBrightness() scales the ui_feedback overlay
+// too — switching off now would make the confirmation invisible. controls_poll()
+// closes that gap.
+static bool ctrl_lights_off_pending = false;
+
+static const uint32_t CTRL_BLUE = 0x0000FF;   // majora.Color() packs NEO_RGB; see ctrl_lights()
+static const uint32_t CTRL_WHITE = 0xFFFFFF;
+static const uint32_t CTRL_RED = 0xFF0000;
+
+// ---------------------------------------------------------------------------
+// Volume: boot-time application only
 // ---------------------------------------------------------------------------
 //
 // The level itself is NOT cached here. wifi_portal.h owns it (percent + the
-// decoder step derived from it, one NVS key, one writer) because the portal's
-// slider writes the same value; a copy in this file goes stale the moment the
-// slider moves and would then be written back over it by the next button press.
+// decoder step derived from it, one NVS key, one writer) because the console's
+// slider writes the same value; a copy in this file would go stale the moment
+// the slider moves.
 
-static bool ctrl_volume_limit_logged = false;
-
-// True until the current hold's first ramp tick has written NVS. See the note on
-// _set_volume_percent(): the ramp persists at its start and at its end, never on
-// every tick.
-static bool ctrl_ramp_first_step = true;
-
-// Set for the duration of a hold, with the level it started at, so a hold that
-// turns into a very-long gesture can put the volume back (see ctrl_ramp_undo).
-static bool ctrl_ramp_active = false;
-static uint8_t ctrl_ramp_start_percent = 100;
-
-// Pushes the current level into whichever backend is live. The caller has
-// already stored the percent — this is only the backend-specific half.
+// Pushes the current level into whichever backend is live. The caller has already
+// stored the percent — this is only the backend-specific half, and at boot it is
+// what brings Bluetooth up at the saved level instead of full scale.
 static void ctrl_volume_apply()
 {
     uint8_t percent = audio_volume_percent();
@@ -94,61 +101,19 @@ static void ctrl_volume_apply()
     else
     {
         LOG("[CTRL] volume %u%% (player step %u/21)\n",
-                      (unsigned)percent, (unsigned)player_volume);
+            (unsigned)percent, (unsigned)player_volume);
     }
-}
-
-static void ctrl_volume_step(int8_t direction)
-{
-    int16_t current = (int16_t)audio_volume_percent();
-    int16_t next = current + direction * CTRL_VOLUME_STEP_PERCENT;
-    if (next < 0)
-        next = 0;
-    if (next > 100)
-        next = 100;
-
-    if ((uint8_t)next == (uint8_t)current)
-    {
-        // The ramp is against an end. Log it once per gesture rather than once
-        // per 150 ms tick: holding a button at 0% or 100% used to fill the log
-        // with one line every tick. The bar still refreshes, so the strip does not
-        // go dark under a finger that is still holding; no tick plays, because one
-        // every 150 ms would be a siren rather than a report.
-        if (!ctrl_volume_limit_logged)
-        {
-            ctrl_volume_limit_logged = true;
-            LOG("[CTRL] volume already at %s limit (%u%%)\n",
-                          direction > 0 ? "upper" : "lower", (unsigned)current);
-        }
-        ui_show_volume((uint8_t)current);
-        return;
-    }
-
-    ctrl_volume_limit_logged = false;
-    // First tick of a gesture persists; the ticks after it only re-level, and
-    // the release persists the value the finger left behind.
-    audio_set_volume_percent((uint8_t)next, ctrl_ramp_first_step);
-    ctrl_ramp_first_step = false;
-    ctrl_volume_apply(); // and the live backend
-
-    // Both feedback channels, for the one gesture that is otherwise silent AND
-    // invisible: the strip works in either mode, the tick only in Bluetooth mode,
-    // and there its PITCH reports the level (cues are mixed after volume control so
-    // they stay audible at any setting, which rules out reporting level by loudness).
-    ui_show_volume((uint8_t)next);
-    cue_volume_tick((uint8_t)next);
 }
 
 // ---------------------------------------------------------------------------
 // Destructive-action guard
 // ---------------------------------------------------------------------------
 //
-// The diagnostic build (-DBUTTON_TRACE=1) exists to verify BUTTON INPUT. Two of
+// The diagnostic build (-DBUTTON_TRACE=1) exists to verify BUTTON INPUT. Three of
 // the actions below would end that verification on the spot: a mode switch reboots
-// the CPU (and, in WiFi mode, drops the OTA link the test firmware arrived on), and
-// starting a standalone show tears WiFi down so the portal and this log go away.
-// They are therefore logged and skipped there, so a misread gesture cannot cost you
-// the session.
+// the CPU (and, in WiFi mode, drops the link the test firmware arrived on), a
+// standalone show can tear WiFi down, and a power-off ends the session. They are
+// therefore logged and skipped there, so a misread gesture cannot cost the bench.
 #if BUTTON_TRACE
 #define CTRL_SUPPRESS_DESTRUCTIVE 1
 #else
@@ -158,7 +123,7 @@ static void ctrl_volume_step(int8_t direction)
 static bool ctrl_may_run(const char *what)
 {
 #if CTRL_SUPPRESS_DESTRUCTIVE
-    LOG("[CTRL] %s — suppressed (diagnostic build; reboot/show disabled)\n", what);
+    LOG("[CTRL] %s — suppressed (diagnostic build; reboot/show/power-off disabled)\n", what);
     return false;
 #else
     (void)what;
@@ -166,14 +131,22 @@ static bool ctrl_may_run(const char *what)
 #endif
 }
 
+// One red blink + the falling buzz (docs/gesture-map-v3.md §4.5).
+static void ctrl_deny(const char *why)
+{
+    LOG("[CTRL] denied: %s\n", why);
+    ui_flash(1, CTRL_RED);
+    cue_play(CUE_DENY);
+}
+
 // ---------------------------------------------------------------------------
 // Bluetooth transport state
 // ---------------------------------------------------------------------------
 //
 // AVRCP absolute-volume/playback notifications are the only view of the phone's
-// transport state. Until one arrives we assume the phone is playing, because
-// that is the state in which someone reaches for the button — and a wrong guess
-// costs one extra press, not a wrong action.
+// transport state. Until one arrives we assume the phone is playing, because that
+// is the state in which someone reaches for the button — and a wrong guess costs
+// one extra press, not a wrong action.
 static esp_avrc_playback_stat_t bt_play_status = ESP_AVRC_PLAYBACK_PLAYING;
 static bool bt_status_from_phone = false;
 
@@ -185,127 +158,198 @@ static void ctrl_on_bt_play_status(esp_avrc_playback_stat_t status)
 }
 
 // ---------------------------------------------------------------------------
-// Actions
+// Playback actions
 // ---------------------------------------------------------------------------
 
-static void ctrl_play_pause()
+// Hold-commit: pause, never resume. A hold on an already-paused source must be a
+// no-op, which is why this calls the explicit pause and not a toggle.
+static void ctrl_pause_now()
 {
     if (active_mode == MODE_BLUETOOTH)
     {
         if (!a2dp_sink.is_connected())
         {
-            LOG("%s\n", "[CTRL] play/pause: no Bluetooth source connected");
-            cue_play(CUE_DENY);
+            ctrl_deny("pause: no Bluetooth source connected");
             return;
         }
-        // The sink's own play()/pause() are AVRCP passthrough commands — they
-        // ask the PHONE to start or stop, which is the only transport that
-        // exists in this mode. Each of them also blocks this task for ~100 ms
-        // (execute_avrc_command's PRESSED/delay/RELEASED), which is why nothing
-        // in this file calls them in a loop.
-        LOG("[CTRL] play/pause: last known phone status %d (%s)\n",
-                      (int)bt_play_status,
-                      bt_status_from_phone ? "reported by phone" : "assumed");
-        if (bt_play_status == ESP_AVRC_PLAYBACK_PLAYING)
+        // AVRCP pause asks the PHONE to stop; it blocks this task for ~100 ms
+        // (execute_avrc_command's PRESSED/delay/RELEASED), which is acceptable
+        // once on the release of a deliberate long press.
+        a2dp_sink.pause();
+        bt_play_status = ESP_AVRC_PLAYBACK_PAUSED;
+        ui_flash(2, CTRL_WHITE);
+        cue_play(CUE_PAUSE);
+        LOG("%s\n", "[CTRL] AVRCP pause");
+        return;
+    }
+
+    if (!audio_pause_now())
+    {
+        // Nothing to pause: idle, or a stream that cannot pause yet. The map says
+        // a hold in idle does nothing, so this is quiet on purpose.
+        LOG("%s\n", "[CTRL] pause: nothing playing");
+        return;
+    }
+    ui_flash(2, CTRL_WHITE);
+    cue_play(CUE_PAUSE);
+}
+
+// Click. "The most useful thing a click can do, given what the device is doing":
+// resume if paused, advance if playing, start if idle. One button, one rule.
+static void ctrl_click()
+{
+    if (active_mode == MODE_BLUETOOTH)
+    {
+        if (!a2dp_sink.is_connected())
         {
-            a2dp_sink.pause();
-            bt_play_status = ESP_AVRC_PLAYBACK_PAUSED;
-            cue_play(CUE_PAUSE);
-            LOG("%s\n", "[CTRL] AVRCP pause");
+            ctrl_deny("click: no Bluetooth source connected");
+            return;
         }
-        else
+        LOG("[CTRL] click: phone status %d (%s)\n", (int)bt_play_status,
+            bt_status_from_phone ? "reported by phone" : "assumed");
+        if (bt_play_status == ESP_AVRC_PLAYBACK_PAUSED)
         {
             a2dp_sink.play();
             bt_play_status = ESP_AVRC_PLAYBACK_PLAYING;
             cue_play(CUE_PLAY);
             LOG("%s\n", "[CTRL] AVRCP play");
         }
+        else
+        {
+            a2dp_sink.next();
+            cue_play(CUE_NEXT);
+            LOG("%s\n", "[CTRL] AVRCP next");
+        }
         return;
     }
 
-    // Local playback. With nothing loaded, "play/pause" can only mean play — and on
-    // this device "play" means starting a standalone show off the SD card. Without
-    // this, a click in the state the device actually idles in (WiFi up, nothing
-    // playing) logged "No track to pause" and did nothing at all.
+    // Local playback, in the order the map's columns are read.
     if (!audio_has_track())
     {
         ctrl_play_from_idle();
         return;
     }
 
-    bool was_paused = !audio_is_playing();
-    audio_toggle_pause();
-    cue_play(was_paused ? CUE_PLAY : CUE_PAUSE);
-}
-
-static void ctrl_next_track()
-{
-    if (active_mode == MODE_BLUETOOTH)
+    if (audio_is_paused())
     {
-        if (!a2dp_sink.is_connected())
+        if (audio_resume_now())
+            cue_play(CUE_PLAY);
+        else
+            ctrl_deny("resume failed");
+        return;
+    }
+
+    if (audio_is_radio())
+    {
+        // A stream has no next track: its "next" is the next saved favourite, and
+        // the blink count reports which one (docs/gesture-map-v3.md §4.5).
+        int8_t fav = audio_next_favorite();
+        if (fav < 0)
         {
-            LOG("%s\n", "[CTRL] next: no Bluetooth source connected");
-            cue_play(CUE_DENY);
+            ctrl_deny("next: no other radio favourite");
             return;
         }
-        a2dp_sink.next();
-        cue_play(CUE_NEXT);
-        LOG("%s\n", "[CTRL] AVRCP next");
+        ui_flash((uint8_t)(fav + 1), CTRL_BLUE);
+        cue_play(CUE_CONFIRM);
         return;
     }
-    if (!audio_has_track())
-    {
-        LOG("%s\n", "[CTRL] next: nothing loaded");
-        cue_play(CUE_DENY);
-        return;
-    }
+
     audio_next_track();
+    ui_flash(1, CTRL_BLUE);
     cue_play(CUE_NEXT);
+    LOG("%s\n", "[CTRL] next track");
 }
 
-// "Restart" is exact on the local player (re-connect to the same file). AVRCP
-// has no restart-track command, so Bluetooth mode sends previous(): most source
-// apps restart the current track when it arrives early in the track and step
-// back otherwise. That approximation is the source's decision, not ours.
-static void ctrl_restart_track()
+// "Play" for this device: the last source, defaulting to a standalone show.
+//
+// The last source is persisted by wifi_portal.h when playback actually starts, so
+// a mask that has been taught to play the radio comes back to the radio after a
+// power cycle instead of a random show.
+static void ctrl_play_from_idle()
 {
-    if (active_mode == MODE_BLUETOOTH)
+    if (active_mode != MODE_WIFI)
     {
-        if (!a2dp_sink.is_connected())
+        // Bluetooth mode has no local player to start: the Audio constructor
+        // installs I2S_NUM_0, which the A2DP sink already owns.
+        ctrl_deny("play: Bluetooth mode plays from the phone, not the card");
+        return;
+    }
+    if (!ctrl_may_run("play from idle (standalone show)"))
+        return;
+
+    // A stream needs the radio; with WiFi down there is nothing to tune into, so
+    // the card is the honest fallback until the AP/standby state machine lands.
+    if (audio_last_source_is_radio() && WiFi.status() == WL_CONNECTED)
+    {
+        int8_t fav = audio_radio_start_last();
+        if (fav >= 0)
         {
-            LOG("%s\n", "[CTRL] restart: no Bluetooth source connected");
-            cue_play(CUE_DENY);
+            LOG("[CTRL] idle click — restarting the radio (favourite %u)\n",
+                (unsigned)(fav + 1));
+            cue_play(CUE_PLAY);
+            ui_flash((uint8_t)(fav + 1), CTRL_BLUE);
             return;
         }
-        a2dp_sink.previous();
-        cue_play(CUE_NEXT);
-        LOG("%s\n", "[CTRL] AVRCP previous (restart approximation)");
-        return;
+        LOG("%s\n", "[CTRL] last source was the radio but no favourite is set — playing a show");
     }
-    if (!audio_has_track())
+
+    if (!sdcard)
     {
-        LOG("%s\n", "[CTRL] restart: nothing loaded");
-        cue_play(CUE_DENY);
+        ctrl_deny("play: no SD card");
         return;
     }
-    audio_restart_track();
-    cue_play(CUE_CONFIRM);
+    LOG("%s\n", "[CTRL] idle click — starting a standalone show");
+    cue_play(CUE_PLAY);
+    trigger_standalone_show();
 }
 
-static void ctrl_cycle_animation()
+// ---------------------------------------------------------------------------
+// Lights
+// ---------------------------------------------------------------------------
+//
+// The map cycles NONE → ENVELOPE → FFT → off. The fourth state is NOT an anim
+// enum value: it is a session-only brightness override (led_config.h), so the
+// saved level survives and the next boot comes up lit. See §4.3.
+static void ctrl_cycle_lights()
 {
-    uint8_t next = (uint8_t)((led_anim_mode_get() + 1) % 3);
-    set_led_anim_mode(next);
-    LOG("[CTRL] LED animation -> %s\n", led_anim_mode_name());
+    if (led_off_override_active())
+    {
+        // Back on. Restore the level BEFORE the confirmation blink: the overlay is
+        // scaled by the same brightness, so restoring after it would hide it.
+        set_led_off_override(false);
+        set_led_anim_mode(LED_ANIM_NONE);
+        ui_flash(1, CTRL_BLUE);
+        cue_play(CUE_CONFIRM);
+        LOG("%s\n", "[CTRL] lights on -> none");
+        return;
+    }
 
-    // This is the gesture that most needs an answer: the two audio-reactive modes
-    // look identical (both dark) until music plays, so without a confirmation the
-    // user is cycling blind. The blink COUNT is the animation index + 1 — one blink
-    // for NONE, two for ENVELOPE, three for FFT — so the strip also says WHICH one
-    // was landed on, not merely that something changed.
-    ui_flash((uint8_t)(next + 1), majora.Color(0, 0, 255));
+    const uint8_t anim = led_anim_mode_get();
+
+    if (anim >= LED_ANIM_FFT)
+    {
+        // Fourth state: four blinks at the CURRENT brightness, then dark. The
+        // switch-off itself is deferred to controls_poll(), because setBrightness(0)
+        // would scale these very blinks away.
+        ui_flash(4, CTRL_BLUE);
+        cue_play(CUE_CONFIRM);
+        ctrl_lights_off_pending = true;
+        LOG("%s\n", "[CTRL] lights off after the four blinks");
+        return;
+    }
+
+    // One blink per state landed on: 2 for envelope, 3 for fft (the count is the
+    // state the user arrived at, not the one they left).
+    const uint8_t next = (uint8_t)(anim + 1);
+    set_led_anim_mode(next);
+    ui_flash((uint8_t)(next + 1), CTRL_BLUE);
     cue_play(CUE_CONFIRM);
+    LOG("[CTRL] lights -> %s\n", led_anim_mode_name());
 }
+
+// ---------------------------------------------------------------------------
+// Mode switch
+// ---------------------------------------------------------------------------
 
 static void ctrl_switch_mode()
 {
@@ -317,67 +361,73 @@ static void ctrl_switch_mode()
     // radio comes up. Without this the user cannot tell an accepted triple-click
     // from a missed one.
     //
-    // cue_play_now() is the synchronous variant because everything after it blocks or
-    // reboots, so the pump in loop() never gets a chance to render the arpeggio. It
-    // plays on the I2S wire in both modes (in WiFi mode it borrows the peripheral for
-    // ~200 ms) and declines when a stream owns it — in which case the arpeggio goes
-    // through the mixer instead, with the old 260 ms of slack to play out.
+    // cue_play_now() is the synchronous variant because everything after it blocks
+    // or reboots, so the pump in loop() never gets a chance to render the arpeggio.
+    // It plays on the I2S wire in both modes (in WiFi mode it borrows the peripheral
+    // for ~200 ms) and declines when a stream owns it — in which case the arpeggio
+    // goes through the mixer instead, with ~260 ms of slack to play out.
     if (!cue_play_now(CUE_MODE))
         cue_play(CUE_MODE);
     delay(260);
-    ui_flash_blocking(3, majora.Color(255, 255, 255));
-    // Anything not yet in NVS would be lost with the reboot.
-    audio_set_volume_percent(audio_volume_percent());
+    ui_flash_blocking(3, CTRL_WHITE);
     switch_mode(active_mode == MODE_BLUETOOTH ? MODE_WIFI : MODE_BLUETOOTH);
 }
 
-// "Play" for this device: pick a random Lightshows project off the SD card and
-// play its audio with its lightshow, radio down.
-//
-// This is what a click means when nothing is loaded — see ctrl_play_pause(). It is
-// also why the old long-press show moved here: the gesture that starts playback is
-// the one a user tries first, and it should not be hidden behind a one-second hold.
-static void ctrl_play_from_idle()
+// ---------------------------------------------------------------------------
+// Power off (PROG, service gesture)
+// ---------------------------------------------------------------------------
+
+static void ctrl_power_off()
 {
-    if (active_mode != MODE_WIFI)
+    if (!ctrl_may_run("power off"))
+        return;
+
+    LOG("%s\n", "[CTRL] power off (PROG 4 s)");
+    // If the lights were switched off by the gesture, put the level back for the
+    // fade: the fade IS the acknowledgement, and a scaled-to-zero strip would
+    // acknowledge the last action the device will ever do with silence.
+    if (led_off_override_active())
+        set_led_off_override(false);
+
+    if (!cue_play_now(CUE_CONFIRM))
+        cue_play(CUE_CONFIRM);
+
+    // Red fade, ~0.5 s. Blocking on purpose: nothing else is going to run.
+    for (int16_t s = 32; s >= 0; s--)
     {
-        // Bluetooth mode has no local player to start: the Audio constructor
-        // installs I2S_NUM_0, which the A2DP sink already owns. (The old code
-        // allowed this and produced a silent, half-torn-down state instead.)
-        LOG("%s\n", "[CTRL] play: Bluetooth mode plays from the phone, not the SD card");
-        cue_play(CUE_DENY);
-        return;
+        uint32_t c = majora.Color((uint8_t)((255 * s) / 32), 0, 0);
+        for (uint16_t i = 0; i < majora_led_count; i++)
+            majora.setPixelColor(i, c);
+        majora.show();
+        delay(15);
     }
-    if (!ctrl_may_run("play from idle (standalone show)"))
-        return;
-    if (!sdcard)
-    {
-        LOG("%s\n", "[CTRL] play: no SD card");
-        cue_play(CUE_DENY);
-        return;
-    }
-    LOG("%s\n", "[CTRL] nothing loaded — starting a standalone show");
-    cue_play(CUE_PLAY);
-    trigger_standalone_show();
+    majora.clear();
+    majora.show();
+
+    power_saving_power_off(); // drives the latch low and does not return
 }
 
-// Brings the radio back after a standalone show tore it down, so uploads and the
-// portal resume without a reboot. This is the button-side escape from the
-// radio-down state: playback physically cannot run with WiFi up on a board
-// without PSRAM, so once a show is playing there is no portal to reach.
-static void ctrl_wifi_restore()
+// ---------------------------------------------------------------------------
+// The 4 s gesture — network / standby
+// ---------------------------------------------------------------------------
+//
+// The table in docs/gesture-map-v3.md §6.4 is the target. Only two of its rows
+// can be honoured until the net_* state machine (phase 2) and standby (phase 4)
+// exist: Bluetooth's deny, and "bring the radio back", which is what the old 4 s
+// gesture did and what the bench still needs after a standalone show.
+static void ctrl_four_second()
 {
-    if (active_mode != MODE_WIFI)
+    if (active_mode == MODE_BLUETOOTH)
     {
-        // In Bluetooth mode the radio belongs to the A2DP stack; bringing WiFi
-        // up next to it is what wifi_enable() itself refuses to do.
-        LOG("%s\n", "[CTRL] WiFi restore: not in WiFi mode");
-        cue_play(CUE_DENY);
+        // A2DP teardown/restore is not implemented, and a deny is the documented
+        // answer rather than a silent no-op.
+        ctrl_deny("4 s: no network or standby in Bluetooth mode");
         return;
     }
-    // Same reasoning as ctrl_switch_mode(): the two flashes below block the loop for
-    // ~0.5 s, so the cue has to be rendered here rather than pumped, and the WiFi
-    // re-enable that follows is exactly what the tone is confirming.
+
+    // TODO(§6.4, phase 3/4): STA up or AP up -> standby; radios down + saved
+    // networks -> bounded reconnect then AP; no slots -> start the AP.
+    LOG("%s\n", "[CTRL] 4 s — restoring the radio (standby lands in phase 4)");
     if (!cue_play_now(CUE_CONFIRM))
         cue_play(CUE_CONFIRM);
     ui_flash_blocking(2, majora.Color(0, 255, 0));
@@ -388,32 +438,20 @@ static void ctrl_wifi_restore()
 // Gesture → action
 // ---------------------------------------------------------------------------
 
-// The most useful thing a click can do, given what the device is doing right now.
-// One click, two meanings, and the split is decided by the state the user can see:
-// with nothing playing it means "play", otherwise it means "next".
-static void ctrl_click_primary()
+static void ctrl_hold_release()
 {
-    if (active_mode == MODE_WIFI && !audio_has_track())
-        ctrl_play_from_idle();
-    else
-        ctrl_next_track();
-}
-
-// Puts the volume back where the hold found it.
-//
-// A very-long hold starts life as a volume ramp: by the time it passes 4000 ms the
-// ramp has already re-levelled the audio, and it was never the user's intent. So
-// when the gesture turns into something else, the ramp it interrupted is undone —
-// otherwise "restart this song" would also have yanked the volume to one end.
-static void ctrl_ramp_undo()
-{
-    if (!ctrl_ramp_active || audio_volume_percent() == ctrl_ramp_start_percent)
+    // A 4 s gesture has already cancelled the pause it started with.
+    if (ctrl_very_long_seen)
+    {
+        ctrl_very_long_seen = false;
+        ctrl_pause_pending = false;
         return;
-    LOG("[CTRL] hold became a very-long gesture — volume restored to %u%%\n",
-                  (unsigned)ctrl_ramp_start_percent);
-    audio_set_volume_percent(ctrl_ramp_start_percent);
-    ctrl_volume_apply();
-    ui_show_volume(ctrl_ramp_start_percent);
+    }
+    if (!ctrl_pause_pending)
+        return;
+
+    ctrl_pause_pending = false;
+    ctrl_pause_now();
 }
 
 void on_button_event(ButtonId id, ButtonEvent event, uint16_t held_ms)
@@ -422,70 +460,79 @@ void on_button_event(ButtonId id, ButtonEvent event, uint16_t held_ms)
 
     // Alarm dismissal owns the whole gesture. One press stops the alarm, and
     // the next 2 s of events are swallowed so the same press cannot also
-    // play/pause, change volume, or advance a track. See alarm_exit().
+    // play/pause or change the lights. See alarm_exit().
     if (alarm_handle_button(active_mode == MODE_WIFI))
         return;
 
     // A press that wakes the board from radio-off/light-sleep is a wake press,
-    // not a play/pause. Sleep only with the guard, never act on the same click.
+    // not a gesture. Sleep only with the guard, never act on the same click.
     if (power_saving_handle_button())
         return;
 
-    // BTN_EV_RELEASE ends a hold. The ramp has already re-levelled the audio on
-    // every tick; this is where the level it stopped at gets written to NVS, so a
-    // three-second hold costs two flash writes instead of twenty. Any hold lands
-    // here, including one that only ever reported "at limit" — which is correct,
-    // it persists the unchanged value and _save_volume() skips the write.
-    if (event == BTN_EV_RELEASE)
-    {
-        audio_set_volume_percent(audio_volume_percent());
-        ctrl_ramp_active = false;
-        return;
-    }
-
-    // A fresh hold is a fresh gesture: its ramp may report an end again, its first
-    // tick persists, and its starting level is remembered in case the hold goes on
-    // to become a very-long gesture.
-    if (event == BTN_EV_HOLD)
-    {
-        ctrl_volume_limit_logged = false;
-        ctrl_ramp_first_step = true;
-        ctrl_ramp_active = true;
-        ctrl_ramp_start_percent = audio_volume_percent();
-    }
-
-    // ── PROG: single-purpose, so its clicks are instant (no multi-click window) ──
-    // The state machine cannot produce DOUBLE or TRIPLE for this button at all:
-    // buttons.h emits each tap as its own CLICK when multi_gap_ms is 0.
+    // ── PROG: service button ──────────────────────────────────────────────────
+    // Not part of the user map. A 4 s hold is the power-off gesture; everything
+    // else is logged and ignored, and stays visible in a BUTTON_TRACE build.
     if (id == BTN_PROG)
     {
-        switch (event)
+        if (event == BTN_EV_VERY_LONG)
         {
-        case BTN_EV_CLICK: ctrl_play_pause(); break;
-        case BTN_EV_HOLD:
-        case BTN_EV_REPEAT: ctrl_volume_step(-1); break;
-        case BTN_EV_VERY_LONG:
-            ctrl_ramp_undo();
-            ctrl_restart_track();
-            break;
-        default: break;
+            ctrl_power_off();
+            return;
         }
+        LOG("[CTRL] PROG %s ignored (service button; 4 s = power off)\n",
+            button_event_name(event));
         return;
     }
 
-    // ── EXT: the gesture ladder ────────────────────────────────────────────────
     switch (event)
     {
-    case BTN_EV_CLICK: ctrl_click_primary(); break;
-    case BTN_EV_DOUBLE: ctrl_cycle_animation(); break;
-    case BTN_EV_TRIPLE: ctrl_switch_mode(); break;
-    case BTN_EV_HOLD:
-    case BTN_EV_REPEAT: ctrl_volume_step(+1); break;
-    case BTN_EV_VERY_LONG:
-        ctrl_ramp_undo();
-        ctrl_wifi_restore();
+    case BTN_EV_CLICK:
+        ctrl_click();
         break;
-    default: break;
+
+    case BTN_EV_DOUBLE:
+        ctrl_cycle_lights();
+        break;
+
+    case BTN_EV_TRIPLE:
+        ctrl_switch_mode();
+        break;
+
+    case BTN_EV_HOLD:
+        // Arm the pause and forget any stale 4 s claim from a previous gesture.
+        ctrl_pause_pending = true;
+        ctrl_very_long_seen = false;
+        break;
+
+    case BTN_EV_REPEAT:
+        // Emitted and logged by buttons.h, deliberately unused: the volume ramp
+        // was the only consumer and volume is not a gesture any more (§4.4).
+        break;
+
+    case BTN_EV_VERY_LONG:
+        // Claims the gesture: the release must not pause on top of it.
+        ctrl_very_long_seen = true;
+        ctrl_pause_pending = false;
+        ctrl_four_second();
+        break;
+
+    case BTN_EV_RELEASE:
+        ctrl_hold_release();
+        break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Deferred work
+// ---------------------------------------------------------------------------
+
+// Called from loop() after ui_feedback_pump(), so it can see the overlay end.
+void controls_poll()
+{
+    if (ctrl_lights_off_pending && !ui_feedback_active())
+    {
+        ctrl_lights_off_pending = false;
+        set_led_off_override(true);
     }
 }
 
@@ -501,9 +548,9 @@ void controls_begin()
     {
         a2dp_sink.set_avrc_rn_playstatus_callback(ctrl_on_bt_play_status);
         // The one transport-level event the user cannot otherwise perceive: a phone
-        // connecting or dropping. The callback only posts a cue request — it runs on the
-        // Bluetooth application task, which must not be blocked for the ~300 ms a tone
-        // takes — and cue_wire_pump() plays it from loop().
+        // connecting or dropping. The callback only posts a cue request — it runs on
+        // the Bluetooth application task, which must not be blocked for the ~300 ms a
+        // tone takes — and cue_wire_pump() plays it from loop().
         //
         // Registered here rather than in setup_bluetooth_mode() because that function is
         // compiled before audio_cues.h exists. The window this leaves open (start() to
@@ -524,8 +571,8 @@ void controls_begin()
         active_mode == MODE_BLUETOOTH ? "Bluetooth" : "WiFi",
         (unsigned)audio_volume_percent(),
         cues_available() ? "on" : "off (strip only)");
-    LOG("[CTRL] map: PROG click=play/pause hold=vol- very-long=restart\n");
-    LOG("[CTRL] map: EXT  click=play/next double=animation triple=mode hold=vol+ very-long=wifi\n");
+    LOG("%s\n", "[CTRL] map: click=resume/play/next hold=pause double=lights triple=mode 4s=network/standby");
+    LOG("%s\n", "[CTRL] map: PROG 4s=power off (service); volume is console-only");
 }
 
 #endif // SERVICE_CONTROLS

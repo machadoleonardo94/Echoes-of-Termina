@@ -29,9 +29,18 @@
 //*!    DOUBLE      2 presses in one burst                → BTN_EV_DOUBLE
 //*!    TRIPLE      3 presses in one burst                → BTN_EV_TRIPLE
 //*!    HOLD        still down after HOLD_MS              → BTN_EV_HOLD, then
-//*!                BTN_EV_REPEAT every REPEAT_MS while it stays down (this is
-//*!                what a volume ramp runs on), then BTN_EV_RELEASE
+//*!                BTN_EV_REPEAT every REPEAT_MS while it stays down, then
+//*!                BTN_EV_RELEASE (this used to drive a volume ramp; in the wall
+//*!                map REPEAT is emitted and logged but ignored by controls.h)
 //*!    VERY_LONG   still down after VERY_LONG_MS         → BTN_EV_VERY_LONG
+//*!
+//*!  Two map-independent rules sit on top of the ladder:
+//*!    BTN_BOOT_GUARD_MS  nothing is sampled for 2 s after reset, and a pin that
+//*!                       is already down at that boundary is adopted as the
+//*!                       power-on press and swallowed until release
+//*!    from_boot          a press observed when the pin was configured is the
+//*!                       press that powered the board on (or woke it): never a
+//*!                       gesture, swallowed until release
 //*!
 //*!  A hold cancels the burst it interrupts: press-press-hold is a HOLD, never a
 //*!  DOUBLE followed by a hold.
@@ -85,11 +94,20 @@ typedef void (*ButtonHandler)(ButtonId id, ButtonEvent event, uint16_t held_ms);
 
 #define BTN_DEBOUNCE_MS 25    // a level must hold this long before it is believed
 #define BTN_MIN_PRESS_MS 50   // anything shorter is a blip, not a human
-#define BTN_HOLD_MS 600       // press-and-hold starts here (volume ramps)
-#define BTN_REPEAT_MS 150     // auto-repeat period while held
-#define BTN_VERY_LONG_MS 4000 // reboot-class hold
+#define BTN_HOLD_MS 600       // press-and-hold starts here (pause gesture)
+#define BTN_REPEAT_MS 150     // auto-repeat period while held (diagnostic only now)
+// 1 s of margin under the touch module's own 5 s release in normal (non-latched)
+// mode. No gesture may need more than 4 s: the module lets go by itself, so a
+// press that is still "down" at 5 s is the hardware, not the user. Keep this in
+// one place — a later module revision is the only thing that should change it.
+#define BTN_VERY_LONG_MS 4000 // network / standby, cleared on release
 #define BTN_MULTI_GAP_MS 400  // gap that closes a click burst
 #define BTN_MAX_CLICKS 3      // a 4th press in a burst stays a TRIPLE
+// No input is measured before this. A touch still down when setup() finishes is
+// the press that powered the board on, and the module releases at 5 s, so 2 s is
+// enough to be sure — and it gives control back quickly. See the guard in
+// buttons_poll() and docs/gesture-map-v3.md §3.2.
+#define BTN_BOOT_GUARD_MS 2000
 
 // ---------------------------------------------------------------------------
 // Wiring table — one line per button, the only place a pin is named.
@@ -106,11 +124,13 @@ struct ButtonWiring
 };
 
 static const ButtonWiring button_wiring[BTN_COUNT] = {
-    // PROG is the single-purpose button: click = play/pause, hold = volume. It
-    // has no DOUBLE or TRIPLE, so its clicks are instant.
+    // PROG is the service button, not part of the user map: the wall product
+    // reaches power-off with a 4 s hold and nothing else uses it. It has no
+    // DOUBLE or TRIPLE, so its clicks are instant.
     {prog_switch, LOW, "PROG", 0},
-    // EXT carries the gesture ladder (click/double/triple), so its clicks wait
-    // for the window to close.
+    // EXT (TOUCH1) carries the whole user interface — click, double, triple, 4 s —
+    // and the 40 cm touch lead plus the 5 s module release are why it pays the
+    // click window and why VERY_LONG stays at 4 s.
     {button, HIGH, "EXT", BTN_MULTI_GAP_MS},
 };
 
@@ -132,6 +152,11 @@ struct ButtonRuntime
 static ButtonRuntime buttons[BTN_COUNT];
 static ButtonHandler button_handler = nullptr;
 static uint32_t button_heartbeat_ms = 0;
+// Set by the first poll at or after BTN_BOOT_GUARD_MS, which also samples the
+// pins once and adopts whatever is already down as a boot press. Never cleared:
+// a light-sleep wake re-arms through buttons_begin(), which owns its own
+// from_boot rule, and the 2 s boot window does not apply to a wake.
+static bool button_boot_guard_done = false;
 
 // ---------------------------------------------------------------------------
 // Events
@@ -206,6 +231,43 @@ void buttons_begin(ButtonHandler handler)
 void buttons_poll()
 {
     uint32_t now = millis();
+
+    // ── 0. Boot guard ───────────────────────────────────────────────────────
+    // Nothing is sampled before BTN_BOOT_GUARD_MS. The pins are read exactly once
+    // at the boundary, and a pin that is down there is adopted as a boot press
+    // and swallowed until release.
+    //
+    // Both halves are load-bearing. Skipping the guard lets the press that
+    // powered the board be measured from the first poll. Skipping the adoption
+    // does the same for a press that started *during* the window: HOLD would
+    // fire 600 ms after the boundary and pause the track when the module let go
+    // at 5 s. See docs/gesture-map-v3.md §3.2.
+    if (!button_boot_guard_done)
+    {
+        if (now < BTN_BOOT_GUARD_MS)
+            return;
+
+        button_boot_guard_done = true;
+        for (uint8_t i = 0; i < BTN_COUNT; i++)
+        {
+            const ButtonWiring &w = button_wiring[i];
+            ButtonRuntime &b = buttons[i];
+            bool down = (digitalRead(w.pin) == w.active_level);
+
+            b.raw = b.stable = down;
+            b.raw_change_ms = now;
+            b.pressed_ms = now;
+            b.from_boot = down;
+            b.clicks = 0;
+            b.hold_reported = false;
+            b.very_long_reported = false;
+
+            LOG("[BTN] %s guard released at %u ms — level is %s\n",
+                w.name, (unsigned)now,
+                down ? "PRESSED (adopted as a boot press, ignored until release)" : "released");
+        }
+        return; // the next pass starts the state machine on a settled level
+    }
 
     for (uint8_t i = 0; i < BTN_COUNT; i++)
     {
@@ -343,6 +405,22 @@ void buttons_poll()
         LOG("%s\n", line);
     }
 #endif
+}
+
+// Raw press mask, one bit per ButtonId.
+//
+// "Raw" is the point: this is the pin level as sampled this pass, without the
+// debounce window, the 400 ms burst window or the boot guard's adoption. The
+// standby grace (services/controls.h) has to notice a NEW finger within
+// milliseconds — a CLICK would only be emitted 400 ms after the release, which
+// is after the board has already gone to sleep.
+uint8_t buttons_pressed_mask()
+{
+    uint8_t mask = 0;
+    for (uint8_t i = 0; i < BTN_COUNT; i++)
+        if (buttons[i].raw)
+            mask |= (uint8_t)(1u << i);
+    return mask;
 }
 
 #endif // SERVICE_BUTTONS

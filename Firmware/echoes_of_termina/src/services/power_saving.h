@@ -46,6 +46,7 @@ void power_saving_note_page();   // page served: counts as activity
 void power_saving_note_poll();   // background poll: marks the page, not activity
 void power_saving_note_network_up();
 bool power_saving_handle_button();
+void power_saving_power_off();   // PROG 4 s / console: latch LOW, terminal
 void power_saving();
 
 #if POWER_SAVING_ENABLE
@@ -292,6 +293,41 @@ void power_saving_begin()
     LOG("[POWER] standby monitor armed (5 min radios, 10 min with the console open)\n");
 }
 
+// ---------------------------------------------------------------------------
+// Power off — the PROG service gesture (docs/gesture-map-v3.md §4.2)
+// ---------------------------------------------------------------------------
+//
+// The board is held on by a PMOS latch, so driving its gate LOW removes power.
+// There is deliberately no wake source: this is terminal until the board is
+// powered again (battery reconnected, or USB removed and re-inserted). The RTC
+// domain keeps the pad driven through the reset boundary, so the gate cannot
+// float high again on the way down.
+//
+// Caveat, to verify on the bench: with USB attached, the 5 V rail feeds the board
+// independently of the latch, so this only actually cuts power on battery. Deep
+// sleep is the USB case's behaviour — CPU stopped, audio gone, silent until it is
+// unplugged — which is the closest honest equivalent.
+//
+// The telemetry record goes out as SLEEP with reason=power_off: it is the same
+// event to the log reader (the board going down) with a different cause.
+void power_saving_power_off()
+{
+    LOG("%s\n", "[POWER] power off — latch LOW, no wake source");
+    telemetry_event(TELEM_SLEEP, "reason=power_off");
+    telemetry_flush_now();
+
+    _power_clear_strip();
+    // Drive the gate low FIRST and only then hold it: rtc_gpio_hold_en() freezes
+    // the pad at the level it has when the hold is armed, so arming it before the
+    // write would freeze the gate high — the board would stay powered.
+    digitalWrite(latch, LOW);
+    delay(50); // let the gate settle before the CPU stops
+    rtc_gpio_hold_en((gpio_num_t)latch);
+
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    esp_deep_sleep_start(); // does not return
+}
+
 // A user action — a POST, opening a file, loading the page. Counts as activity
 // and marks the console as seen, which selects the longer quiet window.
 void power_saving_note_http()
@@ -432,6 +468,7 @@ void power_saving_note_page() {}
 void power_saving_note_poll() {}
 void power_saving_note_network_up() {}
 bool power_saving_handle_button() { return false; }
+void power_saving_power_off() {}
 void power_saving() {}
 
 #endif // POWER_SAVING_ENABLE

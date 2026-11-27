@@ -761,6 +761,104 @@ static void _radio_stop(bool clear_error = true)
     _release_audio();
 }
 
+// ---------------------------------------------------------------------------
+// Last source — what a click from idle starts (docs/gesture-map-v3.md §4.3)
+// ---------------------------------------------------------------------------
+//
+// "Play the last source" is why the wall product needs no menu: a mask that is
+// used the same way every evening should come back to the same thing. The KIND is
+// persisted; the stream URL is not, because a URL can go stale — the last used
+// favourite is what comes back, and an empty slot falls through to the first
+// usable one.
+static void _save_last_source(const char *kind)
+{
+    internal_storage.begin("audio", false);
+    String current = internal_storage.getString("last", "");
+    if (current == kind)
+    {
+        internal_storage.end();
+        return; // play/stop loops must not wear flash on every press
+    }
+    internal_storage.putString("last", kind);
+    internal_storage.end();
+    LOG("[CTRL] last source: %s\n", kind);
+}
+
+bool audio_last_source_is_radio()
+{
+    // Read-WRITE on purpose: a namespace that has never been written does not
+    // exist, and a read-only open logs nvs_open NOT_FOUND on the first boot.
+    internal_storage.begin("audio", false);
+    String kind = internal_storage.getString("last", "");
+    internal_storage.end();
+    return kind == "radio";
+}
+
+// Queues a stream open behind the loop. Never connects from here: _radio_open()
+// talks to the host for seconds, and this is reached from a button handler.
+static int8_t _radio_queue_favorite(int8_t slot)
+{
+    if (slot < 0 || slot >= RADIO_FAVORITE_COUNT)
+        return -1;
+    if (!_radio_url_valid(radio_favorites[(uint8_t)slot]))
+        return -1;
+    radio_pending = true;
+    radio_pending_url = radio_favorites[(uint8_t)slot];
+    radio_pending_at_ms = millis() + RADIO_PENDING_DELAY_MS;
+    LOG("[CTRL] radio favourite %u queued: %s\n",
+        (unsigned)(slot + 1), radio_favorites[(uint8_t)slot].c_str());
+    return slot;
+}
+
+// The stream that was opened last, else the first usable favourite.
+static int8_t _radio_last_or_first_favorite()
+{
+    _radio_load_favorites();
+    if (_radio_url_valid(radio_url))
+        for (uint8_t i = 0; i < RADIO_FAVORITE_COUNT; i++)
+            if (radio_favorites[i] == radio_url)
+                return (int8_t)i;
+    for (uint8_t i = 0; i < RADIO_FAVORITE_COUNT; i++)
+        if (_radio_url_valid(radio_favorites[i]))
+            return (int8_t)i;
+    return -1;
+}
+
+// Starts the last radio source for a click from idle. Returns the queued
+// favourite index (0-based) or -1 when there is no usable favourite.
+int8_t audio_radio_start_last()
+{
+    return _radio_queue_favorite(_radio_last_or_first_favorite());
+}
+
+// Advances to the next usable favourite, wrapping. Returns the queued index, or
+// -1 when there is nowhere to advance to (no stream active, or a single
+// favourite — the caller reports that as a deny rather than a no-op).
+int8_t audio_next_favorite()
+{
+    if (!radio_active)
+        return -1;
+    _radio_load_favorites();
+
+    int8_t start = -1;
+    for (uint8_t i = 0; i < RADIO_FAVORITE_COUNT; i++)
+        if (radio_favorites[i] == radio_url)
+        {
+            start = (int8_t)i;
+            break;
+        }
+
+    for (uint8_t step = 1; step <= RADIO_FAVORITE_COUNT; step++)
+    {
+        uint8_t slot = (uint8_t)(((int)start + 1 + (int)step - 1) % RADIO_FAVORITE_COUNT);
+        if ((int8_t)slot == start)
+            continue; // lands back on the stream already playing
+        if (_radio_queue_favorite((int8_t)slot) >= 0)
+            return (int8_t)slot;
+    }
+    return -1;
+}
+
 // Opens *url* with the radio already up. Returns with radio_active set when the
 // TCP connection was established; silence after that is caught by _radio_poll().
 static void _radio_open(const String &url)
@@ -838,6 +936,7 @@ static void _radio_open(const String &url)
     radio_starting = false;
     radio_paused = false;
     portal_paused = false;
+    _save_last_source("radio");
     LOG("[RADIO] Stream connected (free heap %u KB)\n",
                   (unsigned)(ESP.getFreeHeap() / 1024));
     {
@@ -931,6 +1030,28 @@ static bool _radio_toggle_pause()
     portal_paused = radio_paused;
     LOG("[RADIO] %s\n", radio_paused ? "Paused" : "Resumed");
     return true;
+}
+
+// Idempotent pause / resume, for the button map's hold and click
+// (docs/gesture-map-v3.md §4.3). The map needs "pause, never resume" and
+// "resume, never pause"; the toggle above cannot express either, which is why
+// these exist rather than a second caller of it.
+//
+// Both report whether they CHANGED the state: an already-paused stream is a
+// no-op, and the map says a hold on a paused source must be silent, not a second
+// confirmation blink.
+static bool _radio_pause()
+{
+    if (!radio_active || player == nullptr || radio_paused)
+        return false;
+    return _radio_toggle_pause();
+}
+
+static bool _radio_resume()
+{
+    if (!radio_active || player == nullptr || !radio_paused)
+        return false;
+    return _radio_toggle_pause();
 }
 
 static void _json_radio(String &json)
@@ -5210,40 +5331,42 @@ void wifi_disable_for_show()
                   (unsigned)(ESP.getFreeHeap() / 1024));
 }
 
-// Toggles pause/resume of the current track (button short-press).
-void audio_toggle_pause()
-{
-    // A web stream is the one case where resuming with Wi-Fi up is correct: the
-    // audio is arriving over the radio, so the "WiFi on means choppy" rule below
-    // does not apply. It has its own path so the two never mix.
-    if (radio_active)
-    {
-        if (!_radio_toggle_pause())
-            LOG("%s\n", "[BUTTON] Radio cannot pause yet");
-        return;
-    }
+// ---------------------------------------------------------------------------
+// Transport commands for the button map
+// ---------------------------------------------------------------------------
+//
+// Pause and resume are EXPLICIT here because the wall map needs "pause, never
+// resume" (a hold) and "resume, never pause" (a click on a paused source). The
+// old audio_toggle_pause() could not express either, and it also refused to
+// resume while WiFi was up — a rule that no longer holds now that a standalone
+// show keeps the radio up when the heap allows it (_play_standalone's keep_wifi).
+// The console's own /api/pause still uses the toggle path; that is a user
+// asking for "the other state", which is a different intent.
 
-    if (player == nullptr)
-    {
-        LOG("%s\n", "[BUTTON] No track to pause");
-        return;
-    }
-    if (portal_paused)
-    {
-        // Resume only when WiFi is off — playing with WiFi on is choppy
-        // (the 2-press WiFi action pauses playback for the same reason).
-        if (WiFi.status() == WL_CONNECTED)
-        {
-            LOG("%s\n", "[BUTTON] Resume blocked — WiFi is on");
-            return;
-        }
-        _audio_resume();
-    }
-    else
-    {
-        _audio_pause();
-    }
-    LOG("[BUTTON] %s\n", portal_paused ? "Paused" : "Resumed");
+// Pauses the live source. Returns false when nothing was paused — including when
+// it is already paused, so the caller can stay silent (the map's "hold never
+// resumes" rule, applied to the no-op case).
+bool audio_pause_now()
+{
+    if (radio_active)
+        return _radio_pause();
+    if (player == nullptr || portal_paused || !player->isRunning())
+        return false;
+    _audio_pause();
+    LOG("%s\n", "[CTRL] paused (SD player)");
+    return true;
+}
+
+// Resumes the paused live source. Returns false when nothing was resumed.
+bool audio_resume_now()
+{
+    if (radio_active)
+        return _radio_resume();
+    if (player == nullptr || !portal_paused)
+        return false;
+    _audio_resume();
+    LOG("%s\n", "[CTRL] resumed (SD player)");
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -5261,6 +5384,14 @@ void audio_toggle_pause()
 bool audio_has_track()
 {
     return player != nullptr && (current_track.length() > 0 || radio_active);
+}
+
+// True while a live stream owns the decoder (playing or paused). The button map
+// branches on this: a radio "next" is a favourite advance, an SD "next" is the
+// playlist (docs/gesture-map-v3.md §4.1).
+bool audio_is_radio()
+{
+    return radio_active;
 }
 
 // True while the decoder is actually producing audio (not paused, not stopped).
@@ -5462,6 +5593,10 @@ static void _play_standalone(const String &path, const char *show_path)
         LOG("%s\n", "[PLAY] could not allocate the audio player");
         return;
     }
+
+    // Remembered for the idle click, which replays the last KIND of source
+    // (docs/gesture-map-v3.md §4.3). Written only when it changes.
+    _save_last_source("show");
 
     _play_path(path);
 
