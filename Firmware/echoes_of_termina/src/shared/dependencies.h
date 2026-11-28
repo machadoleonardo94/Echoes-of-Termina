@@ -29,7 +29,7 @@
 //*   • the boot-time /firmware.bin drop-in update (components/SDCARD/setup.h),
 //*   • POST /api/stage-firmware, POST /api/firmware/apply and GET /api/firmware's
 //*     staged-image detail (services/wifi_portal.h).
-//* Echoes V1 N8R2/N16 and Marajoara V3 keep the dual-slot path. ECHOES_OTA itself is
+//* Echoes V1 N8 and Marajoara V2/V3 keep the dual-slot path. ECHOES_OTA itself is
 //* derived in firmware_identity.h, before this file needs it.
 
 //? ---------------------- Framework --------------------------

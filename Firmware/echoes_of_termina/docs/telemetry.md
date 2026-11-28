@@ -43,7 +43,7 @@ Implemented now:
 | `ENABLED` | `ev=on, src=console` | Toggle turned on |
 | `DISABLED` | `ev=off, src=console` | Toggle turned off (written before the flag drops) |
 | `LOGS` | `ev=budget, kb` | Footprint crossed the 16 MB reporting threshold |
-| `SD` | `ev=mount, ok, mb, free_mb` | Card state at boot, and write failures on the serial log |
+| `SD` | `ev=mount\|bench, ok, mb, free_mb, w, r4k, r512, media, mkb` | Card state at boot; a write failure on the serial log; and one line per on-demand benchmark (`w`/`r4k`/`r512`/`media` in KB/s, `mkb` = media bytes read) |
 | `DROP` | `n` | Queue overflowed while a flush was deferred |
 | `HEAP` | `free, min, max, psram` (KB) | Hourly, plus one early sample |
 | `ENV` | `temp_c, cpu` | Hourly with `HEAP` |

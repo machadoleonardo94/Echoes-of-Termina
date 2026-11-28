@@ -2,29 +2,38 @@
 #define SD_BENCHMARK_H
 
 //? ------------------------------------------------------------------------------------------
-//*! microSD throughput benchmark — a one-shot measurement taken right after the card is
-//*! mounted, so the 1-bit bus decision on Marajoara_V3 can be backed by real numbers
-//*! instead of arithmetic.
+//*! microSD throughput check — on demand from the console's Diagnostics card.
 //*!
-//*! Enable with -DSD_BENCHMARK=1 in platformio.ini (off by default: it writes to the card
-//*! and costs a second or two at every boot).
+//*  It began as a boot-time -DSD_BENCHMARK=1 build to back the 1-vs-4-bit bus
+//*  decision for Marajoara_V3. That decision is closed by the hardware: every board
+//*  is 1-bit (V1 routes only D0; V2/V3 gave D2/D3 to the DAC's I2S), so there is no
+//*  bus to choose and nothing board-specific left to measure. What is still worth
+//*  answering is per-card — "is this card fast enough, and is it what it claims" —
+//*  and that is a question asked once, not on every boot.
 //*!
-//*! What it measures, in KB/s (bytes per millisecond):
-//*!   write      512 KB in 4 KB chunks      — portal uploads / any future recording
-//*!   read 4K    512 KB back in 4 KB chunks — what the decoder uses
-//*!   read 512B  the same file in 512 B chunks — worst case: one FATFS sector per call
-//*!   media      up to 4 MB of the largest file in /Echoes[/Music] — the real path
+//*  The console runs it from Diagnostics (POST /api/sdbench) and shows the numbers;
+//*  the serial log keeps the same [SDBENCH] lines. It is refused while a decoder or
+//*  a lightshow owns the SD bus.
 //*!
-//*! Reference: a 320 kbps MP3 consumes 40 KB/s, uncompressed 44.1/16 stereo WAV 176 KB/s.
+//*  When logging is enabled it also writes one `SD ev=bench` telemetry record per
+//*  run, so the numbers can be trended over months (a card wearing out, or one that
+//*  never was as fast as it claimed) instead of being read once from a serial log.
+//*  The record is flushed immediately: a benchmark is a deliberate, rare action and
+//*  the user may power the board off right after it.
+//*!
+//*  Measures, in KB/s (bytes per millisecond):
+//*    write      512 KB in 4 KB chunks      — portal uploads / any future recording
+//*    read 4K    512 KB back in 4 KB chunks — what the decoder uses
+//*    read 512B  the same file in 512 B chunks — worst case: one FATFS sector per call
+//*    media      up to 4 MB of the largest file in /Echoes[/Music] — the real path
+//*!
+//*  Reference: a 320 kbps MP3 consumes 40 KB/s, uncompressed 44.1/16 stereo WAV 176 KB/s.
+//*!
+//*  The 4 KB buffer is allocated for the run and freed. It is deliberately not .bss:
+//*  this is a diagnostic, and the release image should not pay 4 KB of heap for it.
 //? ------------------------------------------------------------------------------------------
 
 #include "shared/dependencies.h"
-
-#if !defined(SD_BENCHMARK)
-#define SD_BENCHMARK 0
-#endif
-
-#if SD_BENCHMARK
 
 #define SDBENCH_PATH "/Echoes/sdbench.tmp"
 #define SDBENCH_CHUNK 4096
@@ -32,15 +41,41 @@
 #define SDBENCH_SMALL_CHUNK 512
 #define SDBENCH_MEDIA_MAX (4UL * 1024UL * 1024UL)
 #define SDBENCH_MP3_KBPS 320
+// A card that is failing can make one 4 KB write/read take seconds. The run is
+// synchronous, so cap the whole benchmark rather than let a bad card hold the
+// loop forever. 60 s covers 4 MB of media at ~70 KB/s; a slower card times out
+// with an error, which is a useful result in itself.
+#define SDBENCH_TIMEOUT_MS 60000UL
 
-// One buffer, deliberately in .bss: the loop task's stack is only 8 KB.
-static uint8_t sdbench_buf[SDBENCH_CHUNK];
+static bool sdbench_expired(uint32_t deadline_ms)
+{
+    return (int32_t)(millis() - deadline_ms) >= 0;
+}
+
+// Everything the endpoint and the serial line need. Zeroed by sd_benchmark().
+struct SdBenchResult
+{
+    bool ok;                // write succeeded AND both core read tests produced data
+    uint8_t card_type;      // SD_MMC.cardType()
+    uint32_t card_mb;       // cardSize(), MB
+    uint32_t write_kbps;
+    uint32_t read4k_kbps;
+    uint32_t read512_kbps;
+    uint32_t media_kbps;
+    uint32_t media_kb;      // bytes actually read from the media file, KB
+    char media_name[64];    // basename only (privacy rule: no directories)
+    char error[48];         // why it failed, when ok == false
+};
 
 // Sequential read of *path* in *chunk*-sized pieces (capped at *max_bytes*, 0 = whole file).
-// Returns KB/s, or 0 if nothing could be read.
-static uint32_t sdbench_read(const char *path, size_t chunk, size_t max_bytes, size_t *bytes_out)
+// Returns KB/s, or 0 if nothing could be read or the deadline expired.
+static uint32_t sdbench_read(const char *path, size_t chunk, size_t max_bytes,
+                             uint8_t *buf, size_t buf_size, size_t *bytes_out,
+                             uint32_t deadline_ms, bool *timed_out)
 {
     *bytes_out = 0;
+    if (timed_out)
+        *timed_out = false;
 
     File f = SD_MMC.open(path, FILE_READ);
     if (!f || f.isDirectory())
@@ -50,22 +85,30 @@ static uint32_t sdbench_read(const char *path, size_t chunk, size_t max_bytes, s
         return 0;
     }
 
-    if (chunk > sizeof(sdbench_buf))
-        chunk = sizeof(sdbench_buf);
+    if (chunk > buf_size)
+        chunk = buf_size;
 
     size_t total = 0;
     uint32_t t0 = micros();
+    bool expired = false;
     int n;
     while ((max_bytes == 0 || total < max_bytes) &&
-           (n = f.read(sdbench_buf, chunk)) > 0)
+           (n = f.read(buf, chunk)) > 0)
     {
         total += (size_t)n;
+        if (sdbench_expired(deadline_ms))
+        {
+            expired = true;
+            break;
+        }
     }
     uint32_t dt_us = micros() - t0;
     f.close();
 
+    if (timed_out)
+        *timed_out = expired;
     *bytes_out = total;
-    if (total == 0 || dt_us == 0)
+    if (expired || total == 0 || dt_us == 0)
         return 0;
     return (uint32_t)(((uint64_t)total * 1000ULL) / dt_us); // bytes/ms == KB/s
 }
@@ -106,67 +149,131 @@ static void sdbench_pick_media(char *out, size_t out_len, size_t *size_out)
         *size_out = best;
 }
 
-void sd_benchmark()
+// Runs the full check. Logs the [SDBENCH] block and fills *out* for the console.
+// The caller must have verified that no decoder or show owns the bus.
+bool sd_benchmark(SdBenchResult &out)
 {
+    memset(&out, 0, sizeof(out));
+
     if (!sdcard)
     {
+        snprintf(out.error, sizeof(out.error), "no card mounted");
         LOG("%s\n", "[SDBENCH] no card mounted — skipped");
-        return;
+        return false;
     }
 
-    LOG("[SDBENCH] card type %d, %llu MB — writing %u KB test file\n",
-                  (int)SD_MMC.cardType(),
-                  SD_MMC.cardSize() / (1024ULL * 1024ULL),
-                  (unsigned)(SDBENCH_WRITE_CHUNKS * SDBENCH_CHUNK / 1024));
+    out.card_type = SD_MMC.cardType();
+    out.card_mb = (uint32_t)(SD_MMC.cardSize() / (1024ULL * 1024ULL));
+
+    LOG("[SDBENCH] card type %d, %u MB — writing %u KB test file\n",
+        (int)out.card_type, (unsigned)out.card_mb,
+        (unsigned)(SDBENCH_WRITE_CHUNKS * SDBENCH_CHUNK / 1024));
+
+    const uint32_t deadline_ms = millis() + SDBENCH_TIMEOUT_MS;
+
+    // On demand, so the 4 KB is the run's cost and not the image's. The endpoint
+    // refuses while audio is active, which is the only time the heap is tight.
+    uint8_t *buf = (uint8_t *)malloc(SDBENCH_CHUNK);
+    if (buf == nullptr)
+    {
+        snprintf(out.error, sizeof(out.error), "no memory for the 4 KB buffer");
+        LOG("%s\n", "[SDBENCH] 4 KB buffer allocation failed");
+        return false;
+    }
 
     // ── write ───────────────────────────────────────────────────────────────
-    memset(sdbench_buf, 0xA5, sizeof(sdbench_buf));
+    memset(buf, 0xA5, SDBENCH_CHUNK);
     File f = SD_MMC.open(SDBENCH_PATH, FILE_WRITE);
     if (!f)
     {
+        free(buf);
+        snprintf(out.error, sizeof(out.error), "cannot open %s", SDBENCH_PATH);
         LOG("[SDBENCH] cannot open %s for writing — is the card write-protected?\n",
-                      SDBENCH_PATH);
-        return;
+            SDBENCH_PATH);
+        return false;
     }
+    const size_t expected = (size_t)SDBENCH_WRITE_CHUNKS * SDBENCH_CHUNK;
     uint32_t t0 = micros();
     size_t written = 0;
+    bool write_timeout = false;
     for (int i = 0; i < SDBENCH_WRITE_CHUNKS; i++)
-        written += f.write(sdbench_buf, sizeof(sdbench_buf));
+    {
+        if (sdbench_expired(deadline_ms))
+        {
+            write_timeout = true;
+            break;
+        }
+        written += f.write(buf, SDBENCH_CHUNK);
+    }
     f.close();
 
     uint32_t dt_us = micros() - t0;
-    uint32_t kb = (uint32_t)(written / 1024);
+    out.write_kbps = dt_us ? (uint32_t)(((uint64_t)written * 1000ULL) / dt_us) : 0;
     LOG("[SDBENCH] write      %4u KB in %5u ms = %5u KB/s%s\n",
-                  kb, dt_us / 1000,
-                  dt_us ? (uint32_t)(((uint64_t)written * 1000ULL) / dt_us) : 0,
-                  written ? "" : "  (FAILED)");
+        (unsigned)(written / 1024), dt_us / 1000,
+        (unsigned)out.write_kbps,
+        write_timeout ? "  (TIMEOUT)" : (written == expected ? "" : "  (SHORT/FAILED)"));
 
-    if (written == 0)
+    if (write_timeout)
     {
         SD_MMC.remove(SDBENCH_PATH);
-        return;
+        free(buf);
+        snprintf(out.error, sizeof(out.error), "timed out after %u ms", (unsigned)SDBENCH_TIMEOUT_MS);
+        return false;
+    }
+    if (written != expected)
+    {
+        SD_MMC.remove(SDBENCH_PATH);
+        free(buf);
+        snprintf(out.error, sizeof(out.error), "short write: %u of %u bytes",
+                 (unsigned)written, (unsigned)expected);
+        return false;
     }
 
     // ── reads ───────────────────────────────────────────────────────────────
     size_t n4k = 0, n512 = 0;
-    uint32_t r4k = sdbench_read(SDBENCH_PATH, SDBENCH_CHUNK, 0, &n4k);
-    uint32_t r512 = sdbench_read(SDBENCH_PATH, SDBENCH_SMALL_CHUNK, 0, &n512);
+    bool read_timeout = false;
+    out.read4k_kbps = sdbench_read(SDBENCH_PATH, SDBENCH_CHUNK, 0, buf, SDBENCH_CHUNK,
+                                   &n4k, deadline_ms, &read_timeout);
+    if (!read_timeout)
+        out.read512_kbps = sdbench_read(SDBENCH_PATH, SDBENCH_SMALL_CHUNK, 0, buf,
+                                        SDBENCH_CHUNK, &n512, deadline_ms, &read_timeout);
 
     LOG("[SDBENCH] read 4KB   %4u KB           = %5u KB/s\n",
-                  (unsigned)(n4k / 1024), r4k);
+        (unsigned)(n4k / 1024), (unsigned)out.read4k_kbps);
     LOG("[SDBENCH] read 512B  %4u KB           = %5u KB/s\n",
-                  (unsigned)(n512 / 1024), r512);
+        (unsigned)(n512 / 1024), (unsigned)out.read512_kbps);
+
+    if (read_timeout)
+    {
+        SD_MMC.remove(SDBENCH_PATH);
+        free(buf);
+        snprintf(out.error, sizeof(out.error), "timed out after %u ms", (unsigned)SDBENCH_TIMEOUT_MS);
+        return false;
+    }
 
     // ── real media file, if the card has one ────────────────────────────────
     char media[128];
-    size_t media_size = 0;
-    sdbench_pick_media(media, sizeof(media), &media_size);
+    sdbench_pick_media(media, sizeof(media), nullptr);
     if (media[0])
     {
         size_t nm = 0;
-        uint32_t rm = sdbench_read(media, SDBENCH_CHUNK, SDBENCH_MEDIA_MAX, &nm);
-        LOG("[SDBENCH] media      %4u KB (%s) = %5u KB/s\n",
-                      (unsigned)(nm / 1024), media, rm);
+        bool media_timeout = false;
+        out.media_kbps = sdbench_read(media, SDBENCH_CHUNK, SDBENCH_MEDIA_MAX,
+                                      buf, SDBENCH_CHUNK, &nm, deadline_ms, &media_timeout);
+        out.media_kb = (uint32_t)(nm / 1024);
+        const char *slash = strrchr(media, '/');
+        snprintf(out.media_name, sizeof(out.media_name), "%s", slash ? slash + 1 : media);
+        LOG("[SDBENCH] media      %4u KB (%s) = %5u KB/s%s\n",
+            (unsigned)out.media_kb, out.media_name, (unsigned)out.media_kbps,
+            media_timeout ? "  (TIMEOUT)" : "");
+        if (media_timeout)
+        {
+            SD_MMC.remove(SDBENCH_PATH);
+            free(buf);
+            snprintf(out.error, sizeof(out.error), "timed out after %u ms", (unsigned)SDBENCH_TIMEOUT_MS);
+            return false;
+        }
     }
     else
     {
@@ -174,24 +281,26 @@ void sd_benchmark()
     }
 
     SD_MMC.remove(SDBENCH_PATH);
+    free(buf);
 
     // ── verdict: headroom against the slowest measured read ─────────────────
-    uint32_t slowest = r4k;
-    if (r512 && (!slowest || r512 < slowest))
-        slowest = r512;
+    uint32_t slowest = out.read4k_kbps;
+    if (out.read512_kbps && (!slowest || out.read512_kbps < slowest))
+        slowest = out.read512_kbps;
     if (slowest)
         LOG("[SDBENCH] %u kbps MP3 needs %u KB/s — headroom %ux (slowest read %u KB/s)\n",
-                      (unsigned)SDBENCH_MP3_KBPS, (unsigned)(SDBENCH_MP3_KBPS / 8),
-                      (unsigned)(slowest / (SDBENCH_MP3_KBPS / 8)), (unsigned)slowest);
+            (unsigned)SDBENCH_MP3_KBPS, (unsigned)(SDBENCH_MP3_KBPS / 8),
+            (unsigned)(slowest / (SDBENCH_MP3_KBPS / 8)), (unsigned)slowest);
     else
         LOG("%s\n", "[SDBENCH] reads failed — no throughput figure");
+
+    // `ok` means the card accepted the write and both core read tests returned
+    // data. A zero read rate is a failed benchmark even if the write succeeded;
+    // the media read is optional and does not change this verdict.
+    out.ok = out.read4k_kbps > 0 && out.read512_kbps > 0;
+    if (!out.ok)
+        snprintf(out.error, sizeof(out.error), "read test failed");
+    return out.ok;
 }
-
-#else
-
-// Disabled: drop -DSD_BENCHMARK=1 from platformio.ini to compile this instead.
-void sd_benchmark() {}
-
-#endif // SD_BENCHMARK
 
 #endif // SD_BENCHMARK_H

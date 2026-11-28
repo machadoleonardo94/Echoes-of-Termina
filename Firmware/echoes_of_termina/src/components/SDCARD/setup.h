@@ -19,6 +19,17 @@ bool setup_SDCARD()
     // D0+D1 and no D2/D3 — so 4-bit was never available. 1-bit at 20 MHz is
     // ~2.5 MB/s, roughly two orders of magnitude above what FLAC playback plus
     // streamed lightshows need.
+    //
+    // MOUNTED ONCE, AT BOOT, AND NEVER AGAIN. The card sits on the lid connector
+    // and the product rule is that power is removed before anyone touches it:
+    // there is no hot-swap, no card-detect pin and no runtime unmount/remount by
+    // design. A card missing here is a boot-time state — sdcard = false and the
+    // SD features are off for this run — not a fault the loop is meant to
+    // recover from. If it disappears later (a contact loss the rule says must
+    // not happen), the FS calls fail and the only trace is the serial log: a
+    // missing card cannot write a record saying it is missing, and the next boot
+    // is what re-reads it. Do not add end()/begin() retries, a health probe or a
+    // card-detect interrupt to support an action the product forbids.
     // SD_MMC.setPins(SDMMC_CLK, SDMMC_CMD, SDMMC_D0, SDMMC_D1, SDMMC_D2, SDMMC_D3);
     SD_MMC.setPins(SDMMC_CLK, SDMMC_CMD, SDMMC_D0);
     if (!SD_MMC.begin("/sdcard", true))

@@ -54,6 +54,8 @@
 //*!    POST /api/radio/pause → toggle pause/resume of the current stream
 //*!    POST /api/radio/stop  → stop the stream and free the decoder
 //*!    POST /api/radio/favorite → body: slot=0..2&url=…  (empty url clears it)
+//*!    POST /api/sdbench   → run the SD throughput check (Diagnostics card);
+//*!                           409 while a decoder or show owns the SD bus
 //? ------------------------------------------------------------------------------------------
 
 // FTP is a build switch declared in shared/dependencies.h (PORTAL_ENABLE_FTP),
@@ -68,6 +70,7 @@
 #define WIFI_MIN_HEAP_KB 70
 
 #include "shared/dependencies.h"
+#include "components/SDCARD/features/sd_benchmark.h"
 #include <WebServer.h>
 #include <vector>
 #include <esp_sntp.h>
@@ -122,6 +125,23 @@ static volatile bool player_eof = false;
 #define RADIO_START_TIMEOUT_MS 6000    // "connected but no audio" verdict
 #define RADIO_TLS_MIN_HEAP_KB 60       // mbedTLS handshake does not fit below this
 #define RADIO_HTTP_MIN_HEAP_KB 18      // decoder + stream buffer headroom
+// A stream that has produced audio must keep advancing its playhead. isRunning()
+// does not mean "audio is arriving": the library keeps m_f_running true while it
+// retries a socket that is already gone, so a lost stream looks identical to a
+// playing one and never reaches the timeout verdict below. Watch the playhead.
+// One 10 s window is long enough to ride out a TCP retransmit and short enough
+// that the mask does not sit silent for the rest of the evening.
+#define RADIO_STALL_MS 10000           // no playhead progress = the stream is dead
+#define RADIO_STALL_MAX_RETRIES 2      // automatic reopens before an error is reported
+#define RADIO_STALL_REOPEN_MS 2500     // let the player teardown settle, then reopen
+#define RADIO_STALL_RETRY_RESET_S 60   // this much continuous audio clears the retries
+// Free heap at the first decoded second. Below this, lwIP cannot keep feeding a
+// 128 kbit/s stream's TCP window while the console polls. Bench data (builds
+// 26-28, gesture-map-v3.md §6.8) kept 18-24 KB while decoding; the field unit on
+// 2026-11-28 ran at 12-14 KB and starved after 34 s. This is a warning line, not
+// a refusal — a quiet, low-bitrate station may survive on less, and the stall
+// watchdog is what actually acts.
+#define RADIO_THIN_HEAP_KB 20
 // Measured on Echoes V1 with the 8x512 I2S DMA patch (docs/webradio-memory-review.md):
 //   new Audio()            ~30 KB   (16 KB DMA ring + object)
 //   connecttohost()        ~11 KB   (8 KB input buffer + TCP)
@@ -129,6 +149,15 @@ static volatile bool player_eof = false;
 // so a stream needs ~64 KB from the pre-player point, not the ~120 KB the
 // 16x512 DMA version needed. These gates are that plus margin; they exist to
 // refuse early with numbers, not to encode a hard hardware limit.
+//
+// Field measurement 2026-11-28 (V1, 12 LEDs, console open, AP+STA, build 51):
+//   78 KB before the player -> 48 after new Audio() -> 38 connected -> 14 KB
+//   once the MP3 decoder was up -> the stream starved at t=34 s. The same path
+//   on the bench (builds 26-28) started at 89-90 KB, opened the stream at
+//   47-56 KB and left 18-24 KB while decoding — so the field unit was roughly
+//   10 KB short at the moment it mattered, not 14.
+// The gates below cannot create RAM; what changed is that the 14 KB case is now
+// reported as thin headroom and a stalled playhead is handled, not hung on.
 #define RADIO_START_MIN_HEAP_KB 75     // before new Audio(): player + stream buffers + decoder + margin
 #define RADIO_DECODE_MIN_HEAP_KB 45    // after new Audio(): stream buffers + decoder + margin
 
@@ -142,7 +171,16 @@ static String radio_error = "";        // last failure, shown by the console
 static uint32_t radio_started_ms = 0;
 static uint32_t radio_open_heap_kb = 0; // free heap when the stream opened (for the OOM verdict)
 static bool radio_eof_seen = false;    // audio_eof_stream() fired
-static bool radio_running_seen = false; // [MEM] probe: first decoded frame logged
+static bool radio_running_seen = false; // first decoded second logged (not just isRunning())
+
+// Playhead liveness. getAudioCurrentTime() is the only progress signal the
+// library exposes for a webstream (getFilePos() stays 0 there). A frozen value
+// while m_f_running is still true is the field "collapse": audio stops, the
+// library keeps writing to a dead socket once a second, and the heap decays
+// until the board reboots. See _radio_poll().
+static uint32_t radio_playhead_s = 0;  // last getAudioCurrentTime() seen
+static uint32_t radio_playhead_ms = 0; // when it last changed
+static uint8_t radio_stall_retries = 0; // automatic reopens since a user start
 
 static bool radio_pending = false;
 static String radio_pending_url = "";
@@ -677,7 +715,7 @@ static void _ensure_player()
     // decoder. Must happen before the first connecttohost() — the library
     // refuses a resize after the audio path is initialised.
     player->setBufsize(1600 * 4, -1);
-    player->setPinout(I2C_BCLK, I2C_LRC, I2C_DOUT);
+    player->setPinout(I2S_BCLK, I2S_LRC, I2S_DOUT);
     // Seeds player_volume_percent and player_volume from NVS, then hands the
     // derived step to the freshly built decoder.
     _load_volume_percent();
@@ -808,6 +846,8 @@ static int8_t _radio_queue_favorite(int8_t slot)
         return -1;
     if (!_radio_url_valid(radio_favorites[(uint8_t)slot]))
         return -1;
+    // A person asking for a station is a fresh start: the stall budget resets.
+    radio_stall_retries = 0;
     radio_pending = true;
     radio_pending_url = radio_favorites[(uint8_t)slot];
     radio_pending_at_ms = millis() + RADIO_PENDING_DELAY_MS;
@@ -882,6 +922,8 @@ static void _radio_open(const String &url)
     radio_url = url;
     radio_active = false;
     radio_starting = true;
+    radio_playhead_s = 0;
+    radio_playhead_ms = millis();
 
     // Preflight the whole radio budget before touching the heap. With the
     // 8x512 DMA patch, new Audio() costs ~30 KB (16 KB of it the DMA ring),
@@ -983,17 +1025,6 @@ static void _radio_poll()
     if (radio_starting || player == nullptr)
         return;
 
-    // One line per stream: the decoder's negotiated format, which is what tells
-    // you whether an odd-sounding station is HE-AAC, mono or a low sample rate.
-    if (!radio_running_seen && player->isRunning())
-    {
-        radio_running_seen = true;
-        LOG("[RADIO] decoder running: rate=%u ch=%u bits=%u\n",
-                      (unsigned)player->getSampleRate(),
-                      (unsigned)player->getChannels(),
-                      (unsigned)player->getBitsPerSample());
-    }
-
     if (radio_eof_seen)
     {
         radio_eof_seen = false;
@@ -1006,8 +1037,91 @@ static void _radio_poll()
     if (radio_paused)
         return;
 
+    // -- playhead liveness ----------------------------------------------------
+    // The one thing that separates "playing" from "wedged": a live stream moves
+    // getAudioCurrentTime() forward every second. The library keeps isRunning()
+    // true while it retries a dead socket, so without this check a lost stream is
+    // indistinguishable from a playing one and the mask stays silent until the
+    // heap runs out (field log 2026-11-28: t frozen at 34 s, one
+    // "write(): fail ... errno: 11" per second, heap 9 -> 8 KB).
     if (player->isRunning())
+    {
+        const uint32_t pos = player->getAudioCurrentTime();
+
+        if (pos != radio_playhead_s)
+        {
+            // The first *decoded* second is the first moment the format is real.
+            // Right after connecttohost() isRunning() is already true but the
+            // library still reports its 16 kHz/mono defaults, so the old probe
+            // here printed a rate the stream did not actually use.
+            if (!radio_running_seen && pos > 0)
+            {
+                radio_running_seen = true;
+                const uint32_t kb = ESP.getFreeHeap() / 1024;
+                LOG("[RADIO] decoder running: rate=%u ch=%u bits=%u (heap %u KB)\n",
+                    (unsigned)player->getSampleRate(),
+                    (unsigned)player->getChannels(),
+                    (unsigned)player->getBitsPerSample(),
+                    (unsigned)kb);
+                // Numbers, not a refusal: a quiet low-bitrate station can live on
+                // less, and the watchdog below is what actually acts.
+                if (kb < RADIO_THIN_HEAP_KB)
+                    LOG("[RADIO] thin headroom: %u KB free while decoding, ~%u KB needed for the "
+                        "TCP window + console — a stall is likely (the console is the other user of "
+                        "this heap; a PSRAM board has the headroom)\n",
+                        (unsigned)kb, (unsigned)RADIO_THIN_HEAP_KB);
+            }
+            radio_playhead_s = pos;
+            radio_playhead_ms = now;
+            // Continuous playback is the only thing that clears the reopen budget.
+            if (pos >= RADIO_STALL_RETRY_RESET_S && radio_stall_retries)
+                radio_stall_retries = 0;
+            return;
+        }
+
+        // A stream that never reports a position cannot be watched this way; the
+        // 6 s "no audio" verdict below is what catches those.
+        if (radio_playhead_s == 0)
+            return;
+
+        if (now - radio_playhead_ms < RADIO_STALL_MS)
+            return;
+
+        // Stalled. Release first: deleting the player is what stops the library's
+        // own retry loop (the 1 Hz write failures in the log) and hands the whole
+        // audio footprint back before the reopen.
+        const uint32_t stuck_s = (now - radio_playhead_ms) / 1000UL;
+        const uint32_t heap_kb = ESP.getFreeHeap() / 1024;
+        LOG("[RADIO] stalled at t=%u s — no progress for %u s (heap %u KB), releasing the player\n",
+            (unsigned)radio_playhead_s, (unsigned)stuck_s, (unsigned)heap_kb);
+        telemetry_event(TELEM_RADIO, "ev=stall");
+
+        String stalled_url = radio_url;
+        _release_audio();
+
+        radio_stall_retries++;
+        if (radio_stall_retries <= RADIO_STALL_MAX_RETRIES)
+        {
+            // Reopen behind the loop, exactly like a console Play, so the status
+            // polls keep answering while the player is rebuilt.
+            radio_error = "stream stalled — reconnecting (" +
+                          String((unsigned)radio_stall_retries) + "/" +
+                          String((unsigned)RADIO_STALL_MAX_RETRIES) + ")";
+            radio_pending = true;
+            radio_pending_url = stalled_url;
+            radio_pending_at_ms = millis() + RADIO_STALL_REOPEN_MS;
+            LOG("[RADIO] reopen %u/%u queued in %u ms\n",
+                (unsigned)radio_stall_retries, (unsigned)RADIO_STALL_MAX_RETRIES,
+                (unsigned)RADIO_STALL_REOPEN_MS);
+        }
+        else
+        {
+            _radio_set_error("stream stalled — no audio for " + String((unsigned)stuck_s) +
+                             " s at " + String((unsigned)heap_kb) + " KB free; stopped after " +
+                             String((unsigned)RADIO_STALL_MAX_RETRIES) + " reconnects");
+        }
         return;
+    }
 
     if (now - radio_started_ms < RADIO_START_TIMEOUT_MS)
         return;
@@ -1034,6 +1148,9 @@ static bool _radio_toggle_pause()
     radio_paused = !radio_paused;
     // The lightshow playhead and the standby monitor both read portal_paused.
     portal_paused = radio_paused;
+    // A pause freezes the playhead on purpose. Re-arm the watchdog clock on the
+    // resume, or the first poll after a long pause would see a 10 s "stall".
+    radio_playhead_ms = millis();
     LOG("[RADIO] %s\n", radio_paused ? "Paused" : "Resumed");
     return true;
 }
@@ -2138,6 +2255,13 @@ code{font-family:ui-monospace,monospace;font-size:.72rem;color:#aadcff;overflow-
     and device state changes. Off by default &mdash; nothing is written until you
     enable it. Download individual days in the card below, or manage the folder
     from the main window's SD Card browser. Serial timestamps are always on.</div>
+  <div class="note" style="margin-top:10px"><b>SD card throughput</b></div>
+  <div class="ctl" style="margin-top:6px">
+    <button class="btn" id="sdbench-run">Benchmark SD</button>
+  </div>
+  <div class="note" id="sdbench-out">Writes a 512 KB test file, reads it back in 4 KB and
+    512 B chunks, then times the largest media file. Takes a few seconds, and only runs
+    with no track or lightshow loaded.</div>
   <div class="note" style="margin-top:8px">This page polls the board in the
     background, and a poll is <b>not</b> activity: the radio drops five minutes after
     your last click, and the page goes offline with it. Press the mask (or hold
@@ -2744,6 +2868,37 @@ document.getElementById('logs-erase').addEventListener('click',function(){
     .catch(function(e){ alert('Erase failed: '+e.message); });
 });
 
+// ── SD card throughput (Diagnostics) ───────────────────────────────────────
+// On demand by design: the old build-time benchmark ran at boot for a bus-width
+// decision that the hardware settled. The numbers are per card, so they are read
+// when someone asks, and the board refuses while audio or a show owns the bus.
+var sdbenchBtn=document.getElementById('sdbench-run');
+if(sdbenchBtn) sdbenchBtn.addEventListener('click',function(){
+  var out=document.getElementById('sdbench-out');
+  sdbenchBtn.disabled=true;
+  out.className='note';
+  out.textContent='Running \u2014 writing 512 KB, then reading it back\u2026';
+  post('/api/sdbench','').then(function(r){
+    return r.json().then(function(d){ return {code:r.status,d:d}; });
+  }).then(function(x){
+    var d=x.d||{};
+    if(!d.ok){
+      out.className='note err';
+      out.textContent=d.error||('failed (HTTP '+x.code+')');
+      return;
+    }
+    out.className='note ok';
+    var s='Card '+d.card_mb+' MB \u2014 write '+d.write_kbps+' KB/s';
+    s+=', read 4K '+d.read4k_kbps+' KB/s';
+    s+=', read 512B '+d.read512_kbps+' KB/s';
+    if(d.media_kbps) s+=', media '+d.media_kbps+' KB/s ('+d.media+', '+d.media_kb+' KB)';
+    out.textContent=s;
+  }).catch(function(e){
+    out.className='note err';
+    out.textContent='Failed: '+e.message;
+  }).then(function(){ sdbenchBtn.disabled=false; });
+});
+
 // ── Download logs ──────────────────────────────────────────────────────────
 // The list is the real folder, so a day that was deleted or renamed elsewhere
 // disappears here too. Downloads go through the existing /api/download handler.
@@ -3196,19 +3351,54 @@ setInterval(refreshNet,10000);
 // Page handlers
 // ---------------------------------------------------------------------------
 
+// A console page is ~32 KB and used to go out as ONE write. On a slow client
+// that write blocks the main loop for 1.5-2.2 s even with a healthy heap, and
+// for 10-19 s once the decoder has left only 9-11 KB and lwIP cannot allocate
+// the TX pbuf chain. The I2S DMA is 93 ms, so every console reload during a
+// stream starved the decoder and looked like a radio stall (field log
+// 2026-11-28: [LOOP] portal blocked 18918 ms, then [RADIO] stalled).
+//
+// Serve the page in 1 KB pieces and pump the decoder between them: the transfer
+// still takes the same wall time, but the stream keeps its buffer filled. At the
+// measured page rate (~15-21 KB/s) that is one pump every 50-65 ms, inside the
+// 93 ms I2S DMA. The small pieces also fit in the heap that is left at 10 KB,
+// where the 32 KB chain did not. _radio_poll() may release the player on a
+// stall; the page keeps sending, which is the right order — the console must
+// not be held hostage by the radio.
+#define PORTAL_PAGE_CHUNK 1024
+
+static void _portal_send_page_P(PGM_P page, size_t total)
+{
+    portal_server.setContentLength(total);
+    portal_server.send(200, "text/html", ""); // headers only; body follows
+
+    while (total > 0)
+    {
+        const size_t n = (total > PORTAL_PAGE_CHUNK) ? PORTAL_PAGE_CHUNK : total;
+        portal_server.sendContent_P(page, n);
+        page += n;
+        total -= n;
+
+        if (player != nullptr)
+        {
+            player->loop();
+            _radio_poll();
+        }
+    }
+}
+
 static void _portal_root()
 {
     power_saving_note_page();
 
-    // The page is served straight from .rodata: send_P() runs strlen_P, sets
-    // Content-Length and writes the flash array without building a String (see
-    // docs/webradio-memory-review.md §5.6). Measured 92 -> 90 KB free around the
-    // call, all of it lwIP TX buffers, none of it a copy.
+    // The page is served straight from .rodata: no String copy, and no template
+    // (see docs/webradio-memory-review.md §5.6). The chunking is about the loop,
+    // not the heap: see _portal_send_page_P().
     // No-store: after a flash the browser must not keep an older page.
     portal_server.sendHeader("Cache-Control", "no-store, must-revalidate");
     portal_server.sendHeader("Pragma", "no-cache");
     portal_server.sendHeader("Expires", "0");
-    portal_server.send_P(200, "text/html", PORTAL_HTML);
+    _portal_send_page_P(PORTAL_HTML, strlen_P(PORTAL_HTML));
 }
 
 static void _portal_control()
@@ -3217,7 +3407,7 @@ static void _portal_control()
     portal_server.sendHeader("Cache-Control", "no-store, must-revalidate");
     portal_server.sendHeader("Pragma", "no-cache");
     portal_server.sendHeader("Expires", "0");
-    portal_server.send_P(200, "text/html", CONTROL_HTML);
+    _portal_send_page_P(CONTROL_HTML, strlen_P(CONTROL_HTML));
 }
 
 static void _portal_status()
@@ -3594,6 +3784,8 @@ static void _portal_radio_play()
     }
 
     radio_error = "";
+    // Explicit Play from the console is a user start: the stall budget resets.
+    radio_stall_retries = 0;
     radio_pending = true;
     radio_pending_url = url;
     radio_pending_at_ms = millis() + RADIO_PENDING_DELAY_MS;
@@ -4306,6 +4498,60 @@ static void _portal_logs_erase()
     uint32_t freed = telemetry_erase_all();
     String json = "{\"freed_kb\":" + String((unsigned long)(freed / 1024UL)) + "}";
     portal_server.send(200, "application/json", json);
+}
+
+// SD throughput on demand (Diagnostics card). This used to be a boot-time
+// -DSD_BENCHMARK=1 build aimed at a bus-width decision the hardware has already
+// settled — every board is 1-bit now — so the remaining question is per-card:
+// "is this card fast enough, and is it what it claims". That question is asked
+// once, from the console, not on every boot (see sd_benchmark.h).
+//
+// Refused while the decoder or a lightshow owns the SD bus: the write test would
+// starve a track, and a paused player still holds the decoder's buffers.
+static void _portal_sdbench()
+{
+    power_saving_note_http();
+    if (player != nullptr || is_lightshow_playing() ||
+        radio_active || radio_starting || radio_pending)
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"stop audio, radio or the lightshow first\"}");
+        return;
+    }
+
+    SdBenchResult r;
+    const bool ok = sd_benchmark(r);
+
+    String json = "{\"ok\":";
+    json += ok ? "true" : "false";
+    json += ",\"card_mb\":" + String((unsigned long)r.card_mb);
+    json += ",\"card_type\":" + String((unsigned)r.card_type);
+    json += ",\"write_kbps\":" + String((unsigned long)r.write_kbps);
+    json += ",\"read4k_kbps\":" + String((unsigned long)r.read4k_kbps);
+    json += ",\"read512_kbps\":" + String((unsigned long)r.read512_kbps);
+    json += ",\"media_kbps\":" + String((unsigned long)r.media_kbps);
+    json += ",\"media_kb\":" + String((unsigned long)r.media_kb);
+    json += ",\"media\":\"" + _json_escape(String(r.media_name)) + "\"";
+    json += ",\"error\":\"" + _json_escape(String(r.error)) + "\"}";
+    portal_server.send(200, "application/json", json);
+
+    // One telemetry record per press, when logging is enabled: the point of an
+    // on-demand check is the trend over months (a card that is wearing out, or
+    // one that was never as fast as it claimed), not the single number. Short
+    // keys: mb = card size, w/r4k/r512/media = KB/s, mkb = media bytes read.
+    // Written after the reply so the SD flush never delays the console.
+    if (telemetry_is_enabled())
+    {
+        char kv[160];
+        snprintf(kv, sizeof(kv),
+                 "ev=bench,ok=%d,mb=%lu,w=%lu,r4k=%lu,r512=%lu,media=%lu,mkb=%lu",
+                 ok ? 1 : 0, (unsigned long)r.card_mb,
+                 (unsigned long)r.write_kbps, (unsigned long)r.read4k_kbps,
+                 (unsigned long)r.read512_kbps, (unsigned long)r.media_kbps,
+                 (unsigned long)r.media_kb);
+        telemetry_event(TELEM_SD, kv);
+        telemetry_flush_now();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -5850,6 +6096,7 @@ void start_wifi_portal()
     portal_server.on("/api/logs", HTTP_GET, _portal_logs);
     portal_server.on("/api/logs", HTTP_POST, _portal_logs);
     portal_server.on("/api/logs/erase", HTTP_POST, _portal_logs_erase);
+    portal_server.on("/api/sdbench", HTTP_POST, _portal_sdbench);
     // Bench build: the card hides itself when /api/stress says enabled=false, so a
     // release image keeps the endpoints but never shows the panel.
     portal_server.on("/api/stress", HTTP_GET, _portal_stress);
@@ -6149,7 +6396,9 @@ void audio_restart_track()
     if (radio_active)
     {
         // Same idea for a stream: reconnect, do not seek. Queued so the button
-        // handler never blocks on a TCP connect.
+        // handler never blocks on a TCP connect. This is a user-requested
+        // restart, so it gets a fresh stall budget just like console Play.
+        radio_stall_retries = 0;
         radio_pending = true;
         radio_pending_url = radio_url;
         radio_pending_at_ms = millis() + RADIO_PENDING_DELAY_MS;
@@ -6194,6 +6443,11 @@ static void _release_audio()
     radio_starting = false;
     radio_eof_seen = false;
     radio_running_seen = false;
+    // The playhead belongs to the player that is about to be deleted; a new
+    // stream starts its own. radio_stall_retries is deliberately NOT reset here:
+    // the stall path calls this function and counts the reopen after it.
+    radio_playhead_s = 0;
+    radio_playhead_ms = 0;
 
     if (player == nullptr)
         return;

@@ -51,9 +51,9 @@ void i2s_output_test()
 
     const i2s_pin_config_t pins = {
         .mck_io_num = I2S_PIN_NO_CHANGE,
-        .bck_io_num = I2C_BCLK,
-        .ws_io_num = I2C_LRC,
-        .data_out_num = I2C_DOUT,
+        .bck_io_num = I2S_BCLK,
+        .ws_io_num = I2S_LRC,
+        .data_out_num = I2S_DOUT,
         .data_in_num = I2S_PIN_NO_CHANGE};
 
     esp_err_t err = i2s_driver_install(I2S_TEST_PORT, &cfg, 0, NULL);
@@ -71,7 +71,7 @@ void i2s_output_test()
     }
 
     LOG("[BEEP] %d Hz tone for %d ms on BCLK=%d LRC=%d DOUT=%d — listen now\n",
-                  I2S_TEST_FREQ, I2S_TEST_MS, I2C_BCLK, I2C_LRC, I2C_DOUT);
+                  I2S_TEST_FREQ, I2S_TEST_MS, I2S_BCLK, I2S_LRC, I2S_DOUT);
 
     static int16_t buf[I2S_TEST_FRAMES * 2];
     const uint32_t total_frames = (uint32_t)I2S_TEST_RATE * I2S_TEST_MS / 1000;

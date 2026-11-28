@@ -44,8 +44,15 @@ void setup_ESP32()
     heap_caps_malloc_extmem_enable((size_t)-1);
 #endif
 
-    LOG("[PINOUT] %s — PSRAM %s\n", PINOUT_NAME,
-        PINOUT_PSRAM_AVAILABLE ? "enabled" : "disabled");
+    // The latch pin is the one line that decides whether the board stays powered
+    // after the touch is released: a map that names the wrong GPIO leaves the PMOS
+    // hold branch open and the board only runs while the button's diode feeds Q2.
+    // The strip pin is the other one a revision mix-up silently breaks. Logging
+    // both, plus the button, makes a mismatch visible in the first five lines of
+    // every field log instead of looking like a power fault.
+    LOG("[PINOUT] %s — PSRAM %s | latch IO%d, button IO%d, LED IO%d\n", PINOUT_NAME,
+        PINOUT_PSRAM_AVAILABLE ? "enabled" : "disabled",
+        (int)latch, (int)button, (int)Mask_output);
 
     //* Heap census — deliberately only calls that never dereference a TLSF
     //* control block, so this stays safe even if a heap handle is corrupt.

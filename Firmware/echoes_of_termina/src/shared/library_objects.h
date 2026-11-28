@@ -49,6 +49,6 @@ Preferences internal_storage;
 #ifndef MAJORA_LED_COUNT_DEFAULT
 #define MAJORA_LED_COUNT_DEFAULT 28
 #endif
-Adafruit_NeoPixel majora(MAJORA_LED_COUNT_DEFAULT, LED_output, NEO_RGB + NEO_KHZ800); // 5mm PTH LEDs on Majora's Mask
+Adafruit_NeoPixel majora(MAJORA_LED_COUNT_DEFAULT, Mask_output, NEO_RGB + NEO_KHZ800); // 5mm PTH LEDs on Majora's Mask
 
 #endif // PROJECT_GLOBAL_OBJECTS

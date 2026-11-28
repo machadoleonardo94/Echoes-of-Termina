@@ -3,6 +3,10 @@
 
 #include "shared/dependencies.h"
 
+// readings.h is compiled after this file (shared/dependencies.h order), so the
+// boot-time rail sample below needs its prototype here.
+void adc_sample_battery();
+
 //? ------------------------------------------------------------------------------------------
 //*! net_manager — the radio: an AP that is always up, two saved networks, and a
 //*!  station attempt that never blocks the loop.
@@ -32,6 +36,19 @@
 // NET_SLOT_COUNT lives in net_api.h: the console validates against it.
 #define NET_AP_SSID_DEFAULT "Echoes"
 #define NET_AP_PASS_DEFAULT "abcd1234"
+
+// Boot-time rail settling, immediately before the first radio start.
+//
+// The spike that can still brown this rail out is esp_wifi_start's PHY
+// calibration, and it lands inside the first WiFi.mode()/softAP(). This delay
+// does NOT reduce that spike — nothing in firmware can — it only guarantees that
+// the SD mount, the telemetry folder scan and (bench build) a stress-report
+// write have finished and the 3V3 bulk has recovered before the radio draws.
+// 100 ms is the bench default; override from platformio.ini with
+// -DNET_RADIO_SETTLE_MS=0 (measure the rate) or 300 (test a longer settle).
+#ifndef NET_RADIO_SETTLE_MS
+#define NET_RADIO_SETTLE_MS 100UL
+#endif
 
 // Let the AP be up and beaconing before the radio also starts a station attempt: the
 // association current spike is the one that browns this rail out, and the two events
@@ -142,6 +159,14 @@ static bool _net_ap_start()
 
     // AP_STA when a station attempt is (or will be) running next to the AP.
     WiFi.mode(WIFI_AP_STA);
+#if defined(ECHOES_WIFI_TX_DBM) && (ECHOES_WIFI_TX_DBM > 0)
+    // Cap BEFORE softAP() starts the radio. This is the same bench knob the
+    // station path already uses; the AP start is the first radio event of the
+    // boot and was previously uncapped. The PHY calibration still runs inside
+    // esp_wifi_start, so if a boot still browns out with this in place, the spike
+    // is the calibration — not the beacons or the association bursts.
+    WiFi.setTxPower((wifi_power_t)(ECHOES_WIFI_TX_DBM * 4));
+#endif
     if (!WiFi.softAP(net_ap_ssid, net_ap_pass))
     {
         LOG("[NET] softAP failed for \"%s\"\n", net_ap_ssid);
@@ -300,6 +325,21 @@ void net_begin()
     LOG("[NET] %u saved network(s), last-good %s; AP \"%s\"\n", (unsigned)slots,
         (net_last_slot < NET_SLOT_COUNT) ? String((unsigned)net_last_slot + 1).c_str() : "none",
         net_ap_ssid);
+
+    // Everything before this line — SD mount, telemetry folder scan, a stress
+    // report write on the boot after a bench run — is done. Give the 3V3 bulk a
+    // moment before the radio's calibration spike asks the AP2112K for its
+    // current. See NET_RADIO_SETTLE_MS.
+    LOG("[NET] 3V3 settle %u ms before the radio start\n", (unsigned)NET_RADIO_SETTLE_MS);
+    delay(NET_RADIO_SETTLE_MS);
+
+    // Pair the radio start with the rail it starts from. The ADC sees V_REG (the
+    // source, upstream of the LDO), not the 3V3 node, but a low cell here is what
+    // separates "the AP2112K had no dropout left" from "the source was fine and
+    // the 3V3 load collapsed". One line per boot; compare it with the boots that
+    // brown out. The 3V3 node itself needs a scope.
+    adc_sample_battery();
+    LOG("[NET] radio start: cell %u mV\n", (unsigned)adcVoltage);
 
     if (!_net_ap_start())
     {

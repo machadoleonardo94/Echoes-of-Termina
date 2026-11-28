@@ -148,8 +148,8 @@ static void stress_store_result(const StressResult &result)
 
 static uint16_t stress_sample()
 {
-    uint32_t raw = (uint32_t)analogRead(adc_input);
-    uint32_t mv = 4UL * esp_adc_cal_raw_to_voltage(raw, &adc_cal);
+    uint32_t raw = (uint32_t)analogRead(adc_rail);
+    uint32_t mv = (uint32_t)(ADC_RAIL_SCALE * esp_adc_cal_raw_to_voltage(raw, &adc_cal));
     if (mv > 65535UL)
         mv = 65535UL;
     return (uint16_t)mv;
@@ -382,9 +382,9 @@ static bool stress_audio_begin(uint16_t tone_hz)
 
     const i2s_pin_config_t pins = {
         .mck_io_num = I2S_PIN_NO_CHANGE,
-        .bck_io_num = I2C_BCLK,
-        .ws_io_num = I2C_LRC,
-        .data_out_num = I2C_DOUT,
+        .bck_io_num = I2S_BCLK,
+        .ws_io_num = I2S_LRC,
+        .data_out_num = I2S_DOUT,
         .data_in_num = I2S_PIN_NO_CHANGE};
 
     esp_err_t err = i2s_driver_install(I2S_NUM_0, &cfg, 0, nullptr);

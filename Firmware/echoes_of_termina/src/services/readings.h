@@ -7,10 +7,10 @@ void read_adc();
 void adc_sample_battery();
 
 /*
-ADC_ATTEN_DB_2_5
-V(ADC)<1050mV
-V_reg(max) = 4.2V
-V(ADC)/V_reg <= 0.25
+ADC1, 12 dB attenuation, eFuse-calibrated.
+V1: one rail divider (0.25 x V), scale = 4.0.
+V2/V3: rail and cell dividers (0.1852 x V), scale = 5.4.
+The scale macros live in pinout.h so a board change is one edit.
 */
 
 // The button service used to live here (setup_button_interrupt() + check_button()
@@ -19,13 +19,18 @@ V(ADC)/V_reg <= 0.25
 // 2 = WiFi, 3 = mode switch, long = show) and could not carry a second button.
 // This file keeps the analog input only.
 
-// One battery sample. Shared by read_adc() (serial, every 60 s) and telemetry.h
+// One power sample. Shared by read_adc() (serial, every 60 s) and telemetry.h
 // (VOLT event, every 120 s) so there is exactly one ADC path, not two with
-// slightly different calibration.
+// slightly different calibration. V1 samples the rail only; V2/V3 also sample
+// adc_cell when the pin is defined.
 void adc_sample_battery()
 {
-    adcReading = analogRead(adc_input);
-    adcVoltage = 4 * esp_adc_cal_raw_to_voltage(adcReading, &adc_cal);
+    adcReading = analogRead(adc_rail);
+    adcVoltage = (uint32_t)(ADC_RAIL_SCALE * esp_adc_cal_raw_to_voltage(adcReading, &adc_cal));
+#if defined(adc_cell)
+    adcCellReading = analogRead(adc_cell);
+    adcCellVoltage = (uint32_t)(ADC_CELL_SCALE * esp_adc_cal_raw_to_voltage(adcCellReading, &adc_cal));
+#endif
 }
 
 void read_adc()

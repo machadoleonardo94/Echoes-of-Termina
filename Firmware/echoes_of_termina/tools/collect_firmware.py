@@ -9,8 +9,7 @@ manifest:
 
     releases/Echoes_V1_N8_B20.bin
     releases/Echoes_V1_N4_B20.bin
-    releases/Echoes_V1_N16_B20.bin
-    releases/Echoes_V2_N8_B20.bin
+    releases/Echoes_V2_N8R2_B20.bin
     releases/Marajoara_V3_N8R2_B20.bin
     releases/latest.json
     releases/SHA256SUMS.txt
@@ -61,10 +60,9 @@ DEFAULT_BASE_URL = "https://pub-758fbb0c0c8d4b1aba2a21dd83aa909e.r2.dev/Echoes/"
 # Human names used in the filename. The board ID remains the manifest's stable
 # contract; this map only makes the R2 object listing readable.
 FILE_STEMS = {
-    "echoes-v1-n8r2": "Echoes_V1_N8",
+    "echoes-v1-n8": "Echoes_V1_N8",
     "echoes-v1-n4": "Echoes_V1_N4",
-    "echoes-v1-n16": "Echoes_V1_N16",
-    "echoes-v2": "Echoes_V2_N8",
+    "echoes-v2": "Echoes_V2_N8R2",
     "marajoara-v3": "Marajoara_V3_N8R2",
 }
 

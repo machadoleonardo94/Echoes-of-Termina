@@ -39,9 +39,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 BOARD_NAMES = {
-    "echoes-v1-n8r2": "Echoes V1 (N8R2)",
+    "echoes-v1-n8": "Echoes V1 (N8)",
     "echoes-v1-n4": "Echoes V1 (N4)",
-    "echoes-v1-n16": "Echoes V1 (N16)",
     "echoes-v2": "Echoes V2",
     "marajoara-v3": "Marajoara V3",
 }

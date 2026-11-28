@@ -38,7 +38,11 @@
 // any press restores the AP. Keeping two windows also made the behaviour impossible
 // to explain to a user watching the console go offline.
 #define POWER_SAVING_RADIO_IDLE_MS (5UL * 60UL * 1000UL)
-#define POWER_SAVING_SLEEP_IDLE_MS (30UL * 60UL * 1000UL)
+// There is no separate sleep window: the radios-off cue and the light sleep
+// follow in the same pass (see the "one transition, not two" note in
+// power_saving()). The old 30-minute constant was vestigial and made the boot
+// banner claim a schedule the code does not keep (field log 2026-11-28: "sleep
+// at 30 min" then light sleep at idle 302 s).
 
 // How long a housekeeping wake stays silent. One sleep cycle is 10 s; 2 s covers the
 // pass that follows the wake (clock poll, alarm poll, the decision to go back down)
@@ -279,6 +283,17 @@ static uint32_t _power_fix_time(time_t before, uint64_t rtc_before)
     return slept_s;
 }
 
+// How long the most recent light sleep actually kept the CPU gated. The loop's
+// stage timer subtracts this: a deliberate 10 s sleep is not a blocked stage,
+// and counting it wrote one "[LOOP] power blocked 10045 ms" per standby cycle
+// (field log 2026-11-28 18:34-18:38, a column of them).
+static uint32_t power_last_sleep_ms = 0;
+
+uint32_t power_saving_last_sleep_ms()
+{
+    return power_last_sleep_ms;
+}
+
 static void _power_sleep()
 {
     uint32_t idle_s = (millis() - power_idle_since_ms) / 1000UL;
@@ -325,7 +340,9 @@ static void _power_sleep()
     // digital domain is clock-gated, or the board powers itself off in sleep.
     rtc_gpio_hold_en((gpio_num_t)latch);
 
+    const uint32_t sleep_t0 = millis();
     esp_light_sleep_start();
+    power_last_sleep_ms = millis() - sleep_t0;
 
     // The loop did not run while the digital domain was asleep. Reset the stall
     // baseline on EVERY cycle: the WAKE record is only written once per outer
@@ -377,7 +394,13 @@ static void _power_sleep()
     // A 10 s timer wake is housekeeping, not news: the board goes straight back to
     // sleep. Logging one line per timer wake was half the flood (6 a minute, all day),
     // so only a real wake is reported — a touch, or anything unexpected.
-    if (cause != ESP_SLEEP_WAKEUP_TIMER)
+    //
+    // UNDEF (cause 0 — the IDF enum value, not exported by this core's
+    // esp_sleep.h) means the light sleep did not take at all: a wake source was
+    // already asserted when it was armed, which on this product means a finger
+    // still on the touch. The 2026-11-28 17:20 log shows that state logging once
+    // per ~30 ms for as long as the button was held. It is neither a wake nor news.
+    if (cause != ESP_SLEEP_WAKEUP_TIMER && (int)cause != 0)
         LOG("[POWER] wake cause=%d, time=%ld, heap=%u KB\n",
             (int)cause, (long)time(nullptr),
             (unsigned)(ESP.getFreeHeap() / 1024));
@@ -417,7 +440,7 @@ void power_saving_begin()
     power_standby_announced = false;
     power_initialized = true;
     _power_cpu(240);
-    LOG("%s\n", "[POWER] standby monitor armed (radios at 5 min, sleep at 30 min)");
+    LOG("%s\n", "[POWER] standby monitor armed (radios off and light sleep after 5 min quiet)");
 }
 
 // Standby on demand — the 4 s gesture, after its cancelable grace
@@ -476,7 +499,9 @@ static void _power_off_cutoff(uint32_t mv)
     _power_clear_strip();
     digitalWrite(latch, LOW);
     delay(50); // let the gate settle before the CPU stops
+#if PINOUT_LATCH_RTC
     rtc_gpio_hold_en((gpio_num_t)latch);
+#endif
 
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     esp_deep_sleep_start(); // does not return
@@ -552,7 +577,8 @@ static void _power_low_battery()
 //
 // Light sleep, not deep sleep, because the latch has to stay driven HIGH through
 // the sleep (the RTC hold does that) and the RAM state — clock, alarm, lightshow —
-// is what a wake would otherwise rebuild. The price is the sleep current.
+// is what a wake would otherwise rebuild. V1's latch is IO13, which is RTC-capable,
+// so it uses the same path as V2/V3.
 //
 // Consequences recorded rather than fixed: the TP4056 keeps trickling into a
 // sleeping board (no end-of-charge), a battery-only device drains slowly instead of
@@ -592,8 +618,11 @@ void power_saving_power_off()
 
     // Hold the gate HIGH through the sleep. It is already high; the hold is what
     // stops it floating while the digital domain is clock-gated — the same reason
-    // _power_sleep() arms it.
+    // _power_sleep() arms it. All supported boards (V1 IO13, V2/V3 IO4) have an
+    // RTC latch; the guard remains for a future board that does not.
+#if PINOUT_LATCH_RTC
     rtc_gpio_hold_en((gpio_num_t)latch);
+#endif
 
     // ── The line that is HIGH right now is not a wake request ───────────────
     // It is the finger that made the gesture, or a module that has not let go.
@@ -614,7 +643,9 @@ void power_saving_power_off()
     if (digitalRead(button) == HIGH)
     {
         LOG("%s\n", "[POWER] touch held through the wait — reviving instead of sleeping");
+#if PINOUT_LATCH_RTC
         rtc_gpio_hold_dis((gpio_num_t)latch);
+#endif
         ESP.restart();
     }
 
@@ -659,7 +690,9 @@ void power_saving_power_off()
     rtc_gpio_deinit((gpio_num_t)button);
     // The gate stays high the whole time (it is the supply, not a power button);
     // only the RTC hold is released, so setup() owns the pad again.
+#if PINOUT_LATCH_RTC
     rtc_gpio_hold_dis((gpio_num_t)latch);
+#endif
 
     // Restart rather than resume: the radio, the decoder and the player were all
     // torn down for the off state, and the boot sequence is the honest way back.

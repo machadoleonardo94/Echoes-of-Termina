@@ -102,9 +102,9 @@ void setup_bluetooth_mode()
     // (A2DP_LEGACY_I2S_SUPPORT=1 is set in platformio.ini for ESP-IDF 5.x).
     i2s_pin_config_t pin_cfg;
     pin_cfg.mck_io_num = I2S_PIN_NO_CHANGE;
-    pin_cfg.bck_io_num = I2C_BCLK;   // 17
-    pin_cfg.ws_io_num = I2C_LRC;     // 18
-    pin_cfg.data_out_num = I2C_DOUT; // 16
+    pin_cfg.bck_io_num = I2S_BCLK;
+    pin_cfg.ws_io_num = I2S_LRC;
+    pin_cfg.data_out_num = I2S_DOUT;
     pin_cfg.data_in_num = I2S_PIN_NO_CHANGE;
     a2dp_sink.set_pin_config(pin_cfg);
     heap_probe("bt: pin config");

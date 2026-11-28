@@ -13,7 +13,9 @@ long globalTimer = 0;
 long loopCounter = 0;
 
 uint32_t adcReading = 0;
-uint32_t adcVoltage = 0;
+uint32_t adcVoltage = 0;      // rail/VCC, used by the under-load guard
+uint32_t adcCellReading = 0;
+uint32_t adcCellVoltage = 0; // V2/V3 cell channel; 0 on V1
 #define MAX_ADC_SAMPLES 8
 #define OVERSAMPLING_RESOLUTION 3 // 2^3 = 8 samples
 

@@ -4,7 +4,7 @@
 //*!
 //*  Every value is a build flag (platformio.ini), not something inferred at runtime. A board
 //*  ID has to distinguish boards that share a pinout but not a flash layout: Echoes V1
-//*  N8R2, Echoes V1 N4 and Echoes V1 N16 are the same PCB with different modules.
+//*  N8 and N4 are the same PCB with different modules; V2 and V3 are N8R2.
 //? ------------------------------------------------------------------------------------------
 
 #ifndef ECHOES_FIRMWARE_IDENTITY_H
@@ -59,12 +59,10 @@
 // field. The mapping is deliberately explicit: the board ID is the stable contract.
 static inline const char *echoes_board_name()
 {
-    if (strcmp(ECHOES_BOARD_ID, "echoes-v1-n8r2") == 0)
-        return "Echoes V1 (N8R2)";
+    if (strcmp(ECHOES_BOARD_ID, "echoes-v1-n8") == 0)
+        return "Echoes V1 (N8)";
     if (strcmp(ECHOES_BOARD_ID, "echoes-v1-n4") == 0)
         return "Echoes V1 (N4)";
-    if (strcmp(ECHOES_BOARD_ID, "echoes-v1-n16") == 0)
-        return "Echoes V1 (N16)";
     if (strcmp(ECHOES_BOARD_ID, "echoes-v2") == 0)
         return "Echoes V2";
     if (strcmp(ECHOES_BOARD_ID, "marajoara-v3") == 0)

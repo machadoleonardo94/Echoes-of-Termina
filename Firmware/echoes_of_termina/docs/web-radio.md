@@ -100,6 +100,62 @@ the handshake, which no PSRAM-less board has alongside a decoder. The library
 calls `setInsecure()`, so certificates are not validated; this is a lab feature,
 not a trust boundary.
 
+### 2.1 Field failure, 2026-11-28 — "the stream collapses"
+
+A V1 (no PSRAM, 12 LEDs, console open, AP+STA, build 51) played
+`http://stream.laut.fm/lofi` (audio/mpeg, 128 kbit/s stereo, `icy-metaint:
+16000`) and the log showed a smaller budget than the bench at every step. The
+table in §2 is the builds 13-17 snapshot; the newer bench run is
+`gesture-map-v3.md` §6.8:
+
+| Point | Field log (build 51) | Bench, builds 26-28 |
+|---|---|---|
+| before `new Audio()` | ≈78 KB (derived) | 89-90 KB |
+| after the player | 48 KB | 47-56 KB |
+| connected (`connecttohost`) | 38 KB | ~47 KB |
+| MP3 decoder up | **14 KB** | 18-24 KB |
+
+What follows is not a decode failure. At t=34 s the playhead froze and the
+library began printing
+
+```
+[E][WiFiClient.cpp:429] write(): fail on fd 50, errno: 11, "No more processes"
+```
+
+once a second, while `isRunning()` stayed true and the heap crept from 9 KB to
+8 KB. `errno 11` is `EAGAIN` — the socket could not take the bytes.
+ESP32-audioI2S tries to recover a lost webstream itself, from inside
+`player->loop()` (`lostStreamDetection()` / `httpPrint()`), and it keeps
+`m_f_running` true across those attempts. The app therefore has no way to tell a
+retrying stream from a playing one: `_radio_poll()`'s `isRunning()` test never
+fires, and the retry — which cannot succeed on a socket that is already gone —
+repeats once a second. The mask sits silent (in the field run, until the board
+was power-cycled; the heap was still drifting down when the log was cut).
+
+The volume and LED changes at t=22 s and t=27 s are the moment the user noticed,
+not the cause: both only write NVS and set a value, and the stream was already
+running on ~12 KB of headroom. The field unit simply had ~10 KB less than the
+bench at the moment it mattered, and the bench itself was running on 18-24 KB —
+a margin that has never been comfortable. Nothing in the radio path can create
+that RAM; what the firmware can do is stop pretending the stream is alive:
+
+- `_radio_poll()` now watches `getAudioCurrentTime()` and treats 10 s without
+  progress as a stall: it logs the stall with its heap, deletes the player (which
+  also stops the 1 Hz write storm), and reopens the same station up to **twice**
+  with a 2.5 s gap. Continuous playback for 60 s clears the retry budget, and an
+  explicit Play resets it. After the last retry the console shows
+  `stream stalled — no audio for N s at H KB free; stopped after 2 reconnects`.
+- The first **decoded** second prints the real format
+  (`rate=44100 ch=2 bits=16`) — the old line printed the library's 16 kHz
+  defaults because `isRunning()` is already true right after `connecttohost()` —
+  and, below 20 KB free, a `thin headroom` warning that names the number.
+
+The honest fix for the field unit is more headroom: PSRAM (Marajoara V3), or a
+leaner image on V1 (the levers in `webradio-memory-review.md` §6). The 75/45 KB
+gates still cannot tell 14 KB from the bench's 18-24 KB at the point where it
+matters, which is why the warning is emitted at the first decoded second, when
+the decoder's 22.7 KB has actually been spent.
+
 ---
 
 ## 3. Firmware behaviour
@@ -117,6 +173,8 @@ not a trust boundary.
      main loop**, never in the WebServer handler.
 3. `_radio_poll()` runs every 500 ms after `player->loop()`:
    - `audio_eof_stream()` → `stream ended`;
+   - the playhead has not moved for 10 s while `isRunning()` is true → `stalled`,
+     the player is released and the station is reopened up to twice (§2.1);
    - `!isRunning()` for 6 s after connect → `no audio — …` and the player is
      released so the portal gets its heap back;
    - `audio_showstation()` / `audio_showstreamtitle()` fill the ICY metadata.
@@ -147,9 +205,11 @@ I2S but keeps the TCP connection and buffers, exactly like the SD player.
 
 ### 3.3 Limits
 
-- **No auto-reconnect.** A 24/7 stream that drops stays stopped until Play is
-  pressed. A retry loop needs a backoff and a bench-tested abort path; it is not
-  in this build.
+- **Bounded auto-reconnect.** A stream that stops advancing its playhead for 10 s
+  is released and reopened, at most twice in a row (60 s of continuous playback
+  or a manual Play clears the budget). This is a stall recovery, not a
+  keep-alive: a station that is simply offline ends on
+  `stream stalled — … stopped after 2 reconnects` instead of looping for ever.
 - **No station directory, no search.** Favorites are URLs.
 - **Favorites are URLs, not names.** A display name would need a second NVS key
   per slot and a second input; the console shows the URL.

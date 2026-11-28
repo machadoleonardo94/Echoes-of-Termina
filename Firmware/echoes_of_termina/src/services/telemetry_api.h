@@ -38,7 +38,7 @@ enum TelemetryEvent : uint8_t
     TELEM_DISABLED,   // toggle off
     TELEM_DROP,       // queue overflow while writes were deferred
     TELEM_LOGS,       // budget notice, erase
-    TELEM_SD,         // write failure
+    TELEM_SD,         // card state at boot, write failures, on-demand throughput
     // Phase 3+ producers. Declared now so later phases do not renumber.
     TELEM_MODE,
     TELEM_IDLE,

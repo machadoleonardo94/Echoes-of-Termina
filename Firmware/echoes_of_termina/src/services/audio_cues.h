@@ -704,9 +704,9 @@ static uint32_t cue_wire_open(bool deep = false)
 
     const i2s_pin_config_t pins = {
         .mck_io_num = I2S_PIN_NO_CHANGE,
-        .bck_io_num = I2C_BCLK,
-        .ws_io_num = I2C_LRC,
-        .data_out_num = I2C_DOUT,
+        .bck_io_num = I2S_BCLK,
+        .ws_io_num = I2S_LRC,
+        .data_out_num = I2S_DOUT,
         .data_in_num = I2S_PIN_NO_CHANGE};
 
     // Fails when the decoder (or anything else) already holds the port — a cue is never

@@ -6668,16 +6668,6 @@
 	)
 	(wire
 		(pts
-			(xy 250.19 91.44) (xy 247.65 91.44)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "00871754-7787-4a47-96da-d01736e8cefc")
-	)
-	(wire
-		(pts
 			(xy 106.68 86.36) (xy 106.68 99.06)
 		)
 		(stroke
@@ -6908,6 +6898,16 @@
 	)
 	(wire
 		(pts
+			(xy 247.65 83.82) (xy 250.19 83.82)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "16119a3a-b3eb-45c8-9278-c4c58aef50fc")
+	)
+	(wire
+		(pts
 			(xy 189.23 132.08) (xy 189.23 125.73)
 		)
 		(stroke
@@ -6935,6 +6935,16 @@
 			(type default)
 		)
 		(uuid "1a30536d-df65-483b-9793-38102fae469d")
+	)
+	(wire
+		(pts
+			(xy 247.65 86.36) (xy 250.19 86.36)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "1aaf4008-c367-4ad0-9729-d1f1860ce634")
 	)
 	(wire
 		(pts
@@ -7088,16 +7098,6 @@
 	)
 	(wire
 		(pts
-			(xy 247.65 86.36) (xy 250.19 86.36)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "24fe857c-4162-40c9-8542-20bd00e22f6f")
-	)
-	(wire
-		(pts
 			(xy 97.79 34.29) (xy 102.87 34.29)
 		)
 		(stroke
@@ -7248,16 +7248,6 @@
 	)
 	(wire
 		(pts
-			(xy 250.19 78.74) (xy 247.65 78.74)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "33d826b8-655f-4320-876e-b379cbe28309")
-	)
-	(wire
-		(pts
 			(xy 71.12 99.06) (xy 78.74 99.06)
 		)
 		(stroke
@@ -7375,16 +7365,6 @@
 			(type default)
 		)
 		(uuid "4404256c-7e6f-49b6-bb8e-ae18d1796f5a")
-	)
-	(wire
-		(pts
-			(xy 247.65 88.9) (xy 250.19 88.9)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "4556e2b1-2914-4d92-9d4f-0a007bca8e1e")
 	)
 	(wire
 		(pts
@@ -8868,16 +8848,6 @@
 	)
 	(wire
 		(pts
-			(xy 247.65 83.82) (xy 250.19 83.82)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "ed85cbe6-73e1-46b2-bbdd-8cab47e5ceb7")
-	)
-	(wire
-		(pts
 			(xy 62.23 50.8) (xy 62.23 54.61)
 		)
 		(stroke
@@ -8895,16 +8865,6 @@
 			(type default)
 		)
 		(uuid "ef33e911-ac2c-4351-aa8b-794e771f08ed")
-	)
-	(wire
-		(pts
-			(xy 250.19 71.12) (xy 247.65 71.12)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "f1a7bffe-6d4b-48f6-a995-7243fb81ccf8")
 	)
 	(wire
 		(pts
@@ -9288,7 +9248,7 @@
 	)
 	(global_label "Button_GPIO"
 		(shape input)
-		(at 250.19 71.12 0)
+		(at 250.19 48.26 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -9298,7 +9258,7 @@
 		)
 		(uuid "28667659-80c9-48a7-8c4a-690b82045365")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 259.1018 71.12 0)
+			(at 264.7865 48.26 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9310,7 +9270,7 @@
 	)
 	(global_label "SD_D3"
 		(shape input)
-		(at 250.19 55.88 0)
+		(at 250.19 78.74 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -9320,7 +9280,7 @@
 		)
 		(uuid "2b6e1293-0739-4401-a7ab-c9422e5257d1")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 261.6417 55.88 0)
+			(at 259.1018 78.74 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9574,7 +9534,7 @@
 	)
 	(global_label "MIC_SCK"
 		(shape input)
-		(at 250.19 83.82 0)
+		(at 250.19 86.36 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -9584,7 +9544,7 @@
 		)
 		(uuid "7351da1b-2f4e-45bd-8435-374ca27fdc56")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 261.2185 83.82 0)
+			(at 260.1299 86.36 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9904,7 +9864,7 @@
 	)
 	(global_label "MIC_WS"
 		(shape input)
-		(at 250.19 81.28 0)
+		(at 250.19 83.82 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -9914,7 +9874,7 @@
 		)
 		(uuid "b2fd2970-fb18-478b-bec9-79f2be52233d")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 265.2097 81.28 0)
+			(at 261.2185 83.82 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9970,7 +9930,7 @@
 	)
 	(global_label "Strip_out"
 		(shape input)
-		(at 250.19 88.9 0)
+		(at 250.19 81.28 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -9980,7 +9940,7 @@
 		)
 		(uuid "d2ca08f0-24c7-44a1-b0ed-d7fd11d0c241")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 259.1018 88.9 0)
+			(at 265.2097 81.28 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10058,7 +10018,7 @@
 	)
 	(global_label "SD_D1"
 		(shape input)
-		(at 250.19 48.26 0)
+		(at 250.19 71.12 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -10068,7 +10028,7 @@
 		)
 		(uuid "e08f1d7a-d688-4ad9-84cf-cf30443b17d7")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 264.7865 48.26 0)
+			(at 259.1018 71.12 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10168,7 +10128,7 @@
 	)
 	(global_label "SD_D2"
 		(shape input)
-		(at 250.19 86.36 0)
+		(at 250.19 88.9 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -10178,7 +10138,7 @@
 		)
 		(uuid "fd4378ae-ac26-4f1c-8cee-61d713d703b3")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 260.1299 86.36 0)
+			(at 259.1018 88.9 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10190,7 +10150,7 @@
 	)
 	(global_label "latch_enable"
 		(shape input)
-		(at 250.19 78.74 0)
+		(at 250.19 55.88 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -10200,7 +10160,7 @@
 		)
 		(uuid "fe22a291-644f-4766-997a-ecee63496e80")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 259.1018 78.74 0)
+			(at 261.6417 55.88 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -18583,7 +18543,7 @@
 				(hide yes)
 			)
 		)
-		(property "Datasheet" "https://www.lcsc.com/datasheet/lcsc_datasheet_2303231030_Honor-Elec-HG1V107M5509PC_C5438847.pdf"
+		(property "Datasheet" "~"
 			(at 30.48 120.65 0)
 			(effects
 				(font
@@ -18592,7 +18552,7 @@
 				(hide yes)
 			)
 		)
-		(property "Description" "220uF ±20% 35V Aluminum Electrolytic Capacitors 2000hrs@105℃"
+		(property "Description" "Polarized capacitor"
 			(at 30.48 120.65 0)
 			(effects
 				(font
@@ -19118,7 +19078,7 @@
 				(hide yes)
 			)
 		)
-		(property "Datasheet" "https://www.lcsc.com/datasheet/lcsc_datasheet_2303231030_Honor-Elec-HG1V107M5509PC_C5438847.pdf"
+		(property "Datasheet" "~"
 			(at 114.3 135.89 0)
 			(effects
 				(font
@@ -19127,7 +19087,7 @@
 				(hide yes)
 			)
 		)
-		(property "Description" "220uF ±20% 35V Aluminum Electrolytic Capacitors 2000hrs@105℃"
+		(property "Description" "Polarized capacitor"
 			(at 114.3 135.89 0)
 			(effects
 				(font
