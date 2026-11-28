@@ -456,6 +456,49 @@ Deliverables from the numbers:
    reached, cap the volume; the lights number may be limited by the trace simulation,
    not by this bench.
 
+### 9.1 First run — 2026-11-27 20:19, 12-LED unit, `mode=both`, battery
+
+`[STRESS] start: mode=both supply=battery leds=12 tone=1000 step=500 size=25 floor=3300`
+
+| step (bright/anim) | rail | model load | sag | source→rail |
+|---|---|---|---|---|
+| 25 / 9 | 4140 mV | 70 mA | 44 mV | 628 mΩ |
+| 50 / 19 | 4080 | 141 | 104 | 737 |
+| 75 / 29 | 4068 | 211 | 116 | 549 |
+| 100 / 39 | 4036 | 282 | 148 | 524 |
+| 125 / 49 | 4040 | 352 | 144 | 409 |
+| 150 / 58 | 4000 | 423 | 184 | 434 |
+| 175 / 68 | 3960 | 494 | 224 | 453 |
+| 200 / 78 | 3900 | 564 | 284 | 503 |
+| 225 / 88 | 3888 | 635 | 296 | 466 |
+| 250 / 98 | 3872 | 705 | 312 | 442 |
+| 255 / 100 | 3872 | 720 | 312 | 433 |
+
+`V_off = 4184 mV`, `V_min = 3872 mV`, `sag = 312 mV`, **`end=NORMAL`** — the ramp
+completed without a reset.
+
+What this settles, and what it does not:
+
+- **The 12-LED unit's lights alone do not brown it out**, at any brightness, on a cell
+  at 4.18 V. Deliverable 2 is answered for this configuration.
+- **But the margin is 72 mV.** The board is documented (§10.11 of the gesture map) as
+  browning out at a ~3800 mV rail on battery. At full white it sits at 3872 mV. One
+  weaker cell, a colder pack, or a longer cable and the lights alone cross the line.
+- **The source resistance is ~430–440 mΩ** at the top of the ramp. The 628–737 mΩ
+  readings at 70–141 mA are quantisation, not physics: the ADC is ~2.5 mV per step on a
+  44 mV sag, so /3, so the low-current r values are mostly noise. Trust the high-current
+  end — and note it is a *load-dependent* number here because `both` mixes audio into
+  the slope, exactly as §9 warns.
+- **Extrapolated limit:** with `V = V_off − R·I` and the 3800 mV threshold,
+  `I_max ≈ (4184 − 3800) / 0.43 ≈ 890 mA`. A 28-LED mask at the same duty draws well
+  past that, so **the wall mask needs a current/brightness derate on battery**, or the
+  strip will brown the board out exactly where §10.11 says it does. This is the
+  derate rule (deliverable 4) with a number attached.
+- Still open: the audio-only row, the 28-LED unit, USB vs battery, and a run on a cell
+  below 3.9 V. The next run should use `-DPOWER_LOW_RAIL_MV` unchanged but a **lower
+  `floor`** so the guard does not end the ramp before the interesting part, and should
+  start from a partially discharged pack — 4.18 V is the easy case.
+
 ---
 
 ## 10. Confounders and hazards
