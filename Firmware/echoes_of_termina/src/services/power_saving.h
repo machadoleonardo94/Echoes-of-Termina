@@ -109,6 +109,12 @@ static bool power_networks_off = false;
 static bool power_initialized = false;
 static bool power_force_check = false;
 
+// True once the radios are down — the state a sleeping board lives in. Instruments
+// use it to stay quiet: the bench log showed the ADC writing one line a minute and
+// the telemetry VOLT record opening the card every two minutes, for the whole of a
+// standby session, which is neither quiet nor what §7 says the session costs.
+bool power_saving_standby_active() { return power_networks_off; }
+
 // Standby telemetry. Once asleep, the timer wakes the board every 10 s and it
 // goes straight back down; logging each cycle would write ~17k lines/day and open
 // the card every 10 s forever. So SLEEP is emitted once per standby session and

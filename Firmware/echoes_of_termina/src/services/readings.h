@@ -31,10 +31,25 @@ void adc_sample_battery()
 void read_adc()
 {
     static uint32_t lastUpdate = 0;
+    static uint16_t last_logged_mv = 0;
     if (millis() - lastUpdate < 60000)
         return;
     lastUpdate = millis();
     adc_sample_battery();
+
+    // Silent while the radios are down. `millis()` keeps counting through light sleep
+    // (the core advances the esp_timer by the sleep duration), so this line used to
+    // fire once a minute for the entire standby session — 1440 lines a day for a
+    // number that moves by tens of mV an hour. The telemetry VOLT record still
+    // captures the trend; this line is for a human watching a bench.
+    if (power_saving_standby_active())
+        return;
+
+    // And even awake, only when the reading actually moved: a stable rail repeating
+    // the same value every minute is not information.
+    if (last_logged_mv != 0 && abs((int)adcVoltage - (int)last_logged_mv) < 40)
+        return;
+    last_logged_mv = adcVoltage;
     LOG("[ADC] reading=%u voltage=%u mV\n",
         (unsigned)adcReading, (unsigned)adcVoltage);
 }

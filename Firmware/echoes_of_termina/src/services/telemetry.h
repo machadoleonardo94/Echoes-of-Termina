@@ -55,7 +55,8 @@ void adc_sample_battery();
 #define TELEM_KV_MAX 140
 #define TELEM_LINE_MAX 224
 #define TELEM_FLUSH_MS 5000UL
-#define TELEM_VOLT_MS 120000UL       // battery event cadence
+#define TELEM_VOLT_MS 120000UL       // battery event cadence, awake
+#define TELEM_VOLT_MS_SLEEP 1800000UL // ... and while the radios are down (30 min)
 #define TELEM_UNDATED_AFTER_MS 60000UL
 #define TELEM_UNDATED_MAX_BYTES 65536UL
 #define TELEM_BACKOFF_MS 60000UL
@@ -854,9 +855,18 @@ void telemetry_poll()
         telemetry_event(TELEM_TIME, kv);
     }
 
-    // Battery every 2 minutes, plus one early sample so a fresh file has a
-    // baseline. The sample itself is shared with readings.h — one ADC path.
-    if (!telem_volt_primed || now_ms - telem_last_volt_ms >= TELEM_VOLT_MS)
+    // Battery every 2 minutes while the board is awake and working, plus one early
+    // sample so a fresh file has a baseline. The sample itself is shared with
+    // readings.h — one ADC path.
+    //
+    // While the radios are down the cadence stretches to 30 minutes: `millis()`
+    // advances through light sleep, so the 2-minute rule was opening the card every
+    // two minutes for the whole of a standby session — 15 writes in half an hour for
+    // a discharge curve that moves by tens of mV. §7 says a session costs one SLEEP
+    // record; this keeps that true.
+    const uint32_t volt_every_ms = power_saving_standby_active() ? TELEM_VOLT_MS_SLEEP
+                                                                : TELEM_VOLT_MS;
+    if (!telem_volt_primed || now_ms - telem_last_volt_ms >= volt_every_ms)
     {
         telem_volt_primed = true;
         telem_last_volt_ms = now_ms;
