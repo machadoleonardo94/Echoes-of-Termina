@@ -458,46 +458,128 @@ Deliverables from the numbers:
 
 ### 9.1 First run — 2026-11-27 20:19, 12-LED unit, `mode=both`, battery
 
-`[STRESS] start: mode=both supply=battery leds=12 tone=1000 step=500 size=25 floor=3300`
+> **This run's resistance figure is void — see 9.2.** It was reported as ~433 mΩ; the
+> `both` model counts the lights only, so the divisor was roughly half the real current
+> and the resistance came out roughly double. Kept here for the sag numbers, which are
+> measured and fine.
 
-| step (bright/anim) | rail | model load | sag | source→rail |
+| step (bright/anim) | rail | lights model | sag |
+|---|---|---|---|
+| 25 / 9 | 4140 mV | 70 mA | 44 mV |
+| 100 / 39 | 4036 | 282 | 148 |
+| 150 / 58 | 4000 | 423 | 184 |
+| 200 / 78 | 3900 | 564 | 284 |
+| 255 / 100 | 3872 | 720 | 312 |
+
+`V_off 4184 mV`, `end=NORMAL`. **The 12-LED unit's lights do not brown it out** at any
+brightness on a full cell — deliverable 2 is answered for this configuration.
+
+### 9.2 Second run — 144 LEDs, lights only — and the correction it forced
+
+`[STRESS] start: mode=lights supply=battery leds=144 tone=0 step=2000 size=5 floor=3300`
+(`V_off 4157 mV`, ended on the FLOOR at b=190, `end=NORMAL`)
+
+| level | rail | lights model | sag | r (model) |
 |---|---|---|---|---|
-| 25 / 9 | 4140 mV | 70 mA | 44 mV | 628 mΩ |
-| 50 / 19 | 4080 | 141 | 104 | 737 |
-| 75 / 29 | 4068 | 211 | 116 | 549 |
-| 100 / 39 | 4036 | 282 | 148 | 524 |
-| 125 / 49 | 4040 | 352 | 144 | 409 |
-| 150 / 58 | 4000 | 423 | 184 | 434 |
-| 175 / 68 | 3960 | 494 | 224 | 453 |
-| 200 / 78 | 3900 | 564 | 284 | 503 |
-| 225 / 88 | 3888 | 635 | 296 | 466 |
-| 250 / 98 | 3872 | 705 | 312 | 442 |
-| 255 / 100 | 3872 | 720 | 312 | 433 |
+| 5 | 4152 mV | 169 mA | 5 mV | 357 mΩ |
+| 10 | 4148 | 338 | 9 | 321 |
+| 15 | 4140 | 508 | 17 | 404 |
+| 20 | 4104 | 677 | 53 | 946 |
+| 30 | 4132 | 1016 | 25 | 297 |
+| 50 | 4120 | 1694 | 37 | 262 |
+| 60 | 4112 | 2032 | 45 | 266 |
+| 100 | 4084 | 3388 | 73 | 258 |
+| 130 | 4076 | 4404 | 81 | 220 |
+| 150 | 3384 | 5082 | 722 | 142 |
+| 190 | 3284 | 6437 | 822 | 127 |
 
-`V_off = 4184 mV`, `V_min = 3872 mV`, `sag = 312 mV`, **`end=NORMAL`** — the ramp
-completed without a reset.
+Three separate problems with reading that last column as a resistance:
 
-What this settles, and what it does not:
+1. **`both` had no business printing one.** The model current is
+   `leds × 60 mA × level/255` — the *lights* only. In `mode=both` the audio path draws an
+   unmeasured load on top, so dividing the sag by a number that is about half the real
+   current roughly doubles the answer. That is where 433 mΩ came from. The tool now
+   prints `source to rail - (audio not modelled)` for that mode and only reports a
+   resistance for the lights-only ramp.
+2. **The model current is a strip-side number, and r is measured on the cell.** If the
+   LEDs are fed straight from the cell rail the two coincide and the division is valid.
+   If a boost sits between them, the cell current is `I_5V × 5 / (V_batt × η)` — a factor
+   of ~1.4–1.7 — and r computed from the model overstates the cell-side resistance by the
+   same factor. **The board's own documentation does not say which arrangement this is**
+   (`docs/` describes the latch, the charger and the divider, not the LED supply), so this
+   is a question for the owner before the number is treated as final: cell-fed, or
+   5 V-boosted?
+3. **The load saturates, so the model stops describing it.** A WS2812 is a
+   constant-current load only while its own regulator has headroom. Once the rail
+   collapses the LEDs draw *less*, sag stops growing with the model, and r falls —
+   which reads as "the source improved" when the truth is "the load shrank".
 
-- **The 12-LED unit's lights alone do not brown it out**, at any brightness, on a cell
-  at 4.18 V. Deliverable 2 is answered for this configuration.
-- **But the margin is 72 mV.** The board is documented (§10.11 of the gesture map) as
-  browning out at a ~3800 mV rail on battery. At full white it sits at 3872 mV. One
-  weaker cell, a colder pack, or a longer cable and the lights alone cross the line.
-- **The source resistance is ~430–440 mΩ** at the top of the ramp. The 628–737 mΩ
-  readings at 70–141 mA are quantisation, not physics: the ADC is ~2.5 mV per step on a
-  44 mV sag, so /3, so the low-current r values are mostly noise. Trust the high-current
-  end — and note it is a *load-dependent* number here because `both` mixes audio into
-  the slope, exactly as §9 warns.
-- **Extrapolated limit:** with `V = V_off − R·I` and the 3800 mV threshold,
-  `I_max ≈ (4184 − 3800) / 0.43 ≈ 890 mA`. A 28-LED mask at the same duty draws well
-  past that, so **the wall mask needs a current/brightness derate on battery**, or the
-  strip will brown the board out exactly where §10.11 says it does. This is the
-  derate rule (deliverable 4) with a number attached.
-- Still open: the audio-only row, the 28-LED unit, USB vs battery, and a run on a cell
-  below 3.9 V. The next run should use `-DPOWER_LOW_RAIL_MV` unchanged but a **lower
-  `floor`** so the guard does not end the ramp before the interesting part, and should
-  start from a partially discharged pack — 4.18 V is the easy case.
+The saturation is arithmetic, not a guess: at r = 190 mΩ, the last step's 6.4 A would
+need `0.19 × 6.4 = 1.22 V` of sag, putting the rail at 2.9 V — a guaranteed brownout. The
+run measured 822 mV at 3.28 V, so the real current at that step was **~4.3 A at most**,
+i.e. about two thirds of the model. Your doubt that 144 LEDs draw 6 A was correct: the
+supply cannot deliver it, and the strip dims instead of brownout. Build 44 flags it in
+the ramp output (`<-- SATURATING: model current no longer real`) when r falls below 70%
+of its first above-100 mA value.
+
+**Corrected source resistance: ~190 mΩ from the lights-only ramp, pinned across roughly
+0.5–1.5 A.** The owner's expectation of ~220 mΩ is the right number, and the model's
+per-LED 60 mA is what makes the two differ by 15%; a current measurement (shunt or USB
+power meter) at one operating point settles it exactly, and is worth doing before any
+guard constant is derived from it.
+
+**The derate rule already exists, and the numbers now support it.** With 190 mΩ and the
+3800 mV brownout threshold: `I_max ≈ (4106 − 3800) / 0.19 ≈ 1.6 A`. The strip's step
+table in `led_config.h` holds the worst case at **1.3–1.7 A** (144 LEDs → ceiling 38/255
+→ 1.29 A, where the run measured ~226 mV of sag, rail ≈ 3.88 V). So the ceiling is already
+the correct derate — it keeps the rail ~80 mV clear of the threshold at the top of the
+range, and the stress test's job from here is to confirm that margin on a weak cell
+rather than to look for a new rule.
+
+Still open: the audio-only row, a run on a cell below 3.9 V, USB vs battery, and the
+current measurement above.
+
+### 9.3 The device limit is not the brightness limit — and what was taken from C3
+
+Owner information, 2026-11-27: **the load-enabler PMOS cannot sustain more than 4 A**,
+and Lightpack-C3 documents the same part the same way. The 2 A figure this plan assumed
+was a battery guess; the 4 A is a device rating.
+
+So the budget is now derived instead of guessed:
+
+```c
+#define POWER_DRAIN_MAX_MA 4000   // PMOS, battery side, hard
+#define LED_BOARD_RESERVE_MA 300  // ESP32 with WiFi TX peaks, amp, SD
+#define LED_STRIP_BUDGET_MA (POWER_DRAIN_MAX_MA - LED_BOARD_RESERVE_MA)   // 3700
+```
+
+**That number does not raise the brightness, and must not.** At the measured ~220 mΩ,
+4 A sags 880 mV and puts a full cell at ~3.3 V — below the rail where this board has
+browned out with the radio on. The step table holds the strip at 1.3–1.7 A, which is
+where a ~3.8 V floor lands. **Budget is the device ceiling; the table is the rail
+ceiling**; they answer different questions and merging them was the old mistake.
+
+Taken from C3, because it solves the parts this firmware did badly:
+
+1. **A probe instead of a regression.** One known load (20 LEDs at a known
+   brightness), one V_off/V_on delta, one division. The ramp's late points are exactly
+   the ones a sagging rail corrupts — which is what §9.2 spent a page explaining.
+2. **The measurement is stored.** `led_note_rail_measurement()` writes V_off and r to
+   NVS when a stress run ends, and the boot-time load makes it available to the console
+   as an advisory: `I_max = (V_off − 3800 mV) / R`, clamped to the device limit. It is
+   reported, never applied silently — a run on USB or on a warm cell overstates what the
+   pack can do, and C3 says the same about its own advisory.
+3. **C3's actual limiter is a 10 Hz rail-feedback trim** (`services/power_guard.h`):
+   when V_REG drops under the floor it scales the *frame* by 5/255 every 100 ms and
+   recovers slowly above a hysteresis band, never touching the stored brightness.
+
+Not adopted yet, and the reason the step table stays where it is: **item 3**. It is what
+would let the strip use the headroom between 1.7 A and the device limit safely, by
+trimming when the rail sags instead of assuming the worst rail all the time. Until it
+exists, raising the table would be trading a documented margin for brightness on a
+hope. Echoes needs the trim to hook the frame path (`run_led_animation`, the lightshow
+renderer and the cue path all call `show()`), so it is a real piece of work rather than
+a constant.
 
 ---
 

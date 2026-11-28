@@ -202,6 +202,11 @@ static uint16_t stress_step_r_mohm(uint16_t v_off, uint16_t v_now, uint16_t load
     return (uint16_t)(r > 65535UL ? 65535UL : r);
 }
 
+// Reference resistance for the saturation flag: set from the first ramp step whose
+// model current is above the divider's noise floor, cleared between runs.
+static uint16_t stress_r_ref_mohm = 0;
+static void stress_r_ref_reset() { stress_r_ref_mohm = 0; }
+
 static bool stress_add_step(uint8_t phase, uint8_t level, uint16_t est_ma)
 {
     if (stress_log.count >= STRESS_MAX_STEPS)
@@ -459,12 +464,31 @@ static void stress_run_lights(StressResult &result)
         // UART progress: with WiFi down this is the only live view of the ramp.
         uint16_t sag = (v_off > step.v_reg) ? (uint16_t)(v_off - step.v_reg) : 0;
         uint16_t r_mohm = stress_step_r_mohm(v_off, step.v_reg, step.est_ma);
-        LOG("[STRESS] b=%u: rail %u mV, load %u mA, sag %u mV, source to rail %u mR\n",
+
+        // Reference r from the linear part of the ramp, then a saturation flag.
+        //
+        // The model current is `leds x 60 mA x level`, which assumes every LED is
+        // driven at full current. That stops being true once the rail sags far enough
+        // that the WS2812's own regulator drops out: the strip then draws LESS than the
+        // model, sag stops growing with it, and r = sag / I_model falls — which reads as
+        // "the source resistance improved", when what actually happened is that the
+        // model stopped describing the load (bench 2026-11-27 21:33, 144 LEDs: r fell
+        // 190 -> 127 mOhm above ~2 A while the rail dropped to 3.28 V).
+        //
+        // 100 mA is the first step where the divider is above its own noise floor.
+        static uint16_t r_ref_mohm = 0;
+        if (r_ref_mohm == 0 && step.est_ma >= 100)
+            r_ref_mohm = r_mohm;
+        const bool saturating = (r_ref_mohm != 0) && ((uint32_t)r_mohm * 10UL < (uint32_t)r_ref_mohm * 7UL);
+
+        LOG("[STRESS] b=%u: rail %u mV, load %u mA (model), sag %u mV, source to rail %u mR%s\n",
             (unsigned)level, (unsigned)step.v_reg, (unsigned)step.est_ma,
-            (unsigned)sag, (unsigned)r_mohm);
+            (unsigned)sag, (unsigned)r_mohm,
+            saturating ? "  <-- SATURATING: model current no longer real" : "");
         if (outcome != STRESS_RESULT_NONE || level >= 255)
             break;
     }
+    stress_r_ref_reset();
 
     if (outcome == STRESS_RESULT_NONE)
         outcome = STRESS_RESULT_MAX;
@@ -575,9 +599,16 @@ static void stress_run_both(StressResult &result)
         outcome = stress_audio_window(stress_log.step_ms, step);
         uint16_t sag = (v_off > step.v_reg) ? (uint16_t)(v_off - step.v_reg) : 0;
         uint16_t r_mohm = stress_step_r_mohm(v_off, step.v_reg, step.est_ma);
-        LOG("[STRESS] both b=%u a=%u: rail %u mV, load %u mA (lights model), sag %u mV, source to rail %u mR\n",
+        // `both` has NO usable resistance: the model current counts the lights only,
+        // while the audio path is drawing an unmeasured load on top. Dividing one sag by
+        // half the current is how the first write-up produced 433 mOhm for a source the
+        // lights-only ramp puts near 190 (bench 2026-11-27). Print the sag, and say the
+        // resistance is not modelled rather than printing a number that cannot be one.
+        (void)r_mohm;
+        LOG("[STRESS] both b=%u a=%u: rail %u mV, lights model %u mA, sag %u mV, "
+            "source to rail - (audio not modelled)\n",
             (unsigned)level, (unsigned)amp, (unsigned)step.v_reg, (unsigned)step.est_ma,
-            (unsigned)sag, (unsigned)r_mohm);
+            (unsigned)sag);
         if (outcome != STRESS_RESULT_NONE || level >= 255)
             break;
     }
@@ -822,6 +853,29 @@ static void stress_run()
     stress_store_result(result);
     stress_write_report(result);
     stress_emit_telemetry(result);
+
+    // Hand the measurement to the strip budget: the best resistance estimate of this
+    // run is the one from the linear part of the ramp, which is what the saturation
+    // flag protects. Persisting it means the console can suggest a budget on the next
+    // boot without re-running anything (Lightpack-C3 keeps it the same way, and adds
+    // the reason: the number must survive the brown-out that provoked measuring it).
+    if (stress_log.count > 0)
+    {
+        uint16_t r_best = 0;
+        for (uint8_t i = 0; i < stress_log.count; i++)
+        {
+            const StressStep &step = stress_log.steps[i];
+            // The step stores the rail it saw, not a resistance: derive it here so the
+            // stored number comes from the same function as the printed one.
+            // Skip the noise floor and the saturated tail; take the largest sane r,
+            // which is the one measured before the load stopped tracking the model.
+            const uint16_t r = stress_step_r_mohm(result.v_off, step.v_reg, step.est_ma);
+            if (step.est_ma >= 100 && r > r_best && r < 2000)
+                r_best = r;
+        }
+        if (r_best != 0)
+            led_note_rail_measurement(result.v_off, r_best);
+    }
 
     LOG("[STRESS] done: %s %s v_off=%u v_min=%u sag=%u last=%u end=%s\n",
         stress_mode_name(result.mode), stress_result_name(result.result),

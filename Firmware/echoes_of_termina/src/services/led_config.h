@@ -57,10 +57,87 @@
 // counter widened first.
 static_assert(MAJORA_MAX_LEDS <= 255, "MAJORA_MAX_LEDS must fit the uint8_t wildcard index");
 
-// Current budget for the strip alone. The battery delivers 2 A in pulses; the
-// ESP32, the MAX98357A and the SD card need the difference.
-#define LED_STRIP_BUDGET_MA 1700
+//*  THE TWO LIMITS, AND WHICH ONE BINDS
+//*  The load-enabler PMOS cannot sustain more than 4 A of battery drain (owner,
+//*  2026-11-27; the Lightpack-C3 document says the same of the same part). That is
+//*  a DEVICE limit: strip plus ESP32, amplifier and card must stay under it, so the
+//*  strip's share is 4 A minus a reserve for the rest of the board.
+//*
+//*  It is not, however, the limit that decides brightness. The rail browns out long
+//*  before 4 A: measured source resistance is ~220 mOhm (see
+//*  docs/power-characterisation-v1-plan.md 9.2), so 4 A would sag 880 mV and put a
+//*  full cell below 3.3 V. The step table below therefore stays conservative — it
+//*  holds the strip at 1.3-1.7 A, which is where a ~3.8 V rail floor lands once the
+//*  radio's TX peaks are accounted for. Raise the table only together with a
+//*  rail-feedback guard (Lightpack-C3 services/power_guard.h is the reference).
+//*
+//*  Worth repeating: budget is the DEVICE ceiling, the step table is the RAIL
+//*  ceiling. They answer different questions and must not be merged.
+#define POWER_DRAIN_MAX_MA 4000UL // PMOS: hard device limit, battery side
+#define LED_BOARD_RESERVE_MA 300UL // ESP32 with WiFi TX peaks, amp, SD
+#define LED_STRIP_BUDGET_MA (POWER_DRAIN_MAX_MA - LED_BOARD_RESERVE_MA)
 #define LED_PER_LED_MA 60 // WS2812 worst case at full white, all three channels
+
+// Last measured open-circuit rail and source resistance, persisted by the stress
+// test so the console can suggest a safe budget without re-running anything. 0 =
+// never measured. The probe is 20 LEDs at a known brightness: one delta, one
+// division, stored — not a regression over a ramp (Lightpack-C3 stress_test.h does
+// the same, and for the same reason: a ramp's later points are the ones a sagging
+// rail corrupts).
+#define LED_NVS_KEY_RAIL_OFF "rail_off"
+#define LED_NVS_KEY_RAIL_MOHM "rail_mohm"
+static uint16_t led_rail_off_mv = 0;
+static uint16_t led_rail_mohm = 0;
+static bool led_rail_loaded = false;
+
+static void _led_rail_load()
+{
+    if (led_rail_loaded)
+        return;
+    led_rail_loaded = true;
+    internal_storage.begin(LED_NVS_NAMESPACE, true);
+    led_rail_off_mv = internal_storage.getUShort(LED_NVS_KEY_RAIL_OFF, 0);
+    led_rail_mohm = internal_storage.getUShort(LED_NVS_KEY_RAIL_MOHM, 0);
+    internal_storage.end();
+}
+
+// Called by the stress test after a probe. Persisted immediately: the number is
+// only useful if it survives the brown-out that provoked measuring it.
+void led_note_rail_measurement(uint16_t v_off_mv, uint16_t r_mohm)
+{
+    led_rail_off_mv = v_off_mv;
+    led_rail_mohm = r_mohm;
+    led_rail_loaded = true;
+    internal_storage.begin(LED_NVS_NAMESPACE, false);
+    internal_storage.putUShort(LED_NVS_KEY_RAIL_OFF, v_off_mv);
+    internal_storage.putUShort(LED_NVS_KEY_RAIL_MOHM, r_mohm);
+    internal_storage.end();
+}
+
+uint16_t led_rail_resistance_mohm()
+{
+    _led_rail_load();
+    return led_rail_mohm;
+}
+
+// The strip budget that the measured rail implies, clamped to the device limit.
+// Advisory only — the console shows it, nothing applies it silently, because a
+// measurement taken on USB or on a warm cell can overstate what the pack can do.
+//
+// The floor here is the BROWNOUT rail (~3800 mV, gesture map 10.11), not the
+// 3100 mV battery warning: those answer different questions, and using the warning
+// threshold would suggest a budget three times what the rail can carry.
+#define LED_RAIL_FLOOR_MV 3800
+uint16_t led_suggested_budget_ma()
+{
+    _led_rail_load();
+    if (led_rail_off_mv <= LED_RAIL_FLOOR_MV || led_rail_mohm == 0)
+        return LED_STRIP_BUDGET_MA;
+    uint32_t ma = ((uint32_t)(led_rail_off_mv - LED_RAIL_FLOOR_MV) * 1000UL) / led_rail_mohm;
+    if (ma > LED_STRIP_BUDGET_MA)
+        ma = LED_STRIP_BUDGET_MA;
+    return (uint16_t)ma;
+}
 
 static uint8_t led_brightness_pct = LED_BRIGHTNESS_DEFAULT;
 
