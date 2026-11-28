@@ -190,6 +190,12 @@ static const CuePattern cue_patterns[CUE_KIND_COUNT] = {
     // "Going quiet in three seconds": two mid notes falling, short, so it reads as a
     // warning rather than an acknowledgement.
     {"standby", 2, {{784, 70}, {587, 100}, {0, 0}, {0, 0}}},
+    // Bench vocabulary, three states of one run: starting, finished clean, and the boot
+    // that follows a reset the run caused. Their tones are deliberately in a different
+    // register from the user cues — these are for someone with a laptop attached.
+    {"stress-start", 2, {{523, 90}, {784, 120}, {0, 0}, {0, 0}}},
+    {"stress-clear", 3, {{784, 70}, {1047, 70}, {1319, 160}, {0, 0}}},
+    {"brownout", 3, {{220, 200}, {165, 200}, {110, 320}, {0, 0}}},
     {"tick", 1, {{0, 25}, {0, 0}, {0, 0}, {0, 0}}}, // pitch computed per call
 };
 
@@ -652,6 +658,9 @@ static const char *cue_asset_name(CueKind kind)
     case CUE_LOW_BATTERY: return "low-battery";
     case CUE_POWER_OFF: return "power-off";
     case CUE_STANDBY: return "standby";
+    case CUE_STRESS_START: return "stress-start";
+    case CUE_STRESS_CLEAR: return "stress-clear";
+    case CUE_BROWNOUT: return "brownout";
     default: return nullptr;
     }
 }
@@ -1071,6 +1080,17 @@ void cues_begin()
     cue_build_sine();
     cue_voice_load();
     LOG("[CUE] voice pack: %s\n", *cue_voice_name ? cue_voice_name : "None (tones)");
+
+    // The previous run ended in a brownout. Nothing else in the boot path says so out
+    // loud, and this is the one boot state a person needs to hear: a reset they did not
+    // ask for. Played here because it is the earliest point where the card is mounted and
+    // a pack is loaded; in Bluetooth mode the sink's driver is already up, so the wire is
+    // there either way. The log already carries reason=BROWNOUT, this is for the room.
+    if (esp_reset_reason() == ESP_RST_BROWNOUT)
+    {
+        if (!cue_play_now(CUE_BROWNOUT))
+            cue_play(CUE_BROWNOUT);
+    }
 
     if (active_mode != MODE_BLUETOOTH)
     {

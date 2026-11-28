@@ -164,8 +164,18 @@ static bool _net_ap_start()
 // so explicitly), which is why a state cue must be played where it happens. Bluetooth
 // is the opposite — cue_play_now() declines while the sink's DMA has a writer, and the
 // mixer picks the request up instead. Doing this in one place keeps both right.
+//
+// One veto: a housekeeping wake. `power_saving_quiet_period()` is open for 2 s after a
+// TIMER wake, because the sleep loop's own housekeeping must not speak (owner,
+// 2026-11-27). A touch wake never opens it — the reconnect that follows is a reply to
+// the person who touched the mask, and its "connected" message is wanted.
 static void _net_cue(CueKind kind)
 {
+    if (power_saving_quiet_period())
+    {
+        LOG("%s\n", "[NET] cue suppressed — wake quiet period");
+        return;
+    }
     if (!cue_play_now(kind))
         cue_play(kind);
 }

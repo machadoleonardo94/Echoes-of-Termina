@@ -4229,7 +4229,7 @@ static void _portal_cue()
 // offering options that have to match it by faith.
 
 static const char *const _sounds_cues[] = {
-    "ap-up", "bt-paired", "wifi-ok", "wifi-fail", "standby", "low-battery", "power-off"};
+    "ap-up", "bt-paired", "wifi-ok", "wifi-fail", "standby", "low-battery", "power-off", "brownout", "stress-start", "stress-clear"};
 
 static void _portal_sounds()
 {

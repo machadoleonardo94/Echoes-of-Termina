@@ -50,7 +50,10 @@ enum CueKind : uint8_t
     CUE_WIFI_FAIL,  // WiFi mode, no network (portal timeout / reconnect failed)
     CUE_LOW_BATTERY,// rail sagging: playback suspended, entering standby
     CUE_POWER_OFF,  // the last thing the device says before it goes quiet
-    CUE_STANDBY,    // 3 s countdown, going to sleep
+    CUE_STANDBY,    // radios off and going quiet: the one message for the transition
+    CUE_STRESS_START,  // a power characterisation run just began
+    CUE_STRESS_CLEAR,  // ... and finished without a reset
+    CUE_BROWNOUT,   // boot after ESP_RST_BROWNOUT: the rail went away mid-run
     CUE_VOLUME_TICK,
     CUE_KIND_COUNT
 };

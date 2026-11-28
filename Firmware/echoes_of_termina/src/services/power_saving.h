@@ -39,6 +39,11 @@
 // to explain to a user watching the console go offline.
 #define POWER_SAVING_RADIO_IDLE_MS (5UL * 60UL * 1000UL)
 #define POWER_SAVING_SLEEP_IDLE_MS (30UL * 60UL * 1000UL)
+
+// How long a housekeeping wake stays silent. One sleep cycle is 10 s; 2 s covers the
+// pass that follows the wake (clock poll, alarm poll, the decision to go back down)
+// without ever reaching the next gesture.
+#define POWER_SAVING_TIMER_WAKE_QUIET_MS 2000UL
 #define POWER_SAVING_SLEEP_US (10ULL * 1000ULL * 1000ULL)
 #define POWER_SAVING_WAKE_GUARD_MS 1200UL
 // How long the off state waits for the touch line to let go before it gives up
@@ -91,9 +96,14 @@ void power_saving_note_poll();   // background poll: marks the page, not activit
 void power_saving_note_network_up();
 bool power_saving_handle_button();
 void power_saving_power_off();   // PROG 4 s / console: latch LOW, terminal
-// Enter standby now: radios off, CPU 80 MHz, strip dark, then light sleep until a
-// touch or the 10 s timer. Used by the 4 s gesture after its cancelable grace.
-void power_saving_sleep_now();
+// Enter standby now: radios off, CPU 80 MHz, strip dark, and the light sleep five
+// minutes later (docs/gesture-map-v3.md §7). Used by the 4 s gesture after its
+// cancelable grace.
+//
+// It does NOT sleep. The two events are separate messages because they are separate
+// states: "standing by" now, "entering light sleep" five minutes later. The old version
+// jumped straight to sleep, which made the second cue meaningless.
+void power_saving_enter_standby();
 void power_saving();
 
 #if POWER_SAVING_ENABLE
@@ -114,6 +124,33 @@ static bool power_force_check = false;
 // the telemetry VOLT record opening the card every two minutes, for the whole of a
 // standby session, which is neither quiet nor what §7 says the session costs.
 bool power_saving_standby_active() { return power_networks_off; }
+
+// The one "going quiet" cue is played once per standby session, at the radio-off
+// transition — by the gesture path just before it asks for standby, or by
+// _power_networks_off() when the idle timer got there first.
+static bool power_standby_announced = false;
+// The power-off cue likewise: played once, by whichever path asked for the shutdown.
+static bool power_off_announced = false;
+
+// Quiet period, for the wakes nobody asked for.
+//
+// Owner, 2026-11-27: cues are WELCOME when the device is touched — the reconnect that
+// follows a touch is a reply, and the "connected" message is part of it. What must stay
+// silent is the housekeeping that happens on its own: the 10 s timer wake that the sleep
+// loop uses, and anything it may trigger on the way back down. A board in a bedroom must
+// not speak because a timer elapsed; it may speak because someone touched it.
+//
+// So the window is opened by a TIMER wake (see _power_sleep) and never by a touch wake.
+static uint32_t power_quiet_until_ms = 0;
+bool power_saving_quiet_period()
+{
+    return power_quiet_until_ms != 0 && (int32_t)(millis() - power_quiet_until_ms) < 0;
+}
+void power_saving_note_quiet(uint32_t ms) { power_quiet_until_ms = millis() + ms; }
+
+// The gesture path says its own "going quiet" line with the 3 s countdown; this marks the
+// session so _power_networks_off() does not repeat it three seconds later.
+void power_saving_note_standby_announced() { power_standby_announced = true; }
 
 // Standby telemetry. Once asleep, the timer wakes the board every 10 s and it
 // goes straight back down; logging each cycle would write ~17k lines/day and open
@@ -170,6 +207,19 @@ static void _power_networks_off()
     // the decoder heap for nothing. Paused players never reach this path.
     if (player != nullptr)
         audio_stop_all();
+
+    // The one message for this transition — "radios off, going quiet" — while the output
+    // stage and the 240 MHz clock are still there to say it. Owner, 2026-11-27: the
+    // standby and the light sleep are one event to a person, so one cue covers both, and
+    // the gateway used to be reachable only from the gesture path: a device that timed
+    // out by itself went silent without a word.
+    if (!power_standby_announced)
+    {
+        power_standby_announced = true;
+        if (!cue_play_now(CUE_STANDBY))
+            cue_play(CUE_STANDBY);
+    }
+
     // This also stops OTA, the portal and mDNS. It is the same teardown the
     // standalone player uses, so the heap path is already exercised.
     wifi_disable_for_show();
@@ -189,6 +239,8 @@ static void _power_restore()
         power_networks_off = false;
         power_idle_since_ms = 0;
         power_last_activity_ms = millis();
+        // A new session starts here: the next standby says its piece again.
+        power_standby_announced = false;
         if (active_mode == MODE_WIFI)
             net_restore();
     }
@@ -238,6 +290,10 @@ static void _power_sleep()
     if (!power_sleep_logged)
         LOG("[POWER] light sleep (idle %lu s), heap %u KB\n",
             (unsigned long)idle_s, (unsigned)heap_kb);
+
+    // Silent on purpose. The message for this transition was played five minutes ago,
+    // when the radios went off: to a person that was the moment the device went quiet,
+    // and saying it twice would be one message per event too many (owner, 2026-11-27).
 
     // Must reach the card before the CPU stops: nothing runs until the wake. One
     // line per standby session, not per 10 s sleep cycle.
@@ -309,6 +365,11 @@ static void _power_sleep()
     // and the normal 1 s throttles would otherwise skip this pass.
     if (cause == ESP_SLEEP_WAKEUP_TIMER)
     {
+        // Housekeeping wakes are silent by construction: close the cue path for the
+        // length of this pass. Anything the clock or the alarm poll tries to say on its
+        // own is dropped by _net_cue()/the cue gate, while the alarm itself is untouched
+        // — it plays a file through the player, not a state cue.
+        power_saving_note_quiet(POWER_SAVING_TIMER_WAKE_QUIET_MS);
         clock_poll(true);
         alarm_poll(active_mode == MODE_WIFI, true);
     }
@@ -353,6 +414,7 @@ void power_saving_begin()
     power_idle_since_ms = 0;
     power_wake_guard_until_ms = 0;
     power_networks_off = false;
+    power_standby_announced = false;
     power_initialized = true;
     _power_cpu(240);
     LOG("%s\n", "[POWER] standby monitor armed (radios at 5 min, sleep at 30 min)");
@@ -365,15 +427,15 @@ void power_saving_begin()
 // The idle anchor is moved into the past instead of being reset: `power_saving()`
 // re-enters `_power_sleep()` only while the idle window is already full, so a 10 s
 // timer wake would otherwise leave the board awake for another 30 minutes.
-void power_saving_sleep_now()
+void power_saving_enter_standby()
 {
     // Anchor first: _power_networks_off() logs the idle window and would otherwise
     // report "idle 240 s" on a board that has just booted.
-    power_idle_since_ms = millis() - POWER_SAVING_SLEEP_IDLE_MS;
+    power_idle_since_ms = millis() - POWER_SAVING_RADIO_IDLE_MS;
     if (!power_networks_off)
-        _power_networks_off(); // radios off, CPU 80 MHz, strip dark
+        _power_networks_off(); // radios off, the one cue, CPU 80 MHz, strip dark
     LOG("%s\n", "[POWER] standby — light sleep until a touch or the alarm");
-    _power_sleep(); // returns after the wake cycle; the loop re-enters while idle
+    _power_sleep(); // one pass; returns after the wake cycle
 }
 
 // ---------------------------------------------------------------------------
@@ -398,6 +460,18 @@ static void _power_off_cutoff(uint32_t mv)
     snprintf(kv, sizeof(kv), "reason=cutoff,mv=%lu", (unsigned long)mv);
     telemetry_event(TELEM_SLEEP, kv);
     telemetry_flush_now();
+
+    // It says "power off". This is the device turning itself off, and from the other side
+    // of the room a silent latch drop is indistinguishable from a crash — the person gets
+    // no answer at all (owner, 2026-11-27). The cue is short and the rail is already
+    // going; what it costs is a couple of seconds of amplifier, and what it buys is the
+    // difference between "it stopped" and "it broke".
+    if (!power_off_announced)
+    {
+        power_off_announced = true;
+        if (!cue_play_now(CUE_POWER_OFF))
+            cue_play(CUE_POWER_OFF);
+    }
 
     _power_clear_strip();
     digitalWrite(latch, LOW);
@@ -447,12 +521,12 @@ static void _power_low_battery()
     if (adcVoltage < POWER_OFF_CUTOFF_MV)
         _power_off_cutoff(adcVoltage); // does not return
 
-    // A sag, not a flat cell: radios off, and sleep now rather than after the usual
-    // quiet window — the cell is the reason to stop drawing.
+    // A sag, not a flat cell: radios off with the one cue, then straight down — the cell
+    // is the reason to stop drawing, so there is nothing to wait for.
     LOG("[POWER] rail recovered to %u mV — standby\n", (unsigned)adcVoltage);
     _power_networks_off();
     power_last_activity_ms = millis();
-    power_idle_since_ms = millis() - POWER_SAVING_SLEEP_IDLE_MS;
+    _power_sleep();
 }
 
 // ---------------------------------------------------------------------------
@@ -491,6 +565,16 @@ static void _power_low_battery()
 // the log reader (the board going down) with a different cause.
 void power_saving_power_off()
 {
+    // The ONE place the shutdown is announced. The PROG gesture fades the strip and hands
+    // over to this; the console button comes straight here. Either way the device says
+    // "power off" once, because there is only one caller that speaks.
+    if (!power_off_announced)
+    {
+        power_off_announced = true;
+        if (!cue_play_now(CUE_POWER_OFF))
+            cue_play(CUE_POWER_OFF);
+    }
+
     LOG("%s\n", "[POWER] power off — quiet light sleep, hourly cell check, touch to wake");
     telemetry_event(TELEM_SLEEP, "reason=power_off");
     telemetry_flush_now();
@@ -647,6 +731,13 @@ void power_saving()
 
     // Idle tracking reset means this is no longer the standby session that was
     // logged: the next sleep gets its own SLEEP line.
+    //
+    // NOT the standby cue, though — that flag must survive until the session actually
+    // ends. This block runs on every pass while the board is ACTIVE (idle is 0 then), so
+    // clearing it here wiped the gesture's own announcement milliseconds after it was
+    // made, and the teardown said "Disengaging" a second time (bench 2026-11-27 22:43:51
+    // cue, 22:43:56 cue again). The cue flag is cleared in _power_restore(), where a
+    // session genuinely ends.
     if (power_idle_since_ms == 0)
     {
         power_sleep_logged = false;
@@ -731,7 +822,11 @@ void power_saving()
     if (!power_networks_off && idle_ms >= quiet_ms)
         _power_networks_off();
 
-    if (power_networks_off && idle_ms >= POWER_SAVING_SLEEP_IDLE_MS)
+    // One transition, not two: the cue plays in _power_networks_off(), and the sleep
+    // follows in the same pass. A separate standby window was only ever there to make
+    // room for a second message, and a user who wants the device back touches the mask —
+    // which already wakes it from light sleep (owner, 2026-11-27).
+    if (power_networks_off)
     {
         // ── Deep-discharge protection at the sleep decision ─────────────────
         // The cutoff is evaluated HERE as well as in the PROG gesture, because
@@ -761,7 +856,7 @@ void power_saving_note_poll() {}
 void power_saving_note_network_up() {}
 bool power_saving_handle_button() { return false; }
 void power_saving_power_off() {}
-void power_saving_sleep_now() {}
+void power_saving_enter_standby() {}
 void power_saving() {}
 
 #endif // POWER_SAVING_ENABLE

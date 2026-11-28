@@ -407,9 +407,11 @@ static void ctrl_power_off()
     if (led_off_override_active())
         set_led_off_override(false);
 
-    // Its own cue: this is the last thing the device says, and a voice pack records it
-    // separately from the generic acknowledgement.
-    ctrl_cue(CUE_POWER_OFF);
+    // The cue is not played here: power_saving_power_off() says "power off" itself, and
+    // it is the single place that does. This gesture's acknowledgement is the red fade;
+    // adding a second call site would need a flag to stop it doubling, and PROG is a
+    // service button behind the case — the one path that does not need defending against
+    // itself.
 
     // Red fade, ~0.5 s. Blocking on purpose: nothing else is going to run.
     for (int16_t s = 32; s >= 0; s--)
@@ -457,6 +459,11 @@ static void ctrl_standby_begin()
     // (bench 2026-11-27 19:25:32 gesture, 19:25:34 cue finished, 19:25:36 sleep). The
     // countdown the user is told about is the countdown they should get.
     ctrl_cue(CUE_STANDBY);
+
+    // The radio teardown three seconds from now is the same message; do not repeat it
+    // there. The idle path has no one to announce to early, so it speaks from
+    // _power_networks_off() instead — one gateway, two ways in.
+    power_saving_note_standby_announced();
 
     // Re-read the mask after the cue: the finger that made the 4 s gesture may have
     // lifted while it played, so "already down" must mean down *now*.
@@ -623,7 +630,7 @@ void controls_poll()
         ctrl_standby_at_ms = 0;
         LOG("%s\n", "[CTRL] standby — audio off, radios off, sleep");
         audio_stop_all();
-        power_saving_sleep_now(); // radios off, CPU 80 MHz, dark, light sleep
+        power_saving_enter_standby(); // radios off + the cue, then light sleep
     }
 }
 
