@@ -528,6 +528,16 @@ per-LED 60 mA is what makes the two differ by 15%; a current measurement (shunt 
 power meter) at one operating point settles it exactly, and is worth doing before any
 guard constant is derived from it.
 
+**How the number is produced now.** Not a probe, and not one point: a least-squares fit
+of sag against current over **300–2200 mA** of the lights ramp, reporting the point count,
+the window and the residual RMS in millivolts. The bounds are the owner's, and they are
+where the line is straight: below 300 mA the sag is a handful of ADC steps, and above
+2200 mA the WS2812 drivers lose headroom and the current stops tracking the model. Each
+sample is **four ADC reads summed and shifted twice** — the window takes the minimum of
+its samples, and a min over single noisy reads is biased low. A high residual flags a
+noisy run rather than being mistaken for a resistance: the 12-LED run of 21:55 fits at
+193 mΩ with ~12 mV of RMS, almost all of it one bad step at 564 mA.
+
 **The derate rule already exists, and the numbers now support it.** With 190 mΩ and the
 3800 mV brownout threshold: `I_max ≈ (4106 − 3800) / 0.19 ≈ 1.6 A`. The strip's step
 table in `led_config.h` holds the worst case at **1.3–1.7 A** (144 LEDs → ceiling 38/255

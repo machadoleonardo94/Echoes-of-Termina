@@ -166,6 +166,23 @@ static uint16_t stress_sample_avg(uint8_t samples)
     return (uint16_t)(sum / samples);
 }
 
+// Four reads, summed, shifted twice — the owner's suggestion (2026-11-27).
+//
+// The right instrument for this signal. The divider gives ~4 mV per ADC step, so at
+// the bottom of a ramp a 32 mV sag is eight steps and one noisy sample moves the
+// estimated resistance by 12%. Four samples halve the noise for two bits of
+// arithmetic. No delay between reads on purpose: the ADC's own noise is what is being
+// averaged, and the pin's RC (~7 ms on the 300k/100k/100nF divider) makes waiting
+// pointless anyway.
+static uint16_t stress_sample_avg4()
+{
+    uint32_t sum = (uint32_t)stress_sample();
+    sum += (uint32_t)stress_sample();
+    sum += (uint32_t)stress_sample();
+    sum += (uint32_t)stress_sample();
+    return (uint16_t)(sum >> 2);
+}
+
 //! PROG only. It is the hard button on the board and is already pulled up by
 //? buttons_begin(); a 30 ms confirmation keeps a bounce from ending a run.
 static bool stress_abort_requested()
@@ -207,8 +224,115 @@ static uint16_t stress_step_r_mohm(uint16_t v_off, uint16_t v_now, uint16_t load
 static uint16_t stress_r_ref_mohm = 0;
 static void stress_r_ref_reset() { stress_r_ref_mohm = 0; }
 
-static bool stress_add_step(uint8_t phase, uint8_t level, uint16_t est_ma)
+// Integer square root, for the fit residual. No libm on this path: the number is
+// reported, not used in arithmetic, and a few LSB of error on an RMS in millivolts is
+// below what the ADC can resolve anyway.
+static uint32_t stress_isqrt(uint32_t v)
 {
+    uint32_t r = 0;
+    uint32_t bit = 1UL << 30;
+    while (bit > v)
+        bit >>= 2;
+    while (bit != 0)
+    {
+        if (v >= r + bit)
+        {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        }
+        else
+        {
+            r >>= 1;
+        }
+        bit >>= 2;
+    }
+    return r;
+}
+
+// ── Least-squares rail resistance over the ramp's linear region ─────────────
+//
+// One probe is a single noisy point, and a ramp gives dozens: the sag is proportional
+// to current while the strip still tracks the model, so the slope of sag against
+// current over that stretch IS the source resistance. Owner's window (2026-11-27):
+// at least 300 mA, because below that the sag is a handful of ADC steps and the slope
+// is mostly quantisation; up to 2200 mA, because above it the WS2812 drivers run out of
+// headroom, the current stops tracking the model and the line bends.
+#define STRESS_FIT_MIN_MA 300UL
+#define STRESS_FIT_MAX_MA 2200UL
+#define STRESS_FIT_MIN_POINTS 3
+
+typedef struct
+{
+    uint16_t r_mohm;
+    uint16_t rms_mv;   // residual around the line: how straight the region actually was
+    uint16_t lo_ma;
+    uint16_t hi_ma;
+    uint8_t points;
+} StressFit;
+
+static bool stress_fit_rail(uint16_t v_off, StressFit &fit)
+{
+    int64_t sx = 0, sy = 0, sxx = 0, sxy = 0;
+    uint16_t n = 0, lo = 0xFFFF, hi = 0;
+
+    for (uint8_t i = 0; i < stress_log.count; i++)
+    {
+        const StressStep &s = stress_log.steps[i];
+        if (s.phase != STRESS_PHASE_RAMP || s.est_ma < STRESS_FIT_MIN_MA ||
+            s.est_ma > STRESS_FIT_MAX_MA)
+            continue;
+        if (s.v_reg == 0 || s.v_reg >= v_off)
+            continue;
+
+        const int64_t x = (int64_t)s.est_ma;            // mA
+        const int64_t y = (int64_t)(v_off - s.v_reg);   // mV of sag
+        sx += x;
+        sy += y;
+        sxx += x * x;
+        sxy += x * y;
+        n++;
+        if (s.est_ma < lo)
+            lo = s.est_ma;
+        if (s.est_ma > hi)
+            hi = s.est_ma;
+    }
+
+    if (n < STRESS_FIT_MIN_POINTS)
+        return false;
+
+    const int64_t den = (int64_t)n * sxx - sx * sx;
+    if (den <= 0)
+        return false;
+
+    // mV per mA is ohms; x1000 makes it milliohms.
+    const int64_t slope_mohm = (((int64_t)n * sxy - sx * sy) * 1000) / den;
+    if (slope_mohm <= 0 || slope_mohm > 65535)
+        return false;
+
+    // Residual around y = a + b·x, with everything kept in thousandths of a mV so the
+    // milliohm slope never gets truncated.
+    const int64_t a_mv_x1000 = (sy * 1000 - slope_mohm * sx) / (int64_t)n;
+    int64_t ss = 0;
+    for (uint8_t i = 0; i < stress_log.count; i++)
+    {
+        const StressStep &s = stress_log.steps[i];
+        if (s.phase != STRESS_PHASE_RAMP || s.est_ma < STRESS_FIT_MIN_MA ||
+            s.est_ma > STRESS_FIT_MAX_MA || s.v_reg == 0 || s.v_reg >= v_off)
+            continue;
+        const int64_t pred_x1000 = a_mv_x1000 + slope_mohm * (int64_t)s.est_ma;
+        const int64_t diff_x1000 = (int64_t)(v_off - s.v_reg) * 1000 - pred_x1000;
+        ss += (diff_x1000 * diff_x1000) / 1000000; // mV²
+    }
+
+    fit.r_mohm = (uint16_t)slope_mohm;
+    fit.points = (uint8_t)n;
+    fit.lo_ma = lo;
+    fit.hi_ma = hi;
+    fit.rms_mv = (uint16_t)stress_isqrt((uint32_t)(ss / (int64_t)n));
+    return true;
+}
+
+static bool stress_add_step(uint8_t phase, uint8_t level, uint16_t est_ma){
     if (stress_log.count >= STRESS_MAX_STEPS)
         return false;
     StressStep &s = stress_log.steps[stress_log.count];
@@ -336,7 +460,10 @@ static uint8_t stress_lights_window(uint32_t ms, StressStep &step)
             return STRESS_RESULT_ABORT;
         }
 
-        uint16_t mv = stress_sample();
+        // Averaged, not one read: this loop takes the MINIMUM, and a min over single
+        // noisy samples is biased low — the sag values on the bench scattered by a
+        // whole ADC step at the bottom of the ramp (2026-11-27).
+        uint16_t mv = stress_sample_avg4();
         if (mv < v_min)
             v_min = mv;
         if (stress_floor_crossed(mv, below_since))
@@ -373,7 +500,10 @@ static uint8_t stress_audio_window(uint32_t ms, StressStep &step)
             return STRESS_RESULT_ABORT;
         }
 
-        uint16_t mv = stress_sample();
+        // Averaged, not one read: this loop takes the MINIMUM, and a min over single
+        // noisy samples is biased low — the sag values on the bench scattered by a
+        // whole ADC step at the bottom of the ramp (2026-11-27).
+        uint16_t mv = stress_sample_avg4();
         if (mv < v_min)
             v_min = mv;
         if (stress_floor_crossed(mv, below_since))
@@ -829,6 +959,12 @@ static void stress_run()
         (unsigned)result.tone_hz, (unsigned)stress_log.step_ms, (unsigned)result.step_level,
         (unsigned)stress_floor_mv);
 
+    // The run is about to drive the rail into a corner, and the radio is already down, so
+    // the wire is free — say so before it starts. From here the sequence is either
+    // start -> clear -> (radio back) or start -> reset -> CUE_BROWNOUT on the next boot.
+    if (!cue_play_now(CUE_STRESS_START))
+        cue_play(CUE_STRESS_START);
+
     if (result.mode == STRESS_MODE_LIGHTS)
         stress_run_lights(result);
     else if (result.mode == STRESS_MODE_AUDIO)
@@ -854,33 +990,54 @@ static void stress_run()
     stress_write_report(result);
     stress_emit_telemetry(result);
 
-    // Hand the measurement to the strip budget: the best resistance estimate of this
-    // run is the one from the linear part of the ramp, which is what the saturation
-    // flag protects. Persisting it means the console can suggest a budget on the next
-    // boot without re-running anything (Lightpack-C3 keeps it the same way, and adds
-    // the reason: the number must survive the brown-out that provoked measuring it).
-    if (stress_log.count > 0)
+    // Hand the measurement to the strip budget, from the FIT rather than from one
+    // point: the ramp already walks the linear region, and a single probe is a single
+    // noisy sample of a slope. Persisting it means the console can suggest a budget on
+    // the next boot without re-running anything.
+    StressFit fit;
+    memset(&fit, 0, sizeof(fit));
+    if (stress_fit_rail(result.v_off, fit))
     {
+        LOG("[STRESS] fit: R %u mOhm over %u points (%u..%u mA), rms %u mV\n",
+            (unsigned)fit.r_mohm, (unsigned)fit.points, (unsigned)fit.lo_ma,
+            (unsigned)fit.hi_ma, (unsigned)fit.rms_mv);
+        led_note_rail_measurement(result.v_off, fit.r_mohm);
+    }
+    else if (stress_log.count > 0)
+    {
+        // Not enough points in the window (a short strip cannot reach 300 mA, or the
+        // run ended early). Fall back to the best single point rather than storing
+        // nothing, and say which it was.
         uint16_t r_best = 0;
         for (uint8_t i = 0; i < stress_log.count; i++)
         {
             const StressStep &step = stress_log.steps[i];
-            // The step stores the rail it saw, not a resistance: derive it here so the
-            // stored number comes from the same function as the printed one.
-            // Skip the noise floor and the saturated tail; take the largest sane r,
-            // which is the one measured before the load stopped tracking the model.
             const uint16_t r = stress_step_r_mohm(result.v_off, step.v_reg, step.est_ma);
             if (step.est_ma >= 100 && r > r_best && r < 2000)
                 r_best = r;
         }
         if (r_best != 0)
+        {
+            LOG("[STRESS] fit: too few points in 300..2200 mA, using one point (%u mOhm)\n",
+                (unsigned)r_best);
             led_note_rail_measurement(result.v_off, r_best);
+        }
     }
 
     LOG("[STRESS] done: %s %s v_off=%u v_min=%u sag=%u last=%u end=%s\n",
         stress_mode_name(result.mode), stress_result_name(result.result),
         (unsigned)result.v_off, (unsigned)result.v_min, (unsigned)result.sag,
         (unsigned)result.last, stress_end_name(result.end));
+
+    // "Test clear": the run finished with the board still alive. A run that ended in a
+    // reset never gets here — that boot says CUE_BROWNOUT instead, which is the whole
+    // point of the pair. Skipped for an aborted run: the operator stopped it with a PROG
+    // press, and that press is its own feedback.
+    if (result.result != STRESS_RESULT_ABORT)
+    {
+        if (!cue_play_now(CUE_STRESS_CLEAR))
+            cue_play(CUE_STRESS_CLEAR);
+    }
 
     // The PROG press that ended an aborted run must not be replayed as a gesture.
     buttons_begin(on_button_event);

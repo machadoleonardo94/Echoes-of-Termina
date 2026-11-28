@@ -46,6 +46,11 @@ CUE_FILES = {
     "power off": "power-off",
     "wifi connected": "wifi-ok",
     "wifi connection failed": "wifi-fail",
+    # Bench vocabulary: one run's start, its clean end, and the boot after a reset it
+    # caused. Not user-facing, but the same conversion and the same packs.
+    "stress test": "stress-start",
+    "test clear": "stress-clear",
+    "brownout detected": "brownout",
 }
 
 
