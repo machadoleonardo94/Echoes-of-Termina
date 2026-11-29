@@ -92,10 +92,10 @@ typedef void (*ButtonHandler)(ButtonId id, ButtonEvent event, uint16_t held_ms);
 // Timing
 // ---------------------------------------------------------------------------
 
-#define BTN_DEBOUNCE_MS 25    // a level must hold this long before it is believed
-#define BTN_MIN_PRESS_MS 50   // anything shorter is a blip, not a human
-#define BTN_HOLD_MS 600       // press-and-hold starts here (pause gesture)
-#define BTN_REPEAT_MS 150     // auto-repeat period while held (diagnostic only now)
+#define BTN_DEBOUNCE_MS 25  // a level must hold this long before it is believed
+#define BTN_MIN_PRESS_MS 50 // anything shorter is a blip, not a human
+#define BTN_HOLD_MS 600     // press-and-hold starts here (pause gesture)
+#define BTN_REPEAT_MS 150   // auto-repeat period while held (diagnostic only now)
 // 1 s of margin under the touch module's own 5 s release in normal (non-latched)
 // mode. No gesture may need more than 4 s: the module lets go by itself, so a
 // press that is still "down" at 5 s is the hardware, not the user. Keep this in
@@ -144,7 +144,7 @@ struct ButtonRuntime
     uint32_t last_repeat_ms;
     uint32_t burst_deadline_ms; // when a pending click burst stops waiting
     uint16_t last_held_ms;
-    uint8_t clicks;         // presses counted in the open burst
+    uint8_t clicks; // presses counted in the open burst
     bool hold_reported;
     bool very_long_reported;
 };
@@ -171,13 +171,20 @@ static const char *button_event_name(ButtonEvent event)
 {
     switch (event)
     {
-    case BTN_EV_CLICK: return "click";
-    case BTN_EV_DOUBLE: return "double";
-    case BTN_EV_TRIPLE: return "triple";
-    case BTN_EV_HOLD: return "hold";
-    case BTN_EV_REPEAT: return "repeat";
-    case BTN_EV_RELEASE: return "release";
-    case BTN_EV_VERY_LONG: return "very-long";
+    case BTN_EV_CLICK:
+        return "click";
+    case BTN_EV_DOUBLE:
+        return "double";
+    case BTN_EV_TRIPLE:
+        return "triple";
+    case BTN_EV_HOLD:
+        return "hold";
+    case BTN_EV_REPEAT:
+        return "repeat";
+    case BTN_EV_RELEASE:
+        return "release";
+    case BTN_EV_VERY_LONG:
+        return "very-long";
     }
     return "?";
 }
@@ -188,10 +195,6 @@ static void button_emit(ButtonId id, ButtonEvent event, uint16_t held_ms)
     LOG("[BTN] %s %s (%u ms)\n", button_id_name(id),
         button_event_name(event), (unsigned)held_ms);
 #else
-    // REPEAT is still emitted — it is the tick that proves a long hold is alive —
-    // but it has no consumer in the wall map and it fires every 150 ms, which put
-    // ~27 lines into the port for one 4 s gesture on the bench (2026-11-27 13:58)
-    // and buried the events that matter. Diagnostic builds keep it.
     if (event != BTN_EV_REPEAT)
         LOG("[BTN] %s %s (%u ms)\n", button_id_name(id),
             button_event_name(event), (unsigned)held_ms);
@@ -249,9 +252,9 @@ void buttons_begin(ButtonHandler handler)
         {
             banner_logged = true;
             LOG("[BTN] %s on GPIO%u, active %s — idle level %s\n",
-                          w.name, (unsigned)w.pin,
-                          (w.active_level == LOW) ? "LOW (press to GND)" : "HIGH (press to 3V3)",
-                          b.stable ? "PRESSED AT BOOT (ignored until release)" : "released");
+                w.name, (unsigned)w.pin,
+                (w.active_level == LOW) ? "LOW (press to GND)" : "HIGH (press to 3V3)",
+                b.stable ? "PRESSED AT BOOT (ignored until release)" : "released");
         }
     }
 }
@@ -316,7 +319,7 @@ void buttons_poll()
             b.raw_change_ms = now;
 #if BUTTON_TRACE
             LOG("[BTN] %s raw -> %s @%u ms\n", w.name,
-                          raw ? "PRESSED" : "released", (unsigned)now);
+                raw ? "PRESSED" : "released", (unsigned)now);
 #endif
         }
 
@@ -345,7 +348,7 @@ void buttons_poll()
                     b.from_boot = false;
                     b.last_held_ms = (uint16_t)min(held, (uint32_t)0xFFFF);
                     LOG("[BTN] %s release after boot press (%u ms) — ignored\n",
-                                  w.name, (unsigned)b.last_held_ms);
+                        w.name, (unsigned)b.last_held_ms);
                 }
                 else if (held < BTN_MIN_PRESS_MS)
                 {
@@ -415,9 +418,9 @@ void buttons_poll()
         {
             uint8_t n = b.clicks;
             b.clicks = 0;
-            ButtonEvent event = (n >= 3) ? BTN_EV_TRIPLE
-                               : (n == 2) ? BTN_EV_DOUBLE
-                                          : BTN_EV_CLICK;
+            ButtonEvent event = (n >= 3)   ? BTN_EV_TRIPLE
+                                : (n == 2) ? BTN_EV_DOUBLE
+                                           : BTN_EV_CLICK;
             button_emit((ButtonId)i, event, b.last_held_ms);
         }
     }

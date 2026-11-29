@@ -94,12 +94,12 @@
 void adc_sample_battery();
 
 void power_saving_begin();
-void power_saving_note_http();   // user action: counts as activity
-void power_saving_note_page();   // page served: counts as activity
-void power_saving_note_poll();   // background poll: marks the page, not activity
+void power_saving_note_http(); // user action: counts as activity
+void power_saving_note_page(); // page served: counts as activity
+void power_saving_note_poll(); // background poll: marks the page, not activity
 void power_saving_note_network_up();
 bool power_saving_handle_button();
-void power_saving_power_off();   // PROG 4 s / console: latch LOW, terminal
+void power_saving_power_off(); // PROG 4 s / console: latch LOW, terminal
 // Enter standby now: radios off, CPU 80 MHz, strip dark, and the light sleep five
 // minutes later (docs/gesture-map-v3.md §7). Used by the 4 s gesture after its
 // cancelable grace.
@@ -409,8 +409,9 @@ static void _power_sleep()
     // first: light sleep is documented as a risk for the SD state on this board.
     // Timer wakes are aggregated into the accumulator; a button wake reports the
     // whole session immediately.
-    const char *wake_name = (cause == ESP_SLEEP_WAKEUP_GPIO) ? "gpio"
-                          : (cause == ESP_SLEEP_WAKEUP_TIMER) ? "timer" : "other";
+    const char *wake_name = (cause == ESP_SLEEP_WAKEUP_GPIO)    ? "gpio"
+                            : (cause == ESP_SLEEP_WAKEUP_TIMER) ? "timer"
+                                                                : "other";
     power_sleep_accum_s += slept_s;
     power_sleep_cycles++;
     if (cause == ESP_SLEEP_WAKEUP_GPIO || power_sleep_cycles >= POWER_WAKE_LOG_CYCLES)
@@ -577,12 +578,7 @@ static void _power_low_battery()
 //
 // Light sleep, not deep sleep, because the latch has to stay driven HIGH through
 // the sleep (the RTC hold does that) and the RAM state — clock, alarm, lightshow —
-// is what a wake would otherwise rebuild. V1's latch is IO13, which is RTC-capable,
-// so it uses the same path as V2/V3.
-//
-// Consequences recorded rather than fixed: the TP4056 keeps trickling into a
-// sleeping board (no end-of-charge), a battery-only device drains slowly instead of
-// sitting at zero, and the alarm does not fire while off.
+// is what a wake would otherwise rebuild.
 //
 // EXT only as a wake source. PROG is still held when this runs, so a low-level
 // wake on it would fire immediately.
@@ -701,7 +697,8 @@ void power_saving_power_off()
 }
 
 // A user action — a POST, opening a file, loading the page. Counts as activity.
-void power_saving_note_http(){
+void power_saving_note_http()
+{
     power_last_activity_ms = millis();
     power_idle_since_ms = 0;
 }

@@ -100,14 +100,14 @@ void adc_sample_battery();
 // would clash with the A2DP sink's I2S_NUM_0 in Bluetooth mode. It is therefore
 // created lazily, only when the portal (WiFi mode) starts.
 static Audio *player = nullptr;
-static bool portal_paused = false;   // explicit pause state (drives the lightshow playhead)
-static bool portal_running = false;  // portal server started (avoid double start)
+static bool portal_paused = false;  // explicit pause state (drives the lightshow playhead)
+static bool portal_running = false; // portal server started (avoid double start)
 
 static uint8_t player_volume = 21;          // 0..21 (ESP32-audioI2S volume steps)
 static uint8_t player_volume_percent = 100; // authoritative 0..100 level (see _set_volume_percent)
 static std::vector<String> playlist;        // MP3 paths in the current folder
 static size_t playlist_index = 0;
-static String current_track = "";           // full SD path currently selected
+static String current_track = ""; // full SD path currently selected
 static volatile bool player_eof = false;
 
 // ---------------------------------------------------------------------------
@@ -187,8 +187,8 @@ static bool radio_running_seen = false; // first decoded second logged (not just
 // while m_f_running is still true is the field "collapse": audio stops, the
 // library keeps writing to a dead socket once a second, and the heap decays
 // until the board reboots. See _radio_poll().
-static uint32_t radio_playhead_s = 0;  // last getAudioCurrentTime() seen
-static uint32_t radio_playhead_ms = 0; // when it last changed
+static uint32_t radio_playhead_s = 0;   // last getAudioCurrentTime() seen
+static uint32_t radio_playhead_ms = 0;  // when it last changed
 static uint8_t radio_stall_retries = 0; // automatic reopens since a user start
 
 static bool radio_pending = false;
@@ -301,11 +301,21 @@ static String _json_escape(const String &s)
         char c = s[i];
         switch (c)
         {
-        case '"': out += "\\\""; break;
-        case '\\': out += "\\\\"; break;
-        case '\n': out += "\\n"; break;
-        case '\r': out += "\\r"; break;
-        case '\t': out += "\\t"; break;
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
         default:
             if (c < 0x20)
             {
@@ -594,7 +604,7 @@ static void _build_lightshows_playlist()
                 if (playlist.size() >= PLAYLIST_MAX_TRACKS)
                 {
                     LOG("[PORTAL] Playlist capped at %u tracks — the rest of the collection is not walked\n",
-                                  (unsigned)PLAYLIST_MAX_TRACKS);
+                        (unsigned)PLAYLIST_MAX_TRACKS);
                     break;
                 }
                 playlist.push_back(track);
@@ -667,7 +677,7 @@ static void _log_sd_file(const char *path)
     bool id3 = (magic[0] == 'I' && magic[1] == 'D' && magic[2] == '3');
     bool sync = (magic[0] == 0xFF && (magic[1] & 0xE0) == 0xE0);
     LOG("[AUDIO] SD file %u bytes, first4=%02X %02X %02X %02X (ID3=%d MP3sync=%d)\n",
-                  (unsigned)f.size(), magic[0], magic[1], magic[2], magic[3], id3, sync);
+        (unsigned)f.size(), magic[0], magic[1], magic[2], magic[3], id3, sync);
     f.close();
 }
 
@@ -691,16 +701,16 @@ static void _log_player_state(const char *tag)
 
     uint32_t heap_kb = ESP.getFreeHeap() / 1024;
     LOG("[AUDIO] %s -> running=%d rate=%u ch=%u bits=%u vol=%u/%u dur=%u s size=%u heap=%u KB\n",
-                  tag,
-                  player->isRunning() ? 1 : 0,
-                  (unsigned)player->getSampleRate(),
-                  (unsigned)player->getChannels(),
-                  (unsigned)player->getBitsPerSample(),
-                  (unsigned)player->getVolume(),
-                  (unsigned)player_volume,
-                  (unsigned)player->getAudioFileDuration(),
-                  (unsigned)player->getFileSize(),
-                  (unsigned)heap_kb);
+        tag,
+        player->isRunning() ? 1 : 0,
+        (unsigned)player->getSampleRate(),
+        (unsigned)player->getChannels(),
+        (unsigned)player->getBitsPerSample(),
+        (unsigned)player->getVolume(),
+        (unsigned)player_volume,
+        (unsigned)player->getAudioFileDuration(),
+        (unsigned)player->getFileSize(),
+        (unsigned)heap_kb);
 
     // The DecodePath needs ~32 KB of DMA-capable internal RAM for its I2S DMA
     // buffers alone (16 x 512 frames), plus the decoder's own buffers, and DMA
@@ -710,7 +720,8 @@ static void _log_player_state(const char *tag)
     if (!player->isRunning() && heap_kb < 64)
         LOG("%s\n", ("[AUDIO] NOTE: only " + String(heap_kb) +
                      " KB internal RAM left — the I2S DMA + decoder buffers may not fit. "
-                     "The play path should have torn WiFi down first; check the [MEM] lines.").c_str());
+                     "The play path should have torn WiFi down first; check the [MEM] lines.")
+                        .c_str());
 }
 
 // Creates the player if it does not exist yet.
@@ -765,7 +776,7 @@ static void _radio_save_favorite(uint8_t slot)
     internal_storage.putString(_radio_fav_key(slot).c_str(), radio_favorites[slot]);
     internal_storage.end();
     LOG("[RADIO] Favorite %u saved: %s\n", (unsigned)(slot + 1),
-                  radio_favorites[slot].c_str());
+        radio_favorites[slot].c_str());
 }
 
 // Loads the three slots once. On the very first boot only, it seeds one working
@@ -1012,7 +1023,7 @@ static void _radio_open(const String &url)
     radio_open_heap_kb = heap_kb;
 
     LOG("[RADIO] Opening %s (heap %u KB, psram %u KB)\n", url.c_str(),
-                  (unsigned)heap_kb, (unsigned)(ESP.getPsramSize() / 1024));
+        (unsigned)heap_kb, (unsigned)(ESP.getPsramSize() / 1024));
     radio_running_seen = false;
     if (!player->connecttohost(url.c_str()))
     {
@@ -1033,7 +1044,7 @@ static void _radio_open(const String &url)
     portal_paused = false;
     _save_last_source("radio");
     LOG("[RADIO] Stream connected (free heap %u KB)\n",
-                  (unsigned)(ESP.getFreeHeap() / 1024));
+        (unsigned)(ESP.getFreeHeap() / 1024));
     {
         char kv[80];
         snprintf(kv, sizeof(kv), "ev=connected,host=%s", _url_host(radio_url).c_str());
@@ -1279,7 +1290,7 @@ static void _play_index(int idx)
         LOG("[AUDIO] connecttoFS FAILED for %s\n", current_track.c_str());
     player->setVolume(player_volume);
     LOG("[PORTAL] Playing: %s  (track %u/%u)\n", current_track.c_str(),
-                  (unsigned)(playlist_index + 1), (unsigned)playlist.size());
+        (unsigned)(playlist_index + 1), (unsigned)playlist.size());
     _log_player_state("play_index");
     _sync_lightshow(current_track);
 }
@@ -1320,7 +1331,7 @@ static void _play_path(const String &path)
     _telem_media(TELEM_AUDIO, player->isRunning() ? "start" : "error", path);
     player->setVolume(player_volume);
     LOG("[PORTAL] Playing: %s  (track %u/%u)\n", path.c_str(),
-                  (unsigned)(playlist_index + 1), (unsigned)playlist.size());
+        (unsigned)(playlist_index + 1), (unsigned)playlist.size());
     _log_player_state("play_path");
     _sync_lightshow(path);
 }
@@ -1340,7 +1351,7 @@ static uint32_t _audio_position_ms()
     if (player == nullptr)
         return frozen_pos_ms;
     if (portal_paused || !player->isRunning())
-        return frozen_pos_ms;   // frozen playhead while paused / stopped
+        return frozen_pos_ms; // frozen playhead while paused / stopped
     uint32_t sec = player->getAudioCurrentTime();
     if (sec != last_sec)
     {
@@ -1394,7 +1405,7 @@ static String _find_lightshow_for(const String &audio_path)
                     found = dir + "/" + name;
                 else
                 {
-                    found = "";   // ambiguous — do not guess
+                    found = ""; // ambiguous — do not guess
                     break;
                 }
             }
@@ -3660,17 +3671,19 @@ static void _portal_status()
     uint32_t pos = 0, dur = 0;
     if (player != nullptr)
     {
-        pos = player->getAudioCurrentTime();    // seconds
-        dur = player->getAudioFileDuration();   // seconds
+        pos = player->getAudioCurrentTime();  // seconds
+        dur = player->getAudioFileDuration(); // seconds
     }
     // The address the console is being read over: the station's when associated,
     // the AP's when only the hotspot is up (a fresh device, or after a drop).
     String json = "{\"ip\":\"" + net_ip() + "\""
-                  // Which interface that address belongs to. The pages use it for the
-                  // degraded note: on the hotspot there is no uplink, so the radio card
-                  // says why instead of failing at Play (§6.7).
-                  ",\"net\":\"" + (net_sta_up() ? "sta" : (net_ap_up() ? "ap" : "down")) + "\""
-                  ",\"sd\":" + (sdcard ? "true" : "false") +
+                                            // Which interface that address belongs to. The pages use it for the
+                                            // degraded note: on the hotspot there is no uplink, so the radio card
+                                            // says why instead of failing at Play (§6.7).
+                                            ",\"net\":\"" +
+                  (net_sta_up() ? "sta" : (net_ap_up() ? "ap" : "down")) + "\""
+                                                                           ",\"sd\":" +
+                  (sdcard ? "true" : "false") +
                   ",\"playing\":" + (running ? "true" : "false") +
                   ",\"show\":" + (is_lightshow_playing() ? "true" : "false") +
                   ",\"pos\":" + String(pos) +
@@ -4102,8 +4115,9 @@ static void _portal_files()
     }
 
     String json = "{\"path\":\"" + _json_escape(path) + "\","
-                  "\"parent\":\"" + _json_escape(_parent_path(path)) + "\","
-                  "\"entries\":[";
+                                                        "\"parent\":\"" +
+                  _json_escape(_parent_path(path)) + "\","
+                                                     "\"entries\":[";
     bool first = true;
     File f = root.openNextFile();
     while (f)
@@ -4467,11 +4481,11 @@ static void _portal_leds()
     }
 
     LOG("[PORTAL] LEDs: count=%u anim=%s bright=%u%% (eff %u/255, ceiling %u/255, ~%u mA)\n",
-                  (unsigned)majora_led_count, led_anim_mode_name(),
-                  (unsigned)led_brightness_percent(),
-                  (unsigned)led_effective_brightness(),
-                  (unsigned)led_brightness_ceiling(),
-                  (unsigned)led_worst_case_ma());
+        (unsigned)majora_led_count, led_anim_mode_name(),
+        (unsigned)led_brightness_percent(),
+        (unsigned)led_effective_brightness(),
+        (unsigned)led_brightness_ceiling(),
+        (unsigned)led_worst_case_ma());
     portal_server.send(200, "text/plain", "OK");
 }
 
@@ -4697,7 +4711,7 @@ static void _portal_power_off()
     power_saving_note_http();
     LOG("%s\n", "[PORTAL] Power off requested from the console");
     portal_server.send(200, "text/plain", "Powering off — touch the mask to wake it");
-    delay(250); // let the reply drain before the radio goes
+    delay(250);               // let the reply drain before the radio goes
     power_saving_power_off(); // does not return
 }
 
@@ -5554,9 +5568,9 @@ enum ClockSource : uint8_t
 };
 
 static ClockSource clock_source = CLOCK_NONE;
-static bool clock_synced = false;             // true only after a live NTP fix
-static long clock_last_jump_s = 0;            // correction the last fix applied
-static uint32_t clock_last_sync_epoch = 0;    // wall-clock epoch of the last fix
+static bool clock_synced = false;          // true only after a live NTP fix
+static long clock_last_jump_s = 0;         // correction the last fix applied
+static uint32_t clock_last_sync_epoch = 0; // wall-clock epoch of the last fix
 static bool clock_ntp_pending = false;
 static uint32_t clock_ntp_requested_ms = 0;
 static uint32_t clock_last_attempt_ms = 0;
@@ -5567,9 +5581,9 @@ static bool alarm_enabled = false;
 static uint8_t alarm_hour = 7;
 static uint8_t alarm_minute = 0;
 static String alarm_source = "";
-static uint32_t alarm_last_minute = 0;        // epoch/60 of the last trigger
+static uint32_t alarm_last_minute = 0; // epoch/60 of the last trigger
 static bool alarm_ringing = false;
-static uint32_t alarm_guard_until_ms = 0;     // suppress events after exit
+static uint32_t alarm_guard_until_ms = 0; // suppress events after exit
 static uint8_t alarm_saved_volume = 0;
 static bool alarm_volume_boosted = false;
 
@@ -5595,9 +5609,12 @@ static const char *_clock_source_name()
 {
     switch (clock_source)
     {
-    case CLOCK_NTP: return "ntp";
-    case CLOCK_MANUAL: return "manual";
-    default: return "none";
+    case CLOCK_NTP:
+        return "ntp";
+    case CLOCK_MANUAL:
+        return "manual";
+    default:
+        return "none";
     }
 }
 
@@ -5700,8 +5717,10 @@ void alarm_begin()
     alarm_last_minute = internal_storage.getULong("last", 0);
     internal_storage.end();
 
-    if (alarm_hour > 23) alarm_hour = 7;
-    if (alarm_minute > 59) alarm_minute = 0;
+    if (alarm_hour > 23)
+        alarm_hour = 7;
+    if (alarm_minute > 59)
+        alarm_minute = 0;
     LOG("[ALARM] %s at %02u:%02u, source=%s\n",
         alarm_enabled ? "enabled" : "disabled",
         (unsigned)alarm_hour, (unsigned)alarm_minute,
@@ -5763,7 +5782,7 @@ static bool _alarm_pick_source(String &out)
     // The chosen file is gone. Find something playable rather than ringing
     // silently; the log records why.
     LOG("[ALARM] Source missing (%s) — falling back\n",
-                  alarm_source.length() ? alarm_source.c_str() : "(none)");
+        alarm_source.length() ? alarm_source.c_str() : "(none)");
     if (_alarm_find_first_playable("/Echoes/Music", 0, out))
         return true;
     if (_alarm_find_first_playable("/Echoes/Lightshows", 0, out))
@@ -6237,7 +6256,7 @@ static void _alarm_start_playback(const String &source)
         // undone a second later. alarm_exit() writes the original back.
         _set_volume_percent(50, true);
         LOG("[ALARM] Volume boosted %u%% -> 50%% for the alarm\n",
-                      (unsigned)alarm_saved_volume);
+            (unsigned)alarm_saved_volume);
     }
 
     alarm_ringing = true;
@@ -6323,7 +6342,7 @@ static void _alarm_finish(bool by_button, bool wifi_mode)
         _set_volume_percent(alarm_saved_volume, true);
         alarm_volume_boosted = false;
         LOG("[ALARM] Volume restored to %u%%\n",
-                      (unsigned)alarm_saved_volume);
+            (unsigned)alarm_saved_volume);
     }
 
     if (by_button)
@@ -6826,7 +6845,7 @@ static void _release_audio()
     delay(50); // let the I2S/decoder teardown settle before the radio comes back
 
     LOG("[MEM] Audio path released: %u KB -> %u KB free\n",
-                  (unsigned)before_kb, (unsigned)(ESP.getFreeHeap() / 1024));
+        (unsigned)before_kb, (unsigned)(ESP.getFreeHeap() / 1024));
 }
 
 // Public "stop everything now" for the alarm exit. _release_audio() is static
@@ -7014,7 +7033,7 @@ void trigger_standalone_show()
     if (audio.length() == 0 || show.length() == 0)
     {
         LOG("[SHOW] Project %s needs an audio file and a .echoes\n",
-                      dir.c_str());
+            dir.c_str());
         return;
     }
 
