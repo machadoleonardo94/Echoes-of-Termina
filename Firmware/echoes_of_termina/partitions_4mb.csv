@@ -2,14 +2,17 @@
 # ESP32-WROOM-32 N4 (4 MB flash, no PSRAM) — the low-budget Echoes V1 module.
 #
 # SINGLE APP SLOT — NO OTA.
-# The 0.8.0 image is 2.08 MB. A dual-slot 4 MB table can give each slot at most
-# 1.94 MB (0x1F0000 with the 64 KB system area and a 64 KB coredump), so the
-# image does not fit, and even the table without a coredump tops out at
-# 0x1F8000 = 1.97 MB. Dual-slot OTA on 4 MB would mean cutting >100 KB from the
-# image and then living with almost no headroom for the next feature.
-# So this table trades OTA away for a 3.875 MB app slot:
-#   0x10000  .. 0x3F0000  factory   (0x3E0000 = 4 MB - 64 KB system - 64 KB coredump)
-#   0x3F0000 .. 0x400000  coredump  (last 64 KB)
+# The current image is ~2.27 MB. A dual-slot 4 MB table can give each slot at
+# most 1.94 MB, so the image does not fit and dual-slot OTA on 4 MB would mean
+# cutting >300 KB and then living with almost no headroom.
+# So this table trades OTA away for one 3.875 MB app slot:
+#   0x10000  .. 0x400000  factory   (0x3F0000 = 4 MB - 64 KB system area)
+#
+# No coredump partition. The application never reads one, and this is the
+# bench-only N4 image: a panic still prints to UART, which is how this board is
+# debugged. Removing the 64 KB partition lets factory use the whole remainder
+# and keeps the table valid; the 1 KB coredump stack stays linked in the
+# precompiled framework, so this is a flash saving, not a heap one.
 #
 # No otadata: there is no slot to switch to. The bootloader always boots
 # `factory`, and Update.h reports "no OTA partition" — which is why the 4 MB
@@ -20,5 +23,4 @@
 # No SPIFFS/LittleFS either: the web UI is an embedded string, WiFi credentials
 # live in NVS, and media lives on the SD card.
 nvs,      data, nvs,     0x9000,   0x5000,
-factory,  app,  factory, 0x10000,  0x3E0000,
-coredump, data, coredump,0x3F0000, 0x10000,
+factory,  app,  factory, 0x10000,  0x3F0000,

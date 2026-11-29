@@ -53,7 +53,7 @@ two equal app slots and (ideally) a 64 KB coredump:
 |---|---|---|
 | dual slot + coredump (`0x1F0000`) | 2,031,616 B (1.94 MiB) | no — short by 209,472 B |
 | dual slot, coredump dropped (`0x1F8000`) | 2,064,384 B (1.97 MiB) | no — short by 176,704 B |
-| **single `factory` slot (`0x3E0000`)** | **4,063,232 B (3.88 MiB)** | **yes — 1,822,144 B spare (44.8 %)** |
+| **single `factory` slot, coredump dropped (`0x3F0000`)** | **4,128,768 B (3.94 MiB)** | **yes — ~1.9 MB spare** |
 
 Two things follow:
 
@@ -86,13 +86,16 @@ update**, and `/api/firmware/apply` returns `501 no_ota_slot`. See
 
 ```
 nvs,      data, nvs,      0x9000,   0x5000,
-factory,  app,  factory,  0x10000,  0x3E0000,
-coredump, data, coredump, 0x3F0000, 0x10000,
+factory,  app,  factory,  0x10000,  0x3F0000,
 ```
 
 - No `otadata`, no `ota_0`/`ota_1`: the bootloader always boots `factory`.
   `esp_ota_get_next_update_partition()` returns NULL, which is exactly why the
   firmware-side update paths are compiled out rather than left to fail.
+- No coredump partition (2026-11-29): the application never reads one, the N4 is
+  the bench/debug unit, and a panic still prints to UART. The 64 KB goes to
+  `factory` and the table stops overlapping. The 1 KB coredump stack remains in
+  the precompiled framework, so this is a flash saving, not a heap one.
 - No SPIFFS/LittleFS: the web UI is an embedded string, Wi-Fi credentials live in
   NVS and media lives on the SD card — same as the 8 MB table.
 - NVS stays at `0x9000` / `0x5000` (20 KB), the same as the 8 MB and 16 MB
@@ -127,7 +130,7 @@ flashing is now a bench operation, not a portal upload.
 | File | Change |
 |---|---|
 | `boards/esp32-n4.json` | new board: 4 MB flash, no PSRAM flags, `maximum_size` 4 MB |
-| `partitions_4mb.csv` | new: single `factory` app slot + coredump |
+| `partitions_4mb.csv` | single `factory` app slot at `0x3F0000`; no coredump (2026-11-29) |
 | `platformio.ini` | new `[env:echoes-v1-n4]` (`esp32-n4`, 4 MB table, `-DECHOES_NO_OTA=1`, esptool @460800) |
 | `src/shared/dependencies.h` | `ECHOES_OTA` switch; `Update.h` and `ArduinoOTA.h` only included when OTA exists |
 | `src/components/ESP32/features/update_firmware_ota.h` | OTA body under `ECHOES_OTA`; no-OTA stubs (`ota_running()` false, one-line log) |
