@@ -5,8 +5,8 @@
 //*! microSD throughput check — on demand from the console's Diagnostics card.
 //*!
 //*  It began as a boot-time -DSD_BENCHMARK=1 build to back the 1-vs-4-bit bus
-//*  decision for Marajoara_V3. That decision is closed by the hardware: every board
-//*  is 1-bit (V1 routes only D0; V2/V3 gave D2/D3 to the DAC's I2S), so there is no
+//*  decision for the N8R2 board. That decision is closed by the hardware: every board
+//*  is 1-bit (V1 routes only D0; V2 gave D2/D3 to the DAC's I2S), so there is no
 //*  bus to choose and nothing board-specific left to measure. What is still worth
 //*  answering is per-card — "is this card fast enough, and is it what it claims" —
 //*  and that is a question asked once, not on every boot.

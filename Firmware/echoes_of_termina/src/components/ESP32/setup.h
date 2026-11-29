@@ -12,13 +12,13 @@ esp_adc_cal_characteristics_t adc_cal;
 
 // ── PSRAM: on or off, decided by the selected pinout ────────────────────────
 // The module's 2 MB PSRAM chip is wired internally to GPIO16 (CS) and GPIO17
-// (CLK). That is harmless when the board leaves those pins alone — Marajoara_V3
-// routes its I2S to 18/25/26/34 — and fatal when a pinout claims them for I2S:
-// the bit clock on GPIO17 becomes the PSRAM clock and every external RAM access
-// comes back as garbage. That is exactly what the boot probes caught on Echoes
-// V1: heap state healthy (TLSF handle 3F800014, 2045 KB free) right up to
-// a2dp_sink.start(), then a garbage heap handle (0xFFFFFFFF) at bluedroid's
-// first >4 KB malloc, i.e. inside BTE_InitStack.
+// (CLK). That is harmless when the board leaves those pins alone — the Echoes
+// V2 map routes I2S and the microphone elsewhere — and fatal when a pinout
+// claims them for I2S: the bit clock on GPIO17 becomes the PSRAM clock and every
+// external RAM access comes back as garbage. That is exactly what the boot
+// probes caught on Echoes V1: heap state healthy (TLSF handle 3F800014, 2045 KB
+// free) right up to a2dp_sink.start(), then a garbage heap handle (0xFFFFFFFF)
+// at bluedroid's first >4 KB malloc, i.e. inside BTE_InitStack.
 //
 // The board file's -DBOARD_HAS_PSRAM does NOT decide this: the prebuilt
 // Arduino-ESP32 libraries always have CONFIG_SPIRAM=y, so initArduino() runs

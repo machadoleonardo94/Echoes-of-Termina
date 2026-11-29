@@ -42,7 +42,6 @@ BOARD_NAMES = {
     "echoes-v1-n8": "Echoes V1 (N8)",
     "echoes-v1-n4": "Echoes V1 (N4)",
     "echoes-v2": "Echoes V2",
-    "marajoara-v3": "Marajoara V3",
 }
 
 SECTION_RE = re.compile(r"^\[([^\]]+)\]$")
@@ -156,8 +155,8 @@ def collect_targets(sections: dict[str, dict[str, str]], root: Path, env_filter:
         if env_filter and env not in env_filter:
             continue
         if env.endswith("-bench"):
-            # Diagnostic twin. It reports the same board ID as marajoara-v3, so a
-            # manifest must never contain it as a separate image.
+            # Diagnostic twin. It reports the same board ID as its production
+            # env, so a manifest must never contain it as a separate image.
             continue
 
         flags = resolve_flags(sections, env)

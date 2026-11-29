@@ -4,7 +4,7 @@
 //*!
 //*  Every value is a build flag (platformio.ini), not something inferred at runtime. A board
 //*  ID has to distinguish boards that share a pinout but not a flash layout: Echoes V1
-//*  N8 and N4 are the same PCB with different modules; V2 and V3 are N8R2.
+//*  N8 and N4 are the same PCB with different modules; V2 is N8R2.
 //? ------------------------------------------------------------------------------------------
 
 #ifndef ECHOES_FIRMWARE_IDENTITY_H
@@ -65,8 +65,6 @@ static inline const char *echoes_board_name()
         return "Echoes V1 (N4)";
     if (strcmp(ECHOES_BOARD_ID, "echoes-v2") == 0)
         return "Echoes V2";
-    if (strcmp(ECHOES_BOARD_ID, "marajoara-v3") == 0)
-        return "Marajoara V3";
     return ECHOES_BOARD_ID;
 }
 

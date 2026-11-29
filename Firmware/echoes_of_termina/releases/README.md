@@ -21,8 +21,7 @@ releases/
 ├── Echoes_V1_N8_B20.bin
 ├── Echoes_V1_N4_B20.bin
 ├── Echoes_V1_N16_B20.bin
-├── Echoes_V2_N8_B20.bin
-├── Marajoara_V3_N8R2_B20.bin
+├── Echoes_V2_N8R2_B20.bin
 ├── latest.json
 └── SHA256SUMS.txt
 ```

@@ -39,7 +39,7 @@ no interrupts, no ADC, no expander.
 | name | pin | idle | press | pull |
 | --- | --- | --- | --- | --- |
 | `PROG` | GPIO0 (both boards) | HIGH | shorts to GND (active LOW) | internal pull-up |
-| `EXT` | GPIO4 (Echoes V1) / GPIO19 (Marajoara V3) | LOW | feeds 3V3 (active HIGH) | internal pull-down |
+| `EXT` | GPIO4 (Echoes V1) / GPIO33 (Echoes V2) | LOW | feeds 3V3 (active HIGH) | internal pull-down |
 
 Configure the pin's internal pull in the direction opposite to its active level
 (`INPUT_PULLUP` for PROG, `INPUT_PULLDOWN` for EXT). EXT has a board pull-down as well;

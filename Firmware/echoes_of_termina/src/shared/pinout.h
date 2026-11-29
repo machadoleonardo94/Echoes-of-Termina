@@ -6,16 +6,15 @@
 //? ------------------------------------------------------------------------------------------
 //*! Board pinout selection.
 //*!
-//*  Three pinout flags cover the four supported board/module combinations:
+//*  Two pinout flags cover the three supported board/module combinations:
 //*      -DECHOES_V1      → Echoes V1 PCB, ESP32-WROOM-32 N4 or N8 (no PSRAM)
 //*      -DECHOES_V2      → Echoes V2 PCB, ESP32-WROOM-32 N8R2 (PSRAM target)
-//*      -DMARAJOARA_V3   → Marajoara V3, ESP32-WROOM-32 N8R2 (PSRAM)
 //*  There is no separate pinout for a flash-size variant; the N8R2 PSRAM study
 //*  decides whether more flash is actually needed.
 //*!
 //*  V1 is the only map that puts I2S0 on GPIO16/17, the module's PSRAM CS/CLK
-//*  pins, so V1 can never enable PSRAM. V2 and V3 leave IO16/17 free; their
-//*  PSRAM availability therefore follows the fitted module, not the pin map.
+//*  pins, so V1 can never enable PSRAM. V2 leaves IO16/17 free, so its PSRAM
+//*  availability follows the fitted module, not the pin map.
 //*  Defining zero boards, or more than one, is a hard error rather than a
 //*  silent fallback onto the wrong hardware.
 //*!
@@ -28,8 +27,8 @@
 //*  combination.
 //? ------------------------------------------------------------------------------------------
 
-#if (defined(ECHOES_V1) + defined(ECHOES_V2) + defined(MARAJOARA_V3)) != 1
-#error "Define exactly one board: -DECHOES_V1, -DECHOES_V2 or -DMARAJOARA_V3 (see platformio.ini)"
+#if (defined(ECHOES_V1) + defined(ECHOES_V2)) != 1
+#error "Define exactly one board: -DECHOES_V1 or -DECHOES_V2 (see platformio.ini)"
 #endif
 
 #if defined(ECHOES_V1)
@@ -52,7 +51,7 @@
 #define PINOUT_PSRAM_PINS_FREE 0
 
 // V1's latch (IO13) and button (IO4) are RTC-capable, so V1 uses the same
-// latch-hold / light-sleep / standby path as V2/V3. The hold keeps the PMOS
+// latch-hold / light-sleep / standby path as V2. The hold keeps the PMOS
 // gate high while the digital domain is clock-gated; it is not a product
 // exception. (The 0 values here were a leftover from the IO23/IO19 remap.)
 #define PINOUT_BUTTON_RTC 1
@@ -91,18 +90,15 @@
 #define adc_rail 36         // net: ADC1_0 (rail), input-only
 #define ADC_RAIL_SCALE 4.0f // V1 divider is 0.25 x V
 
-#elif defined(ECHOES_V2) || defined(MARAJOARA_V3)
+#elif defined(ECHOES_V2)
 
-// ── Echoes V2 / Marajoara V3 (shared pin map) ────────────────────────────────
-// V2 is the V1 form factor with the V3 pin map; there is deliberately no
-// separate V2 pinout to maintain. The current V2 PCB is an intermediate
-// revision (32U-N8, different LED/button/latch pins) and must be respun; V2
-// revision waits for Marajoara V3 validation.
+// ── Echoes V2 (N8R2) ─────────────────────────────────────────────────────────
+// Echoes V2 is the V1 form factor with this pin map. The current V2 PCB is an
+// intermediate revision (32U-N8, different LED/button/latch pins) and must be
+// respun; the target V2 map is the one below.
 //
-// V3 pin map: Hardware/PCBs/Marajoara_V3/Marajoara_V3.kicad_pcb, U2
-// (ESP32-WROOM-32 N8R2; the KiCad footprint is still named ...32UE because it
-// is the practical land pattern, while the sourced part is the PCB-antenna
-// N8R2). GPIO16/17 are not broken out, which is what makes PSRAM usable.
+// The map is built around the ESP32-WROOM-32 N8R2 land pattern, whose GPIO16/17
+// are not broken out; that is what makes PSRAM usable.
 //
 // The map:
 //   • mask chain Mask_out IO23, external strip Strip_out IO19
@@ -112,11 +108,7 @@
 //   • speaker I2S0 DOUT IO13 / BCLK IO27 / LRC IO18
 // All of IO4/IO32/IO33 are RTC-capable, so this is the only map with the full
 // sleep/wake path. V1 cannot use it (see the V1 block).
-#if defined(ECHOES_V2)
 #define PINOUT_NAME "Echoes V2"
-#else
-#define PINOUT_NAME "Marajoara V3"
-#endif
 #define PINOUT_PSRAM_PINS_FREE 1
 #define PINOUT_BUTTON_RTC 1
 #define PINOUT_BUTTON2_RTC 1
@@ -157,7 +149,7 @@
                             // U10 fitted: LM66200 ST — high = VIN1/USB, low = VIN2/battery or fault.
                             // U10 DNP: R52/R53 divider — high = USB present, low = no USB.
 #define adc_cell 39         // net: ADC1_1 (cell), input-only
-                            // Divider is 100k/(220k + 220k + 100k) = 0.1852 x V on V2/V3.
+                            // Divider is 100k/(220k + 220k + 100k) = 0.1852 x V on V2.
 #define ADC_RAIL_SCALE 5.4f // 1 / 0.1852
 #define ADC_CELL_SCALE 5.4f // 1 / 0.1852
 
@@ -177,7 +169,7 @@
 // Two independent facts:
 //   • ECHOES_HAS_PSRAM       — the fitted module has the 2 MB PSRAM part.
 //   • PINOUT_PSRAM_PINS_FREE — the pin map leaves GPIO16/17 alone.
-// Both must be true. This is what lets a no-PSRAM module keep the V2/V3 pin
+// Both must be true. This is what lets a no-PSRAM module keep the V2 pin
 // map without forcing a new pinout, and what blocks PSRAM on the V1 map.
 #ifndef ECHOES_HAS_PSRAM
 #define ECHOES_HAS_PSRAM 0
@@ -232,7 +224,7 @@
 #error "the ADC input is shared with a digital function"
 #endif
 
-// Optional pins are V3-only today, but they must not alias a core pin on any
+// Optional pins are on the V2 map today, but they must not alias a core pin on any
 // board. These checks are the reason Strip_output/button2/pwr_src/adc_cell can be
 // added without editing the core invariants again.
 #if defined(Strip_output) && (PINOUT_SAME(Strip_output, Mask_output) ||                                     \

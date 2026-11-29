@@ -278,7 +278,7 @@ the rest of the console. The radio is on `/`; the maintenance cards are on
 
 ## 6. Bench test plan
 
-1. Flash `marajoara-v3` and open `http://echoes.local`.
+1. Flash `echoes-v2` and open `http://echoes.local`.
 2. Click **Play** on slot 1 (`http://stream.laut.fm/lofi`). Expect serial:
    ```
    [RADIO] Opening http://stream.laut.fm/lofi (heap ~62 KB, psram 2048 KB)
@@ -331,7 +331,7 @@ use `snprintf()`. Every production target builds again.
 IRAM headroom was then only **~381 bytes** on `echoes-v1`. The radio code itself
 contributes none (its functions are in flash at `0x400d…`, its state in `.bss`).
 The 2026-11-26 no-PSRAM board split lifted V1 to **5,128 B free**;
-`echoes-v2`/`marajoara-v3` measure **340 B free** at build 19, where the next
+`echoes-v2` measures **340 B free** at build 19, where the next
 change that pulls an IRAM-resident library object breaks the 8 MB link. If that happens, look at
 `xtensa-esp32-elf-nm -S` for symbols in `0x4008_0000–0x400a_0000` before adding code.
 

@@ -46,7 +46,7 @@ There is no telemetry, no reset-reason read and no log directory today.
    (2026-11-25): `.iram0.vectors` 1,027 B + `.iram0.text` 129,663 B = **130,691 of
    131,072 B — 381 bytes free (99.7% full)**. V1 has since moved to the no-PSRAM
    `esp32-n8` board profile and at build 19 measures **5,128 B free**; `echoes-v2`
-   and `marajoara-v3` still build with `esp32-n8r2` and measure **340 B free**.
+   builds with `esp32-n8r2` and measures **340 B free**.
    That is why `_clock_json()` documents `strftime`
    as a 2.8 KB IRAM cost that breaks the link: with only 340 B of headroom, any new
    `IRAM_ATTR`, ISR-side logging or cache-disabled routine fails the build. The
@@ -101,18 +101,18 @@ Reduction levers, in payoff order — **none is needed for phase 2, which costs 
 | Lever | Frees | Cost / risk |
 |---|---:|---|
 | Replace `mktime` + `localtime_r` + `tzset` with fixed-offset arithmetic (`ECHOES_TZ` has no DST) | ~4.0 KB | touches alarm scheduling and clock display; loses generic POSIX TZ overrides |
-| No-PSRAM board profile on boards that cannot use it | 4.8 KB | **done for V1** (`boards/esp32-n8.json`, 2026-11-26); V2/V3 keep PSRAM |
+| No-PSRAM board profile on boards that cannot use it | 4.8 KB | **done for V1** (`boards/esp32-n8.json`, 2026-11-26); V2 keeps PSRAM |
 | Drop the PSRAM-cache libc duplication (`sections.ld`, no-PSRAM builds only) | ~11.4 KB | not done; needs a project-local linker-script override and an OTA + SD soak |
 | Drop Bluetooth (WiFi-only SKU) | ~35 KB | product decision — removes A2DP |
 | `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH`, coexist off | ~10 KB | requires rebuilding the IDF/Arduino libs from source, not the prebuilt ones |
 | ESP32-S3 | — | different chip (512 KB SRAM, far larger IRAM) |
 
-**Build 19 (2026-11-26):** N4/N16/V1 measure **5,128 B free**, the 8 MB V2/V3
+**Build 19 (2026-11-26):** N4/N16/V1 measure **5,128 B free**, the 8 MB V2
 **340 B**. The 4,788 B difference is the PSRAM init object, pulled in by
 `-DBOARD_HAS_PSRAM` in `boards/esp32-n8r2.json`. Echoes V1 builds with
 `boards/esp32-n8.json` (8 MB flash, no PSRAM flags); V2 keeps `esp32-n8r2`
-because its next revision will use PSRAM, and `marajoara-v3` keeps it because its
-PSRAM is live. Both therefore stay at **340 B free** until a bigger lever is taken.
+because its N8R2 target uses PSRAM. It therefore stays at **340 B free** until a
+bigger lever is taken.
 
 **Guard:** `tools/check_iram.py`, wired as a post-link `extra_scripts` hook, prints
 the free IRAM after every link, warns below 1 KB, fails below 128 B, and fails open
@@ -498,14 +498,12 @@ to **19**, `docs/telemetry.md` finished, `tools/telemetry_summary.py` added (par
 and validates a log or a whole folder, exit 1 on a format break), image sizes
 recorded:
 
-Build 19 (2026-11-26), `pio run` for all six environments:
+Build 19 (2026-11-26), `pio run` for all four environments:
 
 | Env | Image | Free IRAM |
 |---|---:|---:|
 | echoes-v1 | 2,224,497 B | 5,128 B |
 | echoes-v2 | 2,250,561 B | 340 B |
-| marajoara-v3 | 2,250,749 B | 340 B |
-| marajoara-v3-bench | 2,253,181 B | 340 B |
 | echoes-v1-n4 | 2,213,553 B | 5,128 B |
 | esp32-N16 | 2,224,497 B | 5,128 B |
 

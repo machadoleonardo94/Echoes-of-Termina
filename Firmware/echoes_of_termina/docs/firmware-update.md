@@ -2,7 +2,7 @@
 
 **Status:** implemented scaffold, build 20 · 2026-11-26  
 **Scope:** Echoes V1 with the **N8R2** module (8 MB flash, dual-slot OTA) and the
-other OTA-capable boards (V2, N16, Marajoara V3). The N4 development board stays
+other OTA-capable boards (V2, N16). The N4 development board stays
 on UART.  
 **Question:** how does a user who has a configured Echoes install a compiled
 `.bin` without a cable, and how do we publish that `.bin`?
@@ -178,9 +178,7 @@ different modules.
 | `echoes-v1` | `echoes-v1-n8r2` | Echoes V1 (N8R2) | 8 MB | no (pins reserved for I2S) | yes | `8mb-dual` |
 | `echoes-v1-n4` | `echoes-v1-n4` | Echoes V1 (N4) | 4 MB | no | **no** | `4mb-single` |
 | `esp32-N16` | `echoes-v1-n16` | Echoes V1 (N16) | 16 MB | no | yes | `16mb-dual` |
-| `echoes-v2` | `echoes-v2` | Echoes V2 | 8 MB | no | yes | `8mb-dual` |
-| `marajoara-v3` | `marajoara-v3` | Marajoara V3 | 8 MB | yes | yes | `8mb-dual` |
-| `marajoara-v3-bench` | `marajoara-v3` | diagnostic twin | 8 MB | yes | yes | never released |
+| `echoes-v2` | `echoes-v2` | Echoes V2 (N8R2) | 8 MB | yes | yes | `8mb-dual` |
 
 The flags live in [`platformio.ini`](../platformio.ini):
 
@@ -349,8 +347,7 @@ flags, maps each env to `.pio/build/<env>/firmware.bin`, and copies it into
 releases/Echoes_V1_N8_B20.bin
 releases/Echoes_V1_N4_B20.bin
 releases/Echoes_V1_N16_B20.bin
-releases/Echoes_V2_N8_B20.bin
-releases/Marajoara_V3_N8R2_B20.bin
+releases/Echoes_V2_N8R2_B20.bin
 releases/latest.json
 releases/SHA256SUMS.txt
 ```
@@ -406,7 +403,7 @@ A full release builds every release target first (the N4 is included so the
 catalog is complete, but it is UART-only):
 
 ```powershell
-pio run -e echoes-v1 -e echoes-v1-n4 -e echoes-v2 -e marajoara-v3 -e esp32-N16
+pio run -e echoes-v1 -e echoes-v1-n4 -e echoes-v2 -e esp32-N16
 python tools/make_firmware_manifest.py --notes "…"
 ```
 
@@ -510,8 +507,8 @@ button without a tested image would be worse than an honest recovery note.
   malicious image with a matching hash. Certificate validation protects the
   transport, not the publisher. A signed manifest is the eventual answer.
 - **No delta updates.** Every install uploads the full ~2.2 MB app image.
-- **Compiled, not yet hardware-tested.** All five release envs compile, but only
-  the N8R2 flow is the target of the next bench pass; V2/N16/Marajoara have the
+- **Compiled, not yet hardware-tested.** All release envs compile, but only
+  the N8R2 flow is the target of the next bench pass; V2/N16 have the
   same code and need the same checks before they are release-ready.
 
 ---
@@ -544,10 +541,10 @@ Done in this scaffold:
   slot), RAM 76,692 B (23.4 %), IRAM 5,128 B free.
 - `pio run -e echoes-v1-n4` succeeds: flash 2,234,505 B (55.0 % of the 3.875 MB
   slot), RAM 74,692 B (22.8 %), IRAM 5,128 B free.
-- `pio run -e echoes-v2 -e marajoara-v3 -e esp32-N16` also succeeds. The two
-  PSRAM board profiles keep their existing 340 B IRAM headroom (the guard warns;
+- `pio run -e echoes-v2 -e esp32-N16` also succeeds. The N8R2 board profile
+  keeps its existing 340 B IRAM headroom (the guard warns;
   the update code itself did not move the number).
-- `tools/collect_firmware.py` produced the five flat `…_B20.bin` files with the
+- `tools/collect_firmware.py` produced the flat `…_B20.bin` files with the
   expected names, board IDs, absolute R2 URLs and verifiable `SHA256SUMS.txt`.
   Both its default `pio run` path and `--no-build` were exercised; a rerun
   reports `keep`; `--production-only` omits the N4; `--dry-run` writes nothing.

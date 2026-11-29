@@ -15,7 +15,7 @@ bool setup_SDCARD()
     LOG("[SD CARD] SETUP STARTED!\n");
     sdcard = false;
 
-    // 1-bit SDMMC on both boards: Echoes V1 wires only D0, Marajoara_V3 wires
+    // 1-bit SDMMC on both boards: Echoes V1 wires only D0, Echoes V2 wires
     // D0+D1 and no D2/D3 — so 4-bit was never available. 1-bit at 20 MHz is
     // ~2.5 MB/s, roughly two orders of magnitude above what FLAC playback plus
     // streamed lightshows need.

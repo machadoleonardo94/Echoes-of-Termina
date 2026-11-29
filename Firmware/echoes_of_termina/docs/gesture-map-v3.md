@@ -7,7 +7,7 @@ notes were added as each package went in; where they disagree with an earlier
 draft, the later note wins.
 **Date:** 2026-11-27 (America/Sao_Paulo)
 **Target:** `echoes-v1-n4` only — ESP32-WROOM-32 N4, 4 MB flash, no PSRAM,
-no OTA, UART flashing. The 8 MB, V2 and V3 builds are **out of scope** for this
+no OTA, UART flashing. The 8 MB V2 build is **out of scope** for this
 revision.
 **Scope:** the button interface, boot/mode policy, network/AP console and standby
 behaviour for a mask mounted on a wall, where only TOUCH1 is reachable.
@@ -88,7 +88,7 @@ internal heap; §6.8 makes that budget a test gate, not an assumption.
 | `PROG` | GPIO0 | press = LOW | service button, boot-strap pin |
 | `latch` | GPIO13 | HIGH = board on | driven at the top of `setup()`; RTC-capable |
 
-The N4 uses the `echoes-v1` pinout; V2/V3 pin maps are out of scope.
+The N4 uses the `echoes-v1` pinout; the V2 pin map is out of scope.
 
 The touch module is battery powered, so it can keep driving the pin while the
 ESP32 is in light sleep. Its normal-mode output releases after 5 s even if the

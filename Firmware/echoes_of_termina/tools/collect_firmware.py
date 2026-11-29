@@ -10,7 +10,6 @@ manifest:
     releases/Echoes_V1_N8_B20.bin
     releases/Echoes_V1_N4_B20.bin
     releases/Echoes_V2_N8R2_B20.bin
-    releases/Marajoara_V3_N8R2_B20.bin
     releases/latest.json
     releases/SHA256SUMS.txt
 
@@ -63,7 +62,6 @@ FILE_STEMS = {
     "echoes-v1-n8": "Echoes_V1_N8",
     "echoes-v1-n4": "Echoes_V1_N4",
     "echoes-v2": "Echoes_V2_N8R2",
-    "marajoara-v3": "Marajoara_V3_N8R2",
 }
 
 

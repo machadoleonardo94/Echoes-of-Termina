@@ -229,18 +229,18 @@ Consequences:
 - To regain control after a teardown the user must stop playback (button) or the
   firmware must bring Wi-Fi back when the queue ends. **Auto-return** is a small,
   high-value firmware feature.
-- Marajoara V3 has PSRAM, but moving lwIP/net80211 BSS to PSRAM and tuning
+- Echoes V2 has PSRAM, but moving lwIP/net80211 BSS to PSRAM and tuning
   `CONFIG_SPIRAM_*` is still an **untested** experiment, not a promise the console
   can make.
 
 ### 2.5 The image matrix: three production, one development
 
-The `dist/v0.8.0-pre` release contains three production app images:
+The release matrix contains three production app images:
 
 | Environment | Board | Flash | PSRAM | OTA | Image |
 |---|---|---|---|---|---|
 | `echoes-v1` | Echoes V1 N8 | 8 MB | off | yes | 2,178,752 B |
-| `marajoara-v3` | Marajoara V3 | 8 MB | on | yes | 2,178,896 B |
+| `echoes-v2` | Echoes V2 (N8R2) | 8 MB | on | yes | 2,178,896 B |
 | `esp32-N16` | Echoes V1 N16 | 16 MB | off | yes | 2,154,832 B |
 
 The N4 target is a **development-only** board used to debug the single N4 unit
@@ -250,8 +250,7 @@ and test functions. It is not a production SKU and is updated over UART only:
 |---|---|---|---|---|---|
 | `echoes-v1-n4` | Echoes V1 N4 | 4 MB | off | **no** | 2,185,584 B |
 
-`echoes-v2` is buildable but has no published image. `marajoara-v3-bench` is a
-diagnostic build and must never enter the catalog.
+`echoes-v2` is the N8R2 target and the only PSRAM board.
 
 The prior Browser-tool README still describes "three app images" and hard-codes
 three labels. That is already stale. The console must be **data-driven from a
@@ -402,7 +401,7 @@ show, and each page only loads the handlers for the cards it shows.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  ◆ ECHOES   Marajoara V3 · 0.9.0-pre · build 10   ● online  │
+│  ◆ ECHOES   Echoes V2   · 0.9.0-pre · build 10   ● online  │
 │  Wi-Fi 192.168.2.140 · -58 dBm · SD 28.4 GB free   [Pair]   │
 ├──────────────────────────────────────────────────────────────┤
 │  Now      Library      Files      Firmware      Diagnostics  │
@@ -504,7 +503,7 @@ Playback hand-off:
 Do not queue commands while offline. A queued “pause” that fires ten minutes
 later is worse than a disabled button.
 
-If the V3 PSRAM experiment succeeds, the console can enable a “live” mode for
+If the V2 PSRAM experiment succeeds, the console can enable a “live” mode for
 that board only. Until it is measured, do not expose a toggle that promises it.
 
 ### 5.4 Library / files
@@ -541,7 +540,7 @@ The firmware card is the reason the console needs identity.
 **Identity card**
 
 ```
-Board      Marajoara V3 (ESP32, 8 MB, PSRAM)
+Board      Echoes V2 (ESP32, 8 MB, PSRAM)
 Firmware   0.9.0-pre · build 10 · 2026-11-25
 Layout     8 MB dual-slot (OTA)
 Running    ota_1 · staged: none
@@ -713,8 +712,8 @@ Full findings, API and bench plan: [`web-radio.md`](web-radio.md).
   "schema": 1,
   "device": "echoes-of-termina",
   "protocol": 1,
-  "board": "marajoara-v3",
-  "board_name": "Marajoara V3",
+  "board": "echoes-v2",
+  "board_name": "Echoes V2",
   "chip": "ESP32",
   "flash_mb": 8,
   "psram": true,
@@ -791,7 +790,7 @@ Add a sidecar written by the console before the image:
 ```json
 {
   "schema": 1,
-  "board": "marajoara-v3",
+  "board": "echoes-v2",
   "fw": "0.9.0-pre",
   "build": 10,
   "size": 2178896,
@@ -871,10 +870,8 @@ widens the CSRF surface.
 |---|---|---|---|---|---|---|
 | `echoes-v1` | `esp32-n8` | Echoes V1 (N8) | 8 MB | no | yes | production |
 | `echoes-v1-n4` | `esp32-n4` | Echoes V1 (N4) | 4 MB | no | **no** | **dev only** |
-| `echoes-v2` | `esp32-n8r2` | Echoes V2 | 8 MB | no | yes | production when built |
-| `marajoara-v3` | `esp32-n8r2` | Marajoara V3 | 8 MB | yes | yes | production |
+| `echoes-v2` | `esp32-n8r2` | Echoes V2 (N8R2) | 8 MB | yes | yes | production when built |
 | `esp32-N16` | `esp32-n16` | Echoes V1 (N16) | 16 MB | no | yes | production |
-| `marajoara-v3-bench` | `esp32-n8r2` | diagnostic | 8 MB | yes | yes | **never** |
 
 The board ID should be a build flag in `platformio.ini`, not derived at runtime
 from the pinout: `echoes-v1`, `echoes-v1-n4` and `esp32-N16` share a pinout but
@@ -963,7 +960,7 @@ script, or a `-D` pair in `platformio.ini`:
 
 ```ini
 build_flags = ${env.build_flags}
-  -DECHOES_BOARD_ID=\"marajoara-v3\"
+  -DECHOES_BOARD_ID=\"echoes-v2\"
   -DECHOES_FW_VERSION=\"0.9.0-pre\"
   -DECHOES_BUILD_ID=\"10\"
 ```
@@ -974,7 +971,7 @@ needed. A `built` timestamp and a free-text `source` complete the record.
 ### 7.4 Release checklist
 
 1. Bump `ECHOES_FW_VERSION` / `ECHOES_BUILD_ID` once, for all envs.
-2. `pio run -e echoes-v1 -e echoes-v1-n4 -e echoes-v2 -e marajoara-v3 -e esp32-N16`
+2. `pio run -e echoes-v1 -e echoes-v1-n4 -e echoes-v2 -e esp32-N16`
    (diagnostic envs excluded).
 3. Generate `firmware/<version>/<board>/firmware.bin` and the N4 merged image.
 4. Generate `manifest.json` + `SHA256SUMS.txt`.
@@ -1225,8 +1222,7 @@ Test on a real phone at 360 px, not only desktop DevTools.
 |---|---|---|---|
 | Echoes V1 N8 | 8 MB | yes | stage + apply, wrong image, interrupted, NVS preserved |
 | Echoes V1 N4 | 4 MB | no | identity, 501, UART flash, merged image, boot log |
-| Echoes V2 | 8 MB | yes | build-only; pinout/buttons |
-| Marajoara V3 | 8 MB + PSRAM | yes | playback + Wi-Fi experiment, stage, LEDs |
+| Echoes V2 | 8 MB + PSRAM | yes | build-only; pinout/buttons; playback + Wi-Fi experiment, stage, LEDs |
 | ESP32 N16 | 16 MB | yes | partition table, stage |
 
 ### 11.4 Failure injection
@@ -1256,7 +1252,7 @@ Test on a real phone at 360 px, not only desktop DevTools.
 1. **Who is the console for?** End users configuring a mask, or the maintainer
    on a bench? The answer changes the auth and the firmware UX.
 2. **Must it control playback live?** If yes, the PSRAM/Wi-Fi coexistence
-   experiment on V3 is the critical path, and the N4/V1 cannot do it.
+   experiment on V2 is the critical path, and the N4/V1 cannot do it.
 3. **Is N4 a shipping SKU or a one-off?** Answered: a one-off development
    board. UART-only is final; production is N8R2/N16.
 4. **Is a device PIN/token acceptable?** If not, the console cannot safely

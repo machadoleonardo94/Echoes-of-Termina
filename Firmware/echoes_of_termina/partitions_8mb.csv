@@ -1,5 +1,5 @@
 # Name,   Type, SubType, Offset,   Size,     Flags
-# ESP32-WROOM-32-N8R2 (8 MB flash, 2 MB PSRAM) — the Marajoara_V3 hardware.
+# ESP32-WROOM-32-N8R2 (8 MB flash, 2 MB PSRAM) — the Echoes V2 hardware.
 # Dual-slot OTA (ota_0 + ota_1) so Update.h / updatefromSD() can write the
 # inactive slot and the bootloader can roll back. The otadata partition is
 # required for the bootloader to track which slot is active; without it a

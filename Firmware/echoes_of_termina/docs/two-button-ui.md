@@ -798,8 +798,8 @@ known — and one that could disagree with reality after the battery is swapped.
 ### 13.5 Waking a board that is idling
 
 A hung mask will be brushed against, and a touch module gives no tactile feedback to
-tell a real press from a sleeve. The module drives the existing `button` input (GPIO19 on
-Marajoara V3), so it presents itself to the firmware as an ordinary active-high press and
+tell a real press from a sleeve. The module drives the existing `button` input (GPIO33 on
+Echoes V2), so it presents itself to the firmware as an ordinary active-high press and
 nothing in `buttons.h` or `controls.h` changes. So:
 
 * **The first press is absorbed.** While idle decoration runs, any press cancels it and
@@ -840,8 +840,8 @@ the latch is released.
   down again if it is still low: the indication repeats, which is the desired
   behaviour, and nothing has to be cleared by hand.
 
-**Charge sensing on Marajoara V3.** The TP4056's `CHRG#`/`STDBY#` are wired to the charge
-LEDs and nothing else — the V3 board file carries no net on either pad beyond the package's
+**Charge sensing on Echoes V2.** The TP4056's `CHRG#`/`STDBY#` are wired to the charge
+LEDs and nothing else — the V2 board file carries no net on either pad beyond the package's
 own pin names — so there is no MCU path today and this revision has to add one.
 
 **No single status pin can carry the answer.** With VBUS absent the TP4056 is unpowered, and
@@ -882,7 +882,7 @@ asserted directly instead of inferred from the cell having reached 4.1 V. Rapid 
 cycling is the fault case — a healthy full cell re-enters the 4.05 V recharge threshold
 every few hours at most, so flipping every few seconds means the cell cannot hold its
 voltage. That is also what V1 looks like from outside, because its board load steals charge
-current and the TP4056 never reaches termination; V3's VBUS-supplied topology is the fix.
+current and the TP4056 never reaches termination; V2's VBUS-supplied topology is the fix.
 
 **No board needs the rule gated off.** A cell being charged is being pushed up, not
 drained, so the ADC cannot read below 3.1 V while a charger is attached; a board that reads
@@ -934,7 +934,7 @@ Still open:
    noting before one is chosen that a *clock* needs network time, so it can only ever
    work in Wi-Fi mode connected.
 2. **Which chain indices are the ten spikes.** The renderer should index 0–9 only once
-   that is confirmed on Marajoara V3.
+   that is confirmed on Echoes V2.
 3. **The second strip output itself.** The pins are settled — mask chain on `LED_output`
    (GPIO23), second chain on GPIO33, amplifier bit clock untouched on GPIO27 — and so is
    the counting rule in 13.1. What remains is that the second output has never been driven:
