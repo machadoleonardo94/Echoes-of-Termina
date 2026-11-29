@@ -1467,7 +1467,7 @@ h2{color:#99ddff;font-size:0.8rem;margin-bottom:12px;text-transform:uppercase;le
 .del:hover{background:#cc335518}
 label{color:#aaa;font-size:0.85rem;display:block;margin-bottom:6px}
 input[type=range]{width:100%;accent-color:#88ccee;cursor:pointer}
-input[type=text],input[type=file],input[type=time],input[type=datetime-local],select{width:100%;max-width:100%;background:#0d0d0d;border:1px solid #333;border-radius:4px;color:#ddd;padding:6px;margin-bottom:8px;font-size:0.85rem}
+input[type=text],input[type=number],input[type=file],input[type=time],input[type=datetime-local],select{width:100%;max-width:100%;background:#0d0d0d;border:1px solid #333;border-radius:4px;color:#ddd;padding:6px;margin-bottom:8px;font-size:0.85rem}
 .stat{font-size:0.82rem;color:#888;line-height:2}
 .empty{color:#444;font-style:italic;font-size:0.85rem}
 b{color:#bbb}
@@ -1543,8 +1543,8 @@ details[open] summary{margin-bottom:10px}
 
 <div class="card">
   <h2>LED Strip</h2>
-  <label>Strip length: <span id="led-val">144</span> LEDs</label>
-  <input type="range" id="leds" min="1" max="200" value="144">
+  <label for="leds">Strip length (1&ndash;144 LEDs)</label>
+  <input type="number" id="leds" min="1" max="144" step="1" value="144" inputmode="numeric" style="width:96px">
   <label style="margin-top:10px">Brightness: <span id="bright-val">100</span>%</label>
   <input type="range" id="bright" min="0" max="100" value="100">
   <div class="note" id="led-cap">&nbsp;</div>
@@ -2130,13 +2130,19 @@ document.getElementById('vol').addEventListener('input',function(){
 });
 
 var ledTimer;
-document.getElementById('leds').addEventListener('input',function(){
-  document.getElementById('led-val').textContent=this.value;
-  clearTimeout(ledTimer);var v=this.value;
-  // Debounced longer than the volume: each change reallocates the pixel buffer.
+// A number box commits on Enter or blur, so one edit is one resize of the pixel
+// buffer. Keep the four-digit limit here as well as in the markup: an out-of-range
+// value is clamped rather than rejected, so the device and the box cannot diverge.
+// 144 is the product strip; /api/leds still accepts up to 200 for bench units.
+document.getElementById('leds').addEventListener('change',function(){
+  var v=parseInt(this.value,10);
+  if(isNaN(v)) v=144;
+  v=Math.max(1,Math.min(144,v));
+  this.value=v;
+  clearTimeout(ledTimer);
   ledTimer=setTimeout(function(){post('/api/leds','count='+v).then(function(r){
     if(r.ok)refreshStatus(); else r.text().then(function(t){alert('Error: '+t);});
-  });},400);
+  });},250);
 });
 
 var brightTimer;
