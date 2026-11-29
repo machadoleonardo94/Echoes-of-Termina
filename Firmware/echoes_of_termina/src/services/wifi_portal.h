@@ -524,6 +524,8 @@ static void _sort_playlist()
 static String _first_playable_in(const String &dir)
 {
     String found = "";
+    if (!sdcard)
+        return found;
     File d = SD_MMC.open(dir.c_str());
     if (!d || !d.isDirectory())
     {
@@ -571,6 +573,8 @@ static bool _is_lightshows_project_dir(const String &dir)
 static void _build_lightshows_playlist()
 {
     playlist.clear();
+    if (!sdcard)
+        return;
     File root = SD_MMC.open("/Echoes/Lightshows");
     if (!root || !root.isDirectory())
     {
@@ -1364,7 +1368,7 @@ static uint32_t _audio_position_ms()
 // then the folder's .echoes only when it is unambiguous.
 static String _find_lightshow_for(const String &audio_path)
 {
-    if (!audio_path.startsWith("/Echoes/Lightshows/"))
+    if (!sdcard || !audio_path.startsWith("/Echoes/Lightshows/"))
         return "";
     String dir = _parent_path(audio_path);
     String stem = _base_name(audio_path);
@@ -4067,6 +4071,14 @@ static void _portal_radio_favorite()
 static void _portal_files()
 {
     power_saving_note_http();
+    if (!sdcard)
+    {
+        // Answer in the shape the page expects; a VFS open() with no mounted
+        // filesystem only floods the log and tells the browser nothing.
+        portal_server.send(503, "application/json",
+                           "{\"path\":\"/Echoes\",\"entries\":[],\"error\":\"no_sd\"}");
+        return;
+    }
     String path = portal_server.hasArg("path") ? portal_server.arg("path") : String("/Echoes");
     if (!_valid_echoes_path(path))
     {
@@ -4929,9 +4941,22 @@ static void _portal_stress()
     portal_server.send(200, "application/json", json);
 }
 
+// Every SD-mutating handler goes through here. With no card the VFS would only
+// log "File system is not mounted" and still return a confusing failure; answer
+// once, in the shape the page understands.
+static bool _portal_sd_ready()
+{
+    if (sdcard)
+        return true;
+    portal_server.send(503, "text/plain", "SD card not mounted");
+    return false;
+}
+
 static void _portal_delete()
 {
     power_saving_note_http();
+    if (!_portal_sd_ready())
+        return;
     if (!portal_server.hasArg("path"))
     {
         portal_server.send(400, "text/plain", "Missing path");
@@ -4963,6 +4988,8 @@ static void _portal_delete()
 static void _portal_rmdir()
 {
     power_saving_note_http();
+    if (!_portal_sd_ready())
+        return;
     if (!portal_server.hasArg("path"))
     {
         portal_server.send(400, "text/plain", "Missing path");
@@ -4988,6 +5015,8 @@ static void _portal_rmdir()
 static void _portal_mkdir()
 {
     power_saving_note_http();
+    if (!_portal_sd_ready())
+        return;
     if (!portal_server.hasArg("path"))
     {
         portal_server.send(400, "text/plain", "Missing path");
@@ -5013,6 +5042,8 @@ static void _portal_mkdir()
 static void _portal_rename()
 {
     power_saving_note_http();
+    if (!_portal_sd_ready())
+        return;
     if (!portal_server.hasArg("from") || !portal_server.hasArg("to"))
     {
         portal_server.send(400, "text/plain", "Missing from/to");
@@ -5041,6 +5072,11 @@ static void _portal_rename()
 static void _portal_download()
 {
     power_saving_note_http();
+    if (!sdcard)
+    {
+        portal_server.send(503, "text/plain", "SD card not mounted");
+        return;
+    }
     if (!portal_server.hasArg("path"))
     {
         portal_server.send(400, "text/plain", "Missing path");

@@ -131,14 +131,13 @@ void setup()
   //* See updatefromSD() in components/SDCARD/setup.h. The 4 MB build has no
   //* inactive slot, so that function only reports the file and sets it aside
   //* (see docs/four-mb-n4.md); the call site is the same on every board.
-  if (SD_MMC.exists("/firmware.bin"))
+  // No card means no filesystem; asking SD_MMC here only logs a VFS error.
+  if (sdcard && SD_MMC.exists("/firmware.bin"))
     updatefromSD();
 
   //* Raw I2S output self-test — must run before a mode claims I2S_NUM_0
   //* (enable with -DI2S_TEST_BEEP=1)
   i2s_output_test();
-
-  // load_lightshow("/storms.echoes");
 
   //* --- MODE SELECTION ---
   //* Mode is read from NVS. Triple-click PROG at runtime to switch.
