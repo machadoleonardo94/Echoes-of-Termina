@@ -375,7 +375,9 @@ holds.
 `_ensure_player()` also calls `setBufsize(1600 * 4, -1)`, so the input buffer is
 **4,800 B usable** (the library logs `inputBufferSize: 4799`), not the 8,000 B
 default. At 84 kbit/s that is ~0.46 s of stream buffer on top of 93 ms of DMA;
-fine on a LAN, and the first thing to raise (1600 × 6) if dropouts appear.
+fine on a LAN, and the first thing to raise if dropouts appear. **2026-11-29:
+raised to `1600 * 12` (19,200 B allocated, 17,600 B usable, ~1.1 s at 128
+kbit/s) after the BT release; the 4.8 KB figure is the build-17 measurement.**
 
 ### 5.10 Standalone playback no longer needs the Wi-Fi teardown (build 18)
 
@@ -422,7 +424,7 @@ sized for the maximum.
 | Drop FTP entirely | 3.1 KB + flash | none today (default off) |
 | Telemetry off during radio | 1.2 KB | no event log while streaming |
 | `.echoes` shows never start while radio active | 10.4 KB | already the behaviour |
-| `setBufsize()` 8 KB → 4.8 KB (`1600*4`) in `_ensure_player` | 3.2 KB | done; less jitter tolerance, first knob to raise |
+| `setBufsize()` 8 KB → 4.8 KB (`1600*4`) in `_ensure_player` | 3.2 KB | done historically; **web streams now use 24.0 KB usable (`1600*16`) on 2026-11-29** after the BT release (17.6 KB first, then 24.0 KB), costing 19.2 KB; SD keeps 4.8 KB |
 
 ### C. Structural
 
@@ -430,11 +432,27 @@ sized for the maximum.
 |---|---:|---|
 | I2S DMA 16×512 → 8×512 (library patch/fork) | **16 KB** | 93 ms instead of 186 ms of buffer; underrun risk |
 | Player/task restructure (decoder task, 4–6 KB stack) | none directly; protects the 32 KB DMA from page-load stalls | 4–6 KB stack |
-| WiFi-only image without A2DP | **~55 KB hole + ~9 KB statics** | separate build/SKU; needs a no-BT core or a validated runtime reclaim of `0x3FFB0000..0x3FFBDB5C` |
-| PSRAM boards (V3) | already 300 KB `InBuff` | none; keep the path |
+| WiFi mode releases the BT reservation (`esp_bt_mem_release`) | **~55 KB hole + ~13 KB statics** | none today: switching to Bluetooth already restarts, and the release is per-boot (done 2026-11-29) |
+| PSRAM board (V2) | already 300 KB `InBuff` | none; keep the path |
 
-The WiFi-only row is the one that changes the class of device: it is exactly the
+The BT row is the one that changes the class of device: it is exactly the
 50 KB the reference never has to think about because it has no Bluetooth at all.
+It is no longer a separate build: `setup_wifi_mode()` calls
+`esp_bt_mem_release(ESP_BT_MODE_BTDM)` before `net_begin()`, and
+`bt_memory_released` keeps the one Wi-Fi-mode A2DP read (`is_connected()` in
+`power_saving.h`) away from the released stack. The V1 log measured 178 → 226 KB
+(+48 KB, largest block unchanged at 107 KB), and the decoder then ran at 91 KB
+free with no SD card. The mode switch already ends in `ESP.restart()`, so the
+"cannot use Bluetooth until reboot" restriction costs nothing.
+
+The page payload is now generated, not shipped verbatim: `tools/build_web.py`
+strips full-line JS comments and indentation and gzips both pages into
+`src/generated/web_pages.h`. The firmware serves the gzip bytes with an explicit
+length and content-hash ETag (`Cache-Control: no-cache`, `304` on revalidation).
+The raw literals remain the readable source and are discarded by the linker;
+`echoes-v1` flash dropped by ~67 KB while the transfer size fell from ~90 KB to
+~22.7 KB. This is a flash and loop-time win, not a heap win — the old `send_P`
+path was already zero-copy.
 
 ---
 
@@ -450,7 +468,11 @@ The WiFi-only row is the one that changes the class of device: it is exactly the
 4. Defer the decoder-task rework — it becomes worthwhile only if page loads
    during playback stop being rare.
 5. Only then consider the DMA split (16×512 → 8×512) against a real stream.
-6. Treat the BT-free image as a separate project decision, not a tweak.
+6. The BT-free *boot* is now the default in Wi-Fi mode (2026-11-29); the
+   Bluetooth mode keeps the reservation because it initialises the controller.
+7. Measure the actual `esp_bt_mem_release()` delta on V1: the linker hole is
+   56,156 B and the BT statics are ~13 KB, but the heap gain and largest block
+   must be read from the `[MEM] BT release` line, not assumed.
 
 ### 7.1 Build 12 — the `[MEM]` probe set
 

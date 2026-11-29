@@ -687,11 +687,12 @@ so the page stays reachable while a stream plays. It is a separate queue from
 `POST /api/play`, which still takes the radio down for SD playback.
 
 Feasibility hinges on the stream buffer, not the UI: ESP32-audioI2S allocates
-300 KB in PSRAM (Marajoara V3) but only 8 KB in internal RAM (V1/V2/N16/N4),
-where the radio, portal and decoder must share ~45 KB. The firmware therefore
-gates on free heap and on `https://` (mbedTLS needs ~40 KB) and reports the
-headroom in `/api/radio`. On the PSRAM-less boards this is expected to stutter or
-fail; the console says so instead of pretending.
+300 KB in PSRAM (Echoes V2) but only 8 KB in internal RAM by default; the
+firmware raises that to 24 KB on V1/N16/N4, where the radio, portal and decoder
+must share the remaining heap. The firmware therefore gates on free heap and on
+`https://` (mbedTLS needs ~40 KB) and reports the headroom in `/api/radio`. On
+the PSRAM-less boards this is expected to stutter or fail; the console says so
+instead of pretending.
 
 The two URLs supplied for the bench — `https://lofi.radio/` and
 `https://studio.lofigirl.com/projects/medieval-lofi` — are **web pages, not

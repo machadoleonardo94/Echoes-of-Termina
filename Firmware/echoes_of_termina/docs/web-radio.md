@@ -4,12 +4,12 @@
 **Question:** can Echoes play an internet radio stream, and can the console hold a
 custom URL plus three favorites?  
 **Short answer:** yes. The build-10 version of this note concluded “PSRAM only”;
-that is superseded. The vendored audio library (8×512 DMA) and the 75/45 KB
+that is superseded. The vendored audio library (8×512 DMA) and the 82/52 KB
 preflight gates let a plain-HTTP stream start on the PSRAM-less boards too, and
 one AAC stream played on the N4 bench. PSRAM still decides how much jitter margin
-there is — the 4.8 KB internal ring stutters on a busy network — and HTTPS remains
-effectively PSRAM-only. The two URLs supplied for testing are web pages, not
-streams; neither can play.
+there is — the internal ring was 4.8 KB until 2026-11-29, then 17.6 KB, and is now
+24.0 KB usable on PSRAM-less boards — and HTTPS remains effectively PSRAM-only.
+The two URLs supplied for testing are web pages, not streams; neither can play.
 
 ---
 
@@ -20,7 +20,7 @@ streams; neither can play.
 | Can the console take a custom URL? | Yes: `POST /api/radio/play` with `url=` |
 | Play/pause from the console? | Yes: `/api/radio/pause` toggles; Wi-Fi stays up |
 | Store favorites? | Yes: three slots in NVS (`radio/fav0..2`), editable from the page |
-| Which boards? | **Marajoara V3** (PSRAM, 300 KB ring) is the robust target. V1/V2/N16/N4 start a plain-HTTP stream above 75 KB free, but their 4.8 KB internal ring makes stutter likely on a busy network |
+| Which boards? | **Echoes V2** (PSRAM, 300 KB ring) is the robust target. V1/N16/N4 start a plain-HTTP stream above 82 KB free; their internal ring is now 24.0 KB (4.8 → 17.6 → 24.0 KB), so they tolerate ~1.5 s at 128 kbit/s but still have less margin than PSRAM |
 | HTTPS streams? | Only with ≥60 KB free after the player exists; in practice PSRAM-only |
 | `https://lofi.radio/` | **Not a stream** — a 140 KB web page with a JS jukebox of individual MP3s |
 | `https://studio.lofigirl.com/projects/medieval-lofi` | **Not a stream** — a web app page (YouTube-backed), 429 to non-browser clients |
@@ -78,22 +78,39 @@ build-10 figures were 16×512 and are kept in the memory review):
 | MP3 decoder (nine blocks, 22.7 KB) | → ~28 KB |
 | Any TLS handshake (mbedTLS) | −30–40 KB (does not fit) |
 
-The input ring is **4,800 B usable** on the PSRAM-less boards because
-`_ensure_player()` calls `setBufsize(1600 * 4, -1)`. The `-1` leaves the PSRAM
-ring at its default, so Marajoara V3 still gets the library's 300,000 B external
-buffer; its jitter margin is the PSRAM advantage the build-10 note described.
-Raising the internal ring (1600 × 6) is the first experiment if a PSRAM-less
-board drops out.
+> **2026-11-29 — table is the pre-release baseline.** `setup_wifi_mode()` now
+> calls `esp_bt_mem_release(ESP_BT_MODE_BTDM)` before bringing Wi-Fi up. The V1
+> log measured **178 → 226 KB (+48 KB)** with the largest block unchanged at
+> 107 KB; the linker hole is 56,156 B and the BT statics are ~13 KB, so not every
+> byte of the reservation becomes heap. With no SD card mounted the decoder ran
+> at **91 KB free**; using the documented ~28 KB SD mount cost, a card-present
+> unit should sit near 63 KB. The input ring is now 24.0 KB usable (19.2 KB more
+> than the 4.8 KB baseline), so expect roughly 6.4 KB less free at the decoder
+> than the 17.6 KB step. The console pages are served as generated gzip (~8.5 KB
+> `/`, ~14.2 KB `/control`) with content-hash ETags, so a page reload is a header
+> exchange instead of ~90 KB of HTML.
+
+The **web-stream** input ring is **24,000 B usable** on the PSRAM-less boards
+since 2026-11-29: `_ensure_player(true)` calls `setBufsize(1600 * 16, -1)` (25,600
+B allocated, 1,600 B reserved tail). That is ~1.5 s at 128 kbit/s and ~1.0 s at
+192 kbit/s; the earlier 4.8 KB ring was a 14 KB-heap compromise, and the
+intermediate 17.6 KB step was ~1.1 s. SD playback keeps the 4.8 KB ring because a
+card read does not need network jitter margin and the show path needs the heap.
+The `-1` leaves the PSRAM ring at its default, so Echoes V2 still gets the
+library's 300,000 B external buffer; its jitter margin remains the PSRAM
+advantage the build-10 note described. The cost is 19.2 KB over the 4.8 KB
+baseline; the 2026-11-29 V1 log shows 91 KB free at the decoder without SD with
+the 17.6 KB ring, so the 24.0 KB ring leaves roughly 6.4 KB less than that.
 
 That is why the firmware gates on free heap, not PSRAM:
 
-- before `new Audio()`, `< 75 KB` free → refuse;
-- after the player exists, `< 45 KB` free → refuse;
+- before `new Audio()`, `< 82 KB` free → refuse;
+- after the player exists, `< 52 KB` free → refuse;
 - `https://` with `< 60 KB` free → refuse and tell the user to use `http://`.
 
 On V1/N4 the heap can be above the gate and the stream can still stutter or abort
-inside lwIP. The console warns that the internal stream buffer is small, and the
-serial log prints the heap at open time.
+inside lwIP. The console reports the live input-ring free/total bytes, and the
+10 s `[AUDIO]` line prints `buf=<filled>/<total>` alongside the heap.
 
 TLS is the second wall: `WiFiClientSecure` costs ~30–40 KB of internal RAM for
 the handshake, which no PSRAM-less board has alongside a decoder. The library
@@ -150,8 +167,8 @@ that RAM; what the firmware can do is stop pretending the stream is alive:
   defaults because `isRunning()` is already true right after `connecttohost()` —
   and, below 20 KB free, a `thin headroom` warning that names the number.
 
-The honest fix for the field unit is more headroom: PSRAM (Marajoara V3), or a
-leaner image on V1 (the levers in `webradio-memory-review.md` §6). The 75/45 KB
+The honest fix for the field unit is more headroom: PSRAM (Echoes V2), or a
+leaner image on V1 (the levers in `webradio-memory-review.md` §6). The 82/52 KB
 gates still cannot tell 14 KB from the bench's 18-24 KB at the point where it
 matters, which is why the warning is emitted at the first decoded second, when
 the decoder's 22.7 KB has actually been spent.
@@ -348,7 +365,7 @@ the rest of the console. The radio is on `/`; the maintenance cards are on
 
 ## 8. Build note: the 8 MB images did not link
 
-While verifying the radio build, `echoes-v1` and `marajoara-v3` failed to link
+While verifying the radio build, `echoes-v1` and `echoes-v2` failed to link
 with `region 'iram0_0_seg' overflowed by 2808 bytes`; the N4 linked. The cause
 was unrelated to the radio: the clock code formatted its log lines with
 `strftime()`, and newlib's `__strftime` is linked into **IRAM** (2,794 bytes).
