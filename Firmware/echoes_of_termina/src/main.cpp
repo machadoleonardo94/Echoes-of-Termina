@@ -42,22 +42,19 @@ void setup()
   LOG("\n---------------------------------------------------\n");
   LOG("------------------ Void Setup  --------------------\n");
   LOG("---------------------------------------------------\n");
-  if (released_at_ms > 5)
-    LOG("[BTN] power-on press released at %u ms\n", (unsigned)released_at_ms);
-  if (held_through_wait)
-    LOG("%s\n", "[BTN] touch still held after the 6 s release wait — booting anyway");
+
+  //* When the device cold boots, wait for the supply rails to settle.
+  //* Skip at 2s in case button isn't released
+  delay(150); // Wait for the rail to settle before touching anything else
+  pinMode(button, INPUT_PULLDOWN);
+  while (digitalRead(button) && millis() < 2000)
+    delay(1);
 
   //* Reset reason and boot counter, before anything else can reset the board.
   //* The record itself waits in RAM until the clock and the SD card exist.
   telemetry_boot_capture();
 
-  //* --- BUTTON INPUT, SECOND ONLY TO THE LATCH ---
-  //* buttons_begin() samples both pins once, and a pin already pressed here is
-  //* the press that powered the board on (or woke it): it is flagged `from_boot`
-  //* and swallowed until release. Arming this before the first slow step of boot
-  //* is what makes that flag meaningful. buttons_poll() then stays silent until
-  //* BTN_BOOT_GUARD_MS and adopts whatever is down at that boundary — see
-  //* docs/gesture-map-v3.md §3.2 and services/buttons.h.
+  //* Check docs/gesture-map-v3.md §3.2 and services/buttons.h.
   buttons_begin(on_button_event);
   delay(100);
   heap_probe("button+delay");
@@ -83,34 +80,6 @@ void setup()
   //* Which generated animation (if any) runs for songs with no .echoes show.
   //* Off by default: with it off, the PCM tap costs nothing on the audio path.
   apply_led_anim_config();
-
-#if !STRESS_TEST
-  // ── Strip self-test (diagnostics — remove once the mask is verified) ──────
-  // Flashes the whole strip red/green/blue so a dead strip is visible in
-  // seconds, independent of the lightshow engine or network.
-  // Skipped in the bench build: on a 144-LED strip these three 15/255 frames add
-  // ~0.5 A to the same boot instant as the WiFi calibration spike, which is exactly
-  // how the long-strip unit was tripping before the console could even come up.
-  for (int i = 0; i < (int)majora_led_count; i++)
-    majora.setPixelColor(i, majora.Color(15, 0, 0));
-  majora.show();
-  delay(200);
-  for (int i = 0; i < (int)majora_led_count; i++)
-    majora.setPixelColor(i, majora.Color(0, 15, 0));
-  majora.show();
-  delay(200);
-  for (int i = 0; i < (int)majora_led_count; i++)
-    majora.setPixelColor(i, majora.Color(0, 0, 15));
-  majora.show();
-  delay(200);
-  for (int i = 0; i < (int)majora_led_count; i++)
-    majora.setPixelColor(i, 0);
-  majora.show();
-  LOG("[Boot] Strip self-test done on %u LEDs — free heap %u KB\n",
-      (unsigned)majora_led_count,
-      (unsigned)(ESP.getFreeHeap() / 1024));
-  heap_probe("strip test");
-#endif
 
   Wire.begin(i2c_sda, i2c_scl);
   LOG("[I2C] initialized (SDA=%d, SCL=%d)\n", i2c_sda, i2c_scl);
