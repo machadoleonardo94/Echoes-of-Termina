@@ -1,39 +1,54 @@
 #include "shared/dependencies.h"
 #include <driver/rtc_io.h>
 
+/*--------------------------------------------------------------------------------------|
+| Echoes of Termina firmware, 2026.                                                     |
+| This project covers V1, V2 and V3 boards.                                             |
+| Core features:                                                                        |
+|  - Stereo audio playback via I2S DAC (MAX98357A)                                      |
+|  - Audio capture via I2S ADC (INMP441)                                                |
+|  - Ws2812 LED strip control with configurable animations (up to 200 LEDs)             |
+|  - Bluetooth support for A2DP streaming                                               |
+|  - Wi-Fi console for configuration and diagnostics                                    |
+|  - microSD card for storage and logging                                               |
+|  - Power management with PMOS latch and RTC hold                                      |
+|  - Telemetry for debugging and performance monitoring (opt-in)                        |
+|  - Alarm (when NTP timesource is available)                                           |
+|  - Web radio                                                                          |
+| Known V1 limitations:                                                                 |
+|  - Power traces are too thin                                                          |
+|  - No PSRAM, as I've messed up the pinout and used the 16/17 IOs for I2S speaker.     |
+|  - Memory-constrained and streams may stutter                                         |
+|  - No microphone support                                                              |
+|  - No power source sense                                                              |
+|  - No second button                                                                   |
+|  - Time source depends on NTP, so cold boots have no valid time until Wi-Fi connects  |
+|  - Bad SDcard may trip the AP2112K 3V3 regulator and prevent boot.                    |
+|  - No power input limits, may trip weak charge ports                                  |
+|  - System supply draws from TP4056 output. Missing battery limits the system to 500mA |
+|  - Power mux and SS14 diode limit speakers to 1 A when USB present.                   |
+|  - SS14 diode reduces AP2112K supply by 0.3 V, brownouts are common on low battery.   |
+| V2 improvements:                                                                      |
+|  - Power traces are thicker                                                           |
+|  - Power path blocks battery drain when USB is present so charger reaches EoC         |
+|  - PSRAM is available, so the firmware can use more memory                            |
+|  - Microphone support is added (opt-in)                                               |
+|  - Power source sense is added (the rail can be detected)                             |
+|  - Second button is added                                                             |
+|  - Battery voltage sense added                                                        |
+| V3 is just V2 in a different form factor                                              |
+|--------------------------------------------------------------------------------------*/
+
 void setup()
 {
   //* --- POWER LATCH, FIRST ---
   //* The board is held on by a PMOS latch whose gate must be re-asserted as soon
   //* as the digital domain comes back, or the rail drops out from under a reset.
-  //* Deliberately before serial, the strip self-test, the SD mount and any
-  //* firmware apply: everything below can take seconds.
 #if PINOUT_LATCH_RTC
   rtc_gpio_hold_dis((gpio_num_t)latch); // Release any hold from previous restart
 #endif
   pinMode(latch, OUTPUT);
   digitalWrite(latch, HIGH); // Latch power on
-
-  //* --- POWER-ON PRESS: LET IT RELEASE BEFORE THE REST OF THE BOOT ---
-  //* The press that powers the board (or the touch module holding its output for
-  //* ~5 s) is still driving the button net when setup() starts, and the rail is
-  //* recovering from the power-on inrush. Waiting for the release removes both
-  //* from the moment the radio's calibration spike lands: field log 2026-11-28,
-  //* boot #230 browned out at softAP with the touch still held; boot #241, with
-  //* this wait, started the radio at 3.964 V and stayed up.
-  //*
-  //* Bounded on purpose. A stuck pin or a failed touch module must not leave a
-  //* powered board that never boots and says nothing: the module releases itself
-  //* after ~5 s, so 6 s is that plus margin, and the boot continues with a line
-  //* if it expires. The pin is read before buttons_begin(), so it is configured
-  //* here; the board also has an external pulldown, the internal one is belt and
-  //* braces.
-  pinMode(button, INPUT_PULLDOWN);
-  const uint32_t release_by = millis() + 6000UL;
-  while (digitalRead(button) == HIGH && (int32_t)(millis() - release_by) < 0)
-    delay(1);
-  const bool held_through_wait = (digitalRead(button) == HIGH);
-  const uint32_t released_at_ms = millis();
 
   //* --- SERIAL BEGIN ---
   //* Begin serial communication with Serial Monitor.
