@@ -67,6 +67,7 @@
 #include "shared/dependencies.h"
 #include "services/audio_cues_api.h"
 #include <driver/i2s.h>
+#include <esp_intr_alloc.h>
 
 // Cue loudness, post-volume, as a fraction of full scale. Loud enough to be heard
 // over music, quiet enough not to be a jolt. 18% ≈ -15 dBFS.
@@ -695,7 +696,11 @@ static uint32_t cue_wire_open(bool deep = false)
         .bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT,
         .channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT,
         .communication_format = (i2s_comm_format_t)I2S_COMM_FORMAT_STAND_I2S,
-        .intr_alloc_flags = 0,
+        // Explicit level instead of 0. The cue installs and uninstalls I2S on
+        // every association; with flags=0 the interrupt handle came back in a
+        // state that made i2s_driver_uninstall() free an invalid pointer (one-off
+        // panic, 2026-11-29). LEVEL1 is the normal level for this driver.
+        .intr_alloc_flags = ESP_INTR_FLAG_LEVEL1,
         .dma_buf_count = 8,
         .dma_buf_len = deep ? (int)CUE_ASSET_FRAMES : (int)CUE_WIRE_CHUNK,
         .use_apll = false,
