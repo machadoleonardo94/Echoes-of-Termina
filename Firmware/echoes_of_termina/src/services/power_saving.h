@@ -782,7 +782,10 @@ void power_saving()
         return;
 
     bool active = _power_active();
-    bool bt_client = a2dp_sink.is_connected();
+    // In Wi-Fi mode the BT controller/host memory has been released back to the
+    // heap (mode_manager.h), so the cached connection flag is all that is left.
+    // Do not let a stale member call reach the released stack.
+    bool bt_client = bt_memory_released ? false : a2dp_sink.is_connected();
 
     // ── Under-load rail guard ───────────────────────────────────────────────
     // Only while something is drawing: with the load off, the ADC reads the cell's

@@ -24,6 +24,8 @@
 
 #include "shared/dependencies.h"
 #include <driver/rtc_io.h>
+#include <esp_bt.h>
+#include <esp_heap_caps.h>
 
 typedef enum
 {
@@ -32,6 +34,12 @@ typedef enum
 } DeviceMode;
 
 DeviceMode active_mode = MODE_BLUETOOTH;
+
+// True only after esp_bt_mem_release() has succeeded in this boot. The release is
+// irreversible: once set, no Bluetooth API may reach the controller until the next
+// reset. switch_mode() already restarts, so a Wi-Fi boot can hand the entire BT
+// reservation back to the heap and never pay for it again in that session.
+bool bt_memory_released = false;
 
 // ---------------------------------------------------------------------------
 // NVS persistence
@@ -150,9 +158,41 @@ void setup_bluetooth_mode()
 // WiFi mode setup
 // ---------------------------------------------------------------------------
 
+// Give the BT controller/host reservation back to the heap. This is the ~56 KB
+// linker hole plus the BT BSS/data, and it is pure waste in Wi-Fi mode: the
+// controller is never initialised here, and the only way back to Bluetooth is
+// switch_mode(), which restarts the CPU. Called before net_begin() so the whole
+// Wi-Fi/portal/radio sequence can allocate from the enlarged heap.
+//
+// The A2DP object itself lives in the application's .bss, outside the released
+// sections; is_connected() only reads its cached member. Every other A2DP call is
+// already gated on active_mode == MODE_BLUETOOTH. bt_memory_released is the guard
+// for the one unguarded Wi-Fi-mode read in power_saving.h.
+static void _release_bt_memory_for_wifi()
+{
+    const uint32_t heap_before = ESP.getFreeHeap();
+    const uint32_t largest_before = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+
+    const esp_err_t err = esp_bt_mem_release(ESP_BT_MODE_BTDM);
+    bt_memory_released = (err == ESP_OK);
+
+    const uint32_t heap_after = ESP.getFreeHeap();
+    const uint32_t largest_after = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+
+    LOG("[MEM] BT release: err=%d, heap %u -> %u KB, largest %u -> %u KB\n",
+        (int)err,
+        (unsigned)(heap_before / 1024), (unsigned)(heap_after / 1024),
+        (unsigned)(largest_before / 1024), (unsigned)(largest_after / 1024));
+
+    if (err != ESP_OK)
+        LOG("%s\n", "[MEM] BT release failed; Bluetooth memory stays reserved");
+}
+
 void setup_wifi_mode()
 {
     LOG("[WIFI] ---- WiFi Mode ----\n");
+
+    _release_bt_memory_for_wifi();
 
     // The AP first, and it never waits for a network: a fresh device has no station
     // to join, and its console is the only way to give it one. net_begin() starts
