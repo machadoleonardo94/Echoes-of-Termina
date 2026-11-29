@@ -148,7 +148,7 @@ The API is small and form-encoded:
 | Route | Purpose |
 |---|---|
 | `GET /api/status`, `GET /api/files` | state, directory listing |
-| `POST /api/play`, `/api/stop`, `/api/pause`, `/api/next`, `/api/prev` | transport |
+| `POST /api/play`, `/api/play-last`, `/api/stop`, `/api/pause`, `/api/next`, `/api/prev` | transport (the deck's idle Play replays the remembered source) |
 | `POST /api/volume`, `/api/leds` | volume, strip length, animation |
 | `POST /api/upload`, `/api/download`, `/api/delete`, `/api/rmdir`, `/api/mkdir`, `/api/rename` | file management |
 | `POST /api/stage-firmware`, `/api/firmware/apply` | SD firmware update |

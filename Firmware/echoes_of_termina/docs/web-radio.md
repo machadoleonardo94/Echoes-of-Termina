@@ -226,14 +226,25 @@ I2S but keeps the TCP connection and buffers, exactly like the SD player.
 
 | Route | Body | Result |
 |---|---|---|
-| `GET /api/radio` | — | `{active, paused, starting, url, station, title, error, heap, psram, favorites:[3]}` |
+| `GET /api/radio` | — | `{active, paused, starting, url, station, title, error, heap, psram, buf_filled, buf_free, buf_size, favorites:[3]}` |
 | `POST /api/radio/play` | `url=<http(s)://…>` | `202` queued, `400` bad/empty URL, `409` Wi-Fi down |
 | `POST /api/radio/pause` | — | `{paused:bool}`, `409` when no stream is loaded |
 | `POST /api/radio/stop` | — | `{"active":false}` |
 | `POST /api/radio/favorite` | `slot=0..2&url=<…>` | Saves; an empty `url` clears the slot |
 
 `GET /api/status` also carries a `radio` object (`active, paused, starting, url,
-station, title, error`) so the console's 3 s status poll stays a single request.
+station, title, error, buf_filled, buf_free, buf_size`) and `last_source`
+(`radio`, `show`, or empty) so the console's 3 s status poll stays a single
+request. The buffer fields are the decoder's live input ring; they are all zero
+when no stream is loaded. The page prints `buf_filled / buf_size` (KB buffered)
+and `buf_free`, which is the honest figure — the library default is 8 KB, but
+`_ensure_player()` gives a stream 16 × 1600 B (25.6 KB allocated, 24.0 KB usable
+after the reserved tail).
+
+The deck's idle **Play** uses `POST /api/play-last`. It starts the remembered
+source exactly as the idle click does — the last radio favourite, or a standalone
+SD show — and answers `409` when nothing is remembered, so a fresh device does
+not start something the user did not choose.
 
 NVS namespace `radio`:
 
@@ -248,12 +259,24 @@ NVS namespace `radio`:
 
 The radio lives inside the main window's **Now Playing** card, in a collapsed
 **Internet radio** section, so the five user-facing cards keep their order.
-Opening it shows:
+The card's transport is one deck above it:
+
+```
+[ << Prev ]  [ Play/Pause ]  [ Stop ]  [ Next >> ]
+```
+
+The deck controls whichever source is live. From idle, **Play** starts the last
+source the device remembers — the last radio favourite, or a standalone SD show —
+and is disabled when nothing has been played yet. **Stop** works for either
+source. Prev/Next are enabled only while a card track is playing: a live stream
+has no tracks, so switch stations from the favourites list instead.
+
+Opening the radio section shows:
 
 ```
 Internet radio  [experimental]
 Stream URL  [ http://host:8000/stream.mp3 or .m3u        ]
-[ Play ]  [ Pause ]  [ Stop ]
+[ Play URL ]
 Streaming — ICY station / title, or the last error
 1. http://stream.laut.fm/lofi        [Play] [Save here] [×]
 2. https://lofi.radio/               [Play] [Save here] [×]
@@ -263,8 +286,10 @@ Streaming — ICY station / title, or the last error
 The section opens by itself when a stream is active, connecting, or failed, so
 the state is not hidden behind a click.
 
-- **Play** sends the field's URL; it does **not** set `stopPolling`, because the
-  radio stays reachable (the page keeps polling `/api/status` and `/api/radio`).
+- **Play URL** sends the field's URL; it does **not** set `stopPolling`, because
+  the radio stays reachable (the page keeps polling `/api/status` and `/api/radio`).
+  It is separate from the deck's Play because that one starts the remembered
+  source, not whatever is typed in the field.
 - **Save here** stores the current field into that slot; **×** clears it.
 - While a stream plays, the status line shows the ICY station and title when the
   server sends them.
@@ -288,8 +313,9 @@ the rest of the console. The radio is on `/`; the maintenance cards are on
    Audio should start within a few seconds. `/api/radio` should show
    `active:true`, the station name if the server sends `icy-name`, and the ICY
    title in `title`.
-3. Click **Pause** → audio stops, `paused:true`, connection stays up. **Resume**
-   continues the same stream. Press PROG on the board: same result.
+3. Click the deck's **Pause** → audio stops, `paused:true`, connection stays up.
+   The deck now reads **Play**; click it to **Resume** the same stream. Press PROG
+   on the board: same result.
 4. Click **Play** on slot 2 (`https://lofi.radio/`). On a board with less than
    ~60 KB free after the player exists, the TLS gate refuses at once:
    ```
@@ -298,12 +324,13 @@ the rest of the console. The radio is on `/`; the maintenance cards are on
    If it gets past the gate, the page is rejected within ~6 s as
    `no audio — the URL is not a playable stream (a web page?)`. Slot 3 is the
    same case.
-5. Save a direct stream into slot 2, press **Stop**, reboot, reopen the page:
-   the saved URL is still there.
+5. Save a direct stream into slot 2, press the deck's **Stop**, reboot, reopen
+   the page: the saved URL is still there.
 6. On an N4 or V1, repeat step 2 with an `http://` stream. Build 17 played an
    AAC stream on the N4, so expect it to start; record `free heap` from
    `/api/radio` and the serial `[RADIO]`/`[AUDIO]` lines, then listen for
-   stutter. The 4.8 KB input ring is the limit, not a hard refusal.
+   stutter. The 24.0 KB input ring is the first limit, not a hard refusal; the
+   I2S DMA is still 8×512 (93 ms) and is the next lever.
 
 ---
 

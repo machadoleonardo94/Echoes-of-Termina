@@ -9,8 +9,8 @@
 //*!    GET  /control       → Control panel: status, diagnostics, logs, updates, technical
 //*!    GET  /api/info      → JSON board/firmware identity and update capability
 //*!    GET  /api/firmware  → JSON identity + staged image state (firmware card)
-//*!    GET  /api/status    → JSON { ip, sd, playing, pos, dur, track, volume,
-//*!                           radio, uptime_s, rail_mv, rssi, heap, ... }
+//*!    GET  /api/status    → JSON { ip, sd, playing, pos, dur, track, last_source,
+//*!                           volume, radio, uptime_s, rail_mv, rssi, heap, ... }
 //*!    GET  /api/files     → ?path=/Echoes[/...] → { path, parent, entries:[{name,path,isDir,size,playable}] }
 //*!    POST /api/play      → body: path=<full SD path under /Echoes/>
 //*!                           Answers immediately, then hands the track to the
@@ -18,6 +18,9 @@
 //*!                           playback cannot run with the radio up on a board
 //*!                           without PSRAM, so this endpoint repurposes the same
 //*!                           path the long-press show uses.
+//*!    POST /api/play-last → start the last remembered source the same way an
+//*!                           idle click does: the last radio favourite, or a
+//*!                           standalone SD show. 409 when nothing is remembered.
 //*!    POST /api/stop      → stop playback
 //*!    POST /api/pause     → toggle pause/resume; optional body: state=pause|resume
 //*!    POST /api/next      → next track in current folder
@@ -201,6 +204,12 @@ static bool radio_favorites_loaded = false;
 static String pending_play_path = "";
 static uint32_t pending_play_at_ms = 0;
 
+// POST /api/play-last for the SD branch. Radio is queued through radio_pending;
+// the show branch has to scan the card and may tear Wi-Fi down, so it waits for
+// the reply the same way a path play does.
+static bool pending_play_last = false;
+static uint32_t pending_play_last_at_ms = 0;
+
 // How long POST /api/play waits before dropping the radio. The reply is a few
 // bytes on a LAN, so this only has to cover one round trip.
 #define PENDING_PLAY_DELAY_MS 900
@@ -209,7 +218,9 @@ static uint32_t pending_play_at_ms = 0;
 // and the Wi-Fi restore, so it can be declared before the definitions below.
 // (The radio restore itself is net_restore(), declared in services/net_api.h.)
 static void _release_audio();
+static void _service_pending_play_last();
 void audio_stop_all();
+void trigger_standalone_show();
 // Declared here because services/power_saving.h is included AFTER this file: the
 // console's Power off button reaches a function the portal cannot otherwise see.
 void power_saving_power_off();
@@ -822,18 +833,44 @@ static void _radio_stop(bool clear_error = true)
 // persisted; the stream URL is not, because a URL can go stale — the last used
 // favourite is what comes back, and an empty slot falls through to the first
 // usable one.
-static void _save_last_source(const char *kind)
+//
+// The kind is cached in RAM as well: /api/status reports it on every poll, and a
+// NVS read per poll is pointless for a value only this file writes.
+static String _last_source_kind;
+static bool _last_source_kind_loaded = false;
+
+static void _last_source_kind_load()
 {
+    if (_last_source_kind_loaded)
+        return;
+    _last_source_kind_loaded = true;
+    // Read-WRITE on purpose: a namespace that has never been written does not
+    // exist, and a read-only open logs nvs_open NOT_FOUND on the first boot.
     internal_storage.begin("audio", false);
     // isKey() before getString(): reading a key that does not exist makes
     // Preferences log `[E] getString(): nvs_get_str len fail: last NOT_FOUND` on
     // every first boot and every play (bench, 2026-11-27 14:11).
-    String current = internal_storage.isKey("last") ? internal_storage.getString("last", "") : String();
-    if (current == kind)
-    {
-        internal_storage.end();
+    _last_source_kind = internal_storage.isKey("last")
+                            ? internal_storage.getString("last", "")
+                            : String();
+    internal_storage.end();
+}
+
+// "" when the device has never played anything, else "radio" or "show".
+const char *audio_last_source_kind()
+{
+    _last_source_kind_load();
+    return _last_source_kind.c_str();
+}
+
+static void _save_last_source(const char *kind)
+{
+    _last_source_kind_load();
+    if (_last_source_kind == kind)
         return; // play/stop loops must not wear flash on every press
-    }
+
+    _last_source_kind = kind;
+    internal_storage.begin("audio", false);
     internal_storage.putString("last", kind);
     internal_storage.end();
     LOG("[CTRL] last source: %s\n", kind);
@@ -841,12 +878,7 @@ static void _save_last_source(const char *kind)
 
 bool audio_last_source_is_radio()
 {
-    // Read-WRITE on purpose: a namespace that has never been written does not
-    // exist, and a read-only open logs nvs_open NOT_FOUND on the first boot.
-    internal_storage.begin("audio", false);
-    String kind = internal_storage.isKey("last") ? internal_storage.getString("last", "") : String();
-    internal_storage.end();
-    return kind == "radio";
+    return strcmp(audio_last_source_kind(), "radio") == 0;
 }
 
 // Queues a stream open behind the loop. Never connects from here: _radio_open()
@@ -1473,10 +1505,10 @@ details[open] summary{margin-bottom:10px}
   <h2>Now Playing</h2>
   <div id="np" class="stat"><span class="empty">Stopped</span></div>
   <div class="ctl" style="margin-top:10px">
-    <button class="btn" id="prev">&lt;&lt; Prev</button>
-    <button class="btn" id="pp">Pause</button>
-    <button class="btn" id="stop">Stop</button>
-    <button class="btn" id="next">Next &gt;&gt;</button>
+    <button class="btn" id="prev" disabled>&lt;&lt; Prev</button>
+    <button class="btn play" id="pp" disabled>Play</button>
+    <button class="btn" id="stop" disabled>Stop</button>
+    <button class="btn" id="next" disabled>Next &gt;&gt;</button>
   </div>
   <details id="radio-details">
     <summary>Internet radio <span class="tag">experimental</span></summary>
@@ -1486,9 +1518,7 @@ details[open] summary{margin-bottom:10px}
       stream cannot open. Join a network in the control panel first &mdash; SD playback
       works either way.</div>
     <div class="ctl">
-      <button class="btn play" id="radio-play">Play</button>
-      <button class="btn" id="radio-pause">Pause</button>
-      <button class="btn" id="radio-stop">Stop</button>
+      <button class="btn play" id="radio-play">Play URL</button>
     </div>
     <div id="radio-state" class="note">Idle</div>
     <div id="radio-favs" style="margin-top:10px"></div>
@@ -1597,6 +1627,108 @@ var curPath='/Echoes';
 // Set once a Play request has been accepted: the device drops Wi-Fi to free the
 // RAM the decoder needs, so polling would only produce failed requests.
 var stopPolling=false;
+
+// ── Transport deck ────────────────────────────────────────────────────────
+// One Play/Pause button for whichever source is live. From idle it starts the
+// source the device remembers (last radio favourite or a standalone SD show),
+// which is the same thing an idle click does. No remembered source = no action.
+var deckState='idle';   // idle | paused | playing | starting
+var deckSource='';      // radio | sd | ''
+var deckLast='';        // radio | show | ''  (what /api/status reports)
+var deckCanPlay=false;
+var radioNoNet=false, radioStarting=false;
+
+function updateDeckFor(d){
+  var r=d.radio||{};
+  deckLast=d.last_source||'';
+  radioStarting=!!r.starting;
+  // A radio start needs the station uplink; a show needs the card. Everything
+  // else (missing source, hotspot-only network, no card) leaves Play disabled
+  // rather than failing after the click.
+  deckCanPlay=(deckLast==='radio') ? (d.net==='sta')
+            : (deckLast==='show') ? !!d.sd : false;
+  if(r.starting){ deckState='starting'; deckSource='radio'; }
+  else if(r.active && !r.paused){ deckState='playing'; deckSource='radio'; }
+  else if(r.active && r.paused){ deckState='paused'; deckSource='radio'; }
+  else if(d.track && d.playing){ deckState='playing'; deckSource='sd'; }
+  else if(d.track){ deckState='paused'; deckSource='sd'; }
+  else { deckState='idle'; deckSource=''; }
+  updateDeck();
+}
+
+function updateRadioButtons(){
+  var rp=document.getElementById('radio-play');
+  if(rp) rp.disabled=radioNoNet||radioStarting;
+}
+
+function updateDeck(){
+  var pp=document.getElementById('pp');
+  var prev=document.getElementById('prev');
+  var stop=document.getElementById('stop');
+  var next=document.getElementById('next');
+  if(stopPolling){
+    pp.disabled=prev.disabled=stop.disabled=next.disabled=true;
+    return;
+  }
+  var playing=(deckState==='playing');
+  var starting=(deckState==='starting');
+  pp.textContent=playing?'Pause':'Play';
+  if(playing) pp.classList.remove('play'); else pp.classList.add('play');
+  pp.disabled=starting || (deckState==='idle' && !deckCanPlay);
+  if(starting){
+    pp.title='Connecting...';
+  } else if(deckState==='idle' && !deckCanPlay){
+    pp.title=deckLast ? 'The last source is not available right now'
+                      : 'No source yet - play a file or a radio station first';
+  } else {
+    pp.title=playing?'Pause the current source':'Play the last source';
+  }
+  // A live stream has no tracks to step through: the radio's own Next gesture is
+  // "next favourite", which the favourites list already exposes.
+  var sdLive=(deckSource==='sd' && playing);
+  prev.disabled=!sdLive;
+  next.disabled=!sdLive;
+  prev.title=next.title=sdLive?'':'Only while a card track is playing';
+  stop.disabled=(deckState==='idle');
+  stop.title=stop.disabled?'Nothing is playing':'Stop the current source';
+}
+
+function deckToggle(){
+  if(stopPolling)return;
+  if(deckState==='playing' || deckState==='paused'){
+    post('/api/pause','').then(function(r){
+      if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+      refreshStatus();refreshRadio();
+    }).catch(function(e){ alert('Pause/resume failed: '+e.message); });
+    return;
+  }
+  if(deckState!=='idle' || !deckCanPlay) return;
+
+  // The SD branch can drop Wi-Fi for the decoder; the radio branch cannot.
+  // Assume the worst for SD and let the cheap 5 s probe bring polling back if
+  // the show kept the radio up.
+  var showSource=(deckLast==='show');
+  document.getElementById('np').innerHTML='<b>Starting the last source&hellip;</b>';
+  if(showSource){
+    stopPolling=true;
+    updateDeck();
+    document.getElementById('linkstate').textContent=
+      'Playing - Wi-Fi may be off; this page reconnects when the show ends';
+  }
+  post('/api/play-last','').then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    if(!showSource){
+      setTimeout(refreshRadio,1200);
+      setTimeout(refreshRadio,3500);
+      refreshStatus();
+    }
+  }).catch(function(e){
+    stopPolling=false;
+    document.getElementById('np').innerHTML='<span class="empty">Stopped</span>';
+    alert('Could not start the last source: '+e.message);
+    refreshStatus();
+  });
+}
 
 // ── Clock and alarm ────────────────────────────────────────────────────────
 var clockEpoch=0, clockAt=0, clockTz='America/Sao_Paulo';
@@ -1724,6 +1856,7 @@ function testAlarm(){
   post('/api/alarm/test','source='+encodeURIComponent(source)).then(function(r){
     if(!r.ok) return r.text().then(function(t){throw new Error(t);});
     stopPolling=true;
+    updateDeck();
     document.getElementById('alarmstatus').textContent='Alarm test starting - press a button to stop';
     document.getElementById('linkstate').textContent='Alarm ringing - Wi-Fi is off; this page reconnects when you stop it';
   }).catch(function(e){ alert('Could not test alarm: '+e.message); });
@@ -1801,6 +1934,8 @@ function refreshStatus(){
     } else {
       np.innerHTML='<span class="empty">Stopped</span>';
     }
+    updateDeckFor(d);
+
     document.getElementById('vol').value=d.volume;
     document.getElementById('vol-val').textContent=d.volume;
 
@@ -1810,14 +1945,13 @@ function refreshStatus(){
     var noNet=(d.net==='ap');
     var rd=document.getElementById('radio-degraded');
     if(rd) rd.hidden=!noNet;
-    var rp=document.getElementById('radio-play');
-    if(rp) rp.disabled=noNet;
+    radioNoNet=noNet;
+    updateRadioButtons();
     if(d.leds!==undefined){
-      // Don't fight the user mid-drag: only echo the device's value when the
-      // slider isn't the thing being changed right now.
+      // Don't fight the user mid-edit: only echo the device's value when the
+      // number box isn't the thing being changed right now.
       var ls=document.getElementById('leds');
       if(document.activeElement!==ls) ls.value=d.leds;
-      document.getElementById('led-val').textContent=d.leds;
 
       var bright=(d.bright===undefined?100:Number(d.bright));
       var bs=document.getElementById('bright');
@@ -1904,10 +2038,11 @@ function playFile(path){
     '<span class="empty">Wi-Fi is switching off so the decoder can claim the RAM. '+
     'This page goes offline &mdash; the track keeps playing.</span>';
   stopPolling=true;
+  updateDeck();
   document.getElementById('linkstate').textContent=
     'Playing - Wi-Fi is off; this page reconnects when the show ends';
   post('/api/play','path='+encodeURIComponent(path)).then(function(r){
-    if(!r.ok){r.text().then(function(t){stopPolling=false;alert('Error: '+t);});return;}
+    if(!r.ok){r.text().then(function(t){stopPolling=false;updateDeck();alert('Error: '+t);});return;}
     document.getElementById('np').innerHTML=msg;
   }).catch(function(){document.getElementById('np').innerHTML=msg;});
 }
@@ -1931,8 +2066,13 @@ function ren(path){
 }
 
 document.getElementById('prev').addEventListener('click',function(){post('/api/prev','').then(ok);});
-document.getElementById('pp').addEventListener('click',function(){post('/api/pause','').then(ok);});
-document.getElementById('stop').addEventListener('click',function(){post('/api/stop','').then(ok);});
+document.getElementById('pp').addEventListener('click',deckToggle);
+document.getElementById('stop').addEventListener('click',function(){
+  post('/api/stop','').then(function(r){
+    if(r.ok){refreshStatus();refreshRadio();}
+    else r.text().then(function(t){alert('Error: '+t);});
+  });
+});
 document.getElementById('next').addEventListener('click',function(){post('/api/next','').then(ok);});
 
 document.getElementById('nav-music').addEventListener('click',function(){curPath='/Echoes/Music';loadFiles();});
@@ -2073,8 +2213,8 @@ function renderRadio(d){
   var live=!!(d.active||d.starting||d.error);
   if(live && !radioLive) document.getElementById('radio-details').open=true;
   radioLive=live;
-  document.getElementById('radio-pause').textContent=d.paused?'Resume':'Pause';
-  document.getElementById('radio-play').disabled=!!d.starting;
+  radioStarting=!!d.starting;
+  updateRadioButtons();
   renderRadioFavs();
 }
 
@@ -2087,30 +2227,20 @@ function radioPlay(url){
   if(!url) url=document.getElementById('radio-url').value.trim();
   if(!url){ alert('Enter a stream URL first.'); return; }
   document.getElementById('radio-state').innerHTML='<span class="empty">Connecting...</span>';
-  document.getElementById('radio-play').disabled=true;
+  radioStarting=true;
+  updateRadioButtons();
+  deckState='starting'; deckSource='radio'; updateDeck();
   post('/api/radio/play','url='+encodeURIComponent(url)).then(function(r){
     if(!r.ok) return r.text().then(function(t){throw new Error(t);});
     document.getElementById('radio-url').value=url;
     setTimeout(refreshRadio,1200);
     setTimeout(refreshRadio,3500);
   }).catch(function(e){
-    document.getElementById('radio-play').disabled=false;
+    radioStarting=false;
+    updateRadioButtons();
+    deckState='idle'; deckSource=''; updateDeck();
     document.getElementById('radio-state').innerHTML='<span class="err">'+esc(e.message)+'</span>';
   });
-}
-
-function radioPause(){
-  post('/api/radio/pause','').then(function(r){
-    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
-    refreshRadio();
-  }).catch(function(e){ alert('Pause failed: '+e.message); });
-}
-
-function radioStop(){
-  post('/api/radio/stop','').then(function(r){
-    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
-    refreshRadio();
-  }).catch(function(e){ alert('Stop failed: '+e.message); });
 }
 
 function radioSave(slot){
@@ -2131,8 +2261,6 @@ function radioClear(slot){
 }
 
 document.getElementById('radio-play').addEventListener('click',function(){radioPlay();});
-document.getElementById('radio-pause').addEventListener('click',radioPause);
-document.getElementById('radio-stop').addEventListener('click',radioStop);
 
 document.getElementById('radio-favs').addEventListener('click',function(e){
   var t=e.target;
@@ -3545,6 +3673,9 @@ static void _portal_status()
                   ",\"rail_mv\":" + String((unsigned long)adcVoltage) +
                   ",\"rssi\":" + String(rssi) +
                   ",\"track\":\"" + _json_escape(current_track) + "\"" +
+                  // What the deck's Play button starts from idle. Empty until
+                  // the device has played something at least once.
+                  ",\"last_source\":\"" + _json_escape(audio_last_source_kind()) + "\"" +
                   ",\"volume\":" + String(_volume_percent()) +
                   // LED strip state. `cap` is the per-count safety ceiling and
                   // `bright` the user level (percent of that ceiling); `eff` is the
@@ -3893,6 +4024,7 @@ static void _portal_radio_stop()
     power_saving_note_http();
     _radio_stop();
     portal_server.send(200, "application/json", "{\"active\":false}");
+    LOG("[PORTAL] /api/radio/stop\n");
 }
 
 static void _portal_radio_favorite()
@@ -4010,7 +4142,85 @@ static void _portal_play()
     portal_server.send(200, "text/plain",
                        "Starting playback - handing over to the card player");
     LOG("[PORTAL] /api/play queued: %s (handing over in %d ms)\n",
-                  path.c_str(), PENDING_PLAY_DELAY_MS);
+        path.c_str(), PENDING_PLAY_DELAY_MS);
+}
+
+// POST /api/play-last — the console's Play button from idle.
+//
+// This is deliberately the same decision the idle click makes (see
+// ctrl_play_from_idle in controls.h): a remembered radio source means the last
+// favourite, a remembered card source means a standalone show. The one
+// difference is the fallback: the wall gesture starts a random show when no
+// source is remembered, while a button labelled Play must not start something
+// the user did not choose, so this answers 409 and leaves the deck idle.
+static void _portal_play_last()
+{
+    power_saving_note_http();
+
+    if (pending_play_path.length() > 0 || pending_play_last)
+    {
+        portal_server.send(409, "text/plain", "playback is already starting");
+        return;
+    }
+    if (radio_active || radio_starting || radio_pending)
+    {
+        portal_server.send(409, "text/plain", "a stream is already active");
+        return;
+    }
+    if (player != nullptr && (current_track.length() > 0 || portal_paused))
+    {
+        portal_server.send(409, "text/plain", "the card player is already loaded");
+        return;
+    }
+
+    const char *kind = audio_last_source_kind();
+    if (kind[0] == '\0')
+    {
+        portal_server.send(409, "text/plain",
+                           "no source has been selected yet - play a file or a radio station first");
+        return;
+    }
+
+    if (strcmp(kind, "radio") == 0)
+    {
+        if (WiFi.status() != WL_CONNECTED)
+        {
+            portal_server.send(409, "text/plain",
+                               "the last source was the radio, but Wi-Fi is down");
+            return;
+        }
+        radio_error = "";
+        radio_stall_retries = 0;
+        int8_t fav = audio_radio_start_last();
+        if (fav < 0)
+        {
+            portal_server.send(409, "text/plain",
+                               "the last source was the radio, but no favourite is saved");
+            return;
+        }
+        String json = "{\"queued\":true,\"source\":\"radio\",\"favorite\":" +
+                      String((int)fav) + "}";
+        portal_server.send(202, "application/json", json);
+        LOG("[PORTAL] /api/play-last: radio favourite %u queued\n", (unsigned)(fav + 1));
+        return;
+    }
+
+    if (strcmp(kind, "show") == 0)
+    {
+        if (!sdcard)
+        {
+            portal_server.send(409, "text/plain",
+                               "the last source was the card, but no SD card is present");
+            return;
+        }
+        pending_play_last = true;
+        pending_play_last_at_ms = millis() + PENDING_PLAY_DELAY_MS;
+        portal_server.send(202, "application/json", "{\"queued\":true,\"source\":\"show\"}");
+        LOG("%s\n", "[PORTAL] /api/play-last: standalone show queued");
+        return;
+    }
+
+    portal_server.send(409, "text/plain", "unknown last source");
 }
 
 // True while the decoder is actually producing audio. Because playback is routed
@@ -4022,11 +4232,15 @@ static bool _playback_live()
 }
 
 static const char PORTAL_IDLE_MSG[] =
-    "No playback session - the portal is idle. Press Play to start a standalone show.";
+    "No playback session - the portal is idle. Press Play on the deck to start the last source.";
 
 static void _portal_stop()
 {
     power_saving_note_http();
+    // Cancel a play that is still waiting for its reply to drain. Without this a
+    // Stop clicked in the ~1 s window would be overwritten by the queued start.
+    pending_play_path = "";
+    pending_play_last = false;
     // A stream is stopped by the radio path, which owns its decoder and the
     // heap release; stopSong() alone would leave the TCP client allocated.
     if (radio_active || radio_starting || radio_pending)
@@ -4081,7 +4295,12 @@ static void _portal_pause()
             portal_server.send(409, "text/plain", "the stream cannot be paused yet");
         return;
     }
-    if (!_playback_live())
+    // A paused SD player has isRunning() == false (pauseResume() clears the
+    // flag), so it is not "live" — but it is still loaded, and the deck's Play
+    // button must be able to resume it. Resuming needs the track, not a running
+    // decoder.
+    if (!_playback_live() &&
+        !(portal_paused && player != nullptr && current_track.length() > 0))
     {
         portal_server.send(409, "text/plain", PORTAL_IDLE_MSG);
         return;
@@ -6162,87 +6381,81 @@ void start_wifi_portal()
     static bool routes_registered = false;
     if (!routes_registered)
     {
-    routes_registered = true;
-    portal_server.on("/", HTTP_GET, _portal_root);
-    portal_server.on("/control", HTTP_GET, _portal_control);
-    portal_server.on("/control/", HTTP_GET, _portal_control);
-    // Browsers ask for this unprompted; without a handler every page load logs
-    // "request handler not found" at [E] level.
-    portal_server.on("/favicon.ico", HTTP_GET, []()
-                     { portal_server.send(204); });
-    portal_server.on("/api/status", HTTP_GET, _portal_status);
-    portal_server.on("/api/info", HTTP_GET, _portal_info);
-    portal_server.on("/api/firmware", HTTP_GET, _portal_firmware);
-    portal_server.on("/api/firmware/apply", HTTP_POST, _portal_firmware_apply);
-    portal_server.on("/api/files", HTTP_GET, _portal_files);
-    portal_server.on("/api/play", HTTP_POST, _portal_play);
-    portal_server.on("/api/stop", HTTP_POST, _portal_stop);
-    portal_server.on("/api/pause", HTTP_POST, _portal_pause);
-    portal_server.on("/api/next", HTTP_POST, _portal_next);
-    portal_server.on("/api/prev", HTTP_POST, _portal_prev);
-    portal_server.on("/api/volume", HTTP_POST, _portal_volume);
-    portal_server.on("/api/leds", HTTP_POST, _portal_leds);
-    portal_server.on("/api/leds/test", HTTP_POST, _portal_leds_test);
-    // Network card (docs/gesture-map-v3.md §6.6). The scan is a POST because it holds
-    // the loop for a second or two and must never be triggered by a page load.
-    portal_server.on("/api/net", HTTP_GET, _portal_net);
-    portal_server.on("/api/net/slot", HTTP_POST, _portal_net_slot);
-    portal_server.on("/api/net/forget", HTTP_POST, _portal_net_forget);
-    portal_server.on("/api/net/connect", HTTP_POST, _portal_net_connect);
-    portal_server.on("/api/net/ap", HTTP_POST, _portal_net_ap);
-    portal_server.on("/api/net/scan", HTTP_POST, _portal_net_scan);
-    // Mode and power: the console's half of the two service actions.
-    portal_server.on("/api/mode", HTTP_POST, _portal_mode);
-    portal_server.on("/api/power/off", HTTP_POST, _portal_power_off);
-    portal_server.on("/api/cue", HTTP_POST, _portal_cue);
-    portal_server.on("/api/sounds", HTTP_GET, _portal_sounds);
-    portal_server.on("/api/sounds", HTTP_POST, _portal_sounds_set);
-    portal_server.on("/api/logs", HTTP_GET, _portal_logs);
-    portal_server.on("/api/logs", HTTP_POST, _portal_logs);
-    portal_server.on("/api/logs/erase", HTTP_POST, _portal_logs_erase);
-    portal_server.on("/api/sdbench", HTTP_POST, _portal_sdbench);
-    // Bench build: the card hides itself when /api/stress says enabled=false, so a
-    // release image keeps the endpoints but never shows the panel.
-    portal_server.on("/api/stress", HTTP_GET, _portal_stress);
-    portal_server.on("/api/stress", HTTP_POST, _portal_stress);
-    portal_server.on("/api/delete", HTTP_POST, _portal_delete);
-    portal_server.on("/api/rmdir", HTTP_POST, _portal_rmdir);
-    portal_server.on("/api/mkdir", HTTP_POST, _portal_mkdir);
-    portal_server.on("/api/rename", HTTP_POST, _portal_rename);
-    portal_server.on("/api/download", HTTP_GET, _portal_download);
-    portal_server.on("/api/upload", HTTP_POST, _portal_upload_done, _portal_upload_handler);
-    portal_server.on("/api/stage-firmware", HTTP_POST, _portal_stage_fw_done, _portal_stage_fw_handler);
-    portal_server.on("/api/reboot", HTTP_POST, _portal_reboot);
-    portal_server.on("/api/clock", HTTP_GET, _portal_clock);
-    portal_server.on("/api/clock/sync", HTTP_POST, _portal_clock_sync);
-    portal_server.on("/api/clock/set", HTTP_POST, _portal_clock_set);
-    portal_server.on("/api/alarm", HTTP_POST, _portal_alarm);
-    portal_server.on("/api/alarm/test", HTTP_POST, _portal_alarm_test);
-    portal_server.on("/api/alarm/sources", HTTP_GET, _portal_alarm_sources);
-    portal_server.on("/api/radio", HTTP_GET, _portal_radio);
-    portal_server.on("/api/radio/play", HTTP_POST, _portal_radio_play);
-    portal_server.on("/api/radio/pause", HTTP_POST, _portal_radio_pause);
-    portal_server.on("/api/radio/stop", HTTP_POST, _portal_radio_stop);
-    portal_server.on("/api/radio/favorite", HTTP_POST, _portal_radio_favorite);
+        routes_registered = true;
+        portal_server.on("/", HTTP_GET, _portal_root);
+        portal_server.on("/control", HTTP_GET, _portal_control);
+        portal_server.on("/control/", HTTP_GET, _portal_control);
+        // Browsers ask for this unprompted; without a handler every page load logs
+        // "request handler not found" at [E] level.
+        portal_server.on("/favicon.ico", HTTP_GET, []()
+                         { portal_server.send(204); });
+        portal_server.on("/api/status", HTTP_GET, _portal_status);
+        portal_server.on("/api/info", HTTP_GET, _portal_info);
+        portal_server.on("/api/firmware", HTTP_GET, _portal_firmware);
+        portal_server.on("/api/firmware/apply", HTTP_POST, _portal_firmware_apply);
+        portal_server.on("/api/files", HTTP_GET, _portal_files);
+        portal_server.on("/api/play", HTTP_POST, _portal_play);
+        portal_server.on("/api/play-last", HTTP_POST, _portal_play_last);
+        portal_server.on("/api/stop", HTTP_POST, _portal_stop);
+        portal_server.on("/api/pause", HTTP_POST, _portal_pause);
+        portal_server.on("/api/next", HTTP_POST, _portal_next);
+        portal_server.on("/api/prev", HTTP_POST, _portal_prev);
+        portal_server.on("/api/volume", HTTP_POST, _portal_volume);
+        portal_server.on("/api/leds", HTTP_POST, _portal_leds);
+        portal_server.on("/api/leds/test", HTTP_POST, _portal_leds_test);
+        // Network card (docs/gesture-map-v3.md §6.6). The scan is a POST because it holds
+        // the loop for a second or two and must never be triggered by a page load.
+        portal_server.on("/api/net", HTTP_GET, _portal_net);
+        portal_server.on("/api/net/slot", HTTP_POST, _portal_net_slot);
+        portal_server.on("/api/net/forget", HTTP_POST, _portal_net_forget);
+        portal_server.on("/api/net/connect", HTTP_POST, _portal_net_connect);
+        portal_server.on("/api/net/ap", HTTP_POST, _portal_net_ap);
+        portal_server.on("/api/net/scan", HTTP_POST, _portal_net_scan);
+        // Mode and power: the console's half of the two service actions.
+        portal_server.on("/api/mode", HTTP_POST, _portal_mode);
+        portal_server.on("/api/power/off", HTTP_POST, _portal_power_off);
+        portal_server.on("/api/cue", HTTP_POST, _portal_cue);
+        portal_server.on("/api/sounds", HTTP_GET, _portal_sounds);
+        portal_server.on("/api/sounds", HTTP_POST, _portal_sounds_set);
+        portal_server.on("/api/logs", HTTP_GET, _portal_logs);
+        portal_server.on("/api/logs", HTTP_POST, _portal_logs);
+        portal_server.on("/api/logs/erase", HTTP_POST, _portal_logs_erase);
+        portal_server.on("/api/sdbench", HTTP_POST, _portal_sdbench);
+        // Bench build: the card hides itself when /api/stress says enabled=false, so a
+        // release image keeps the endpoints but never shows the panel.
+        portal_server.on("/api/stress", HTTP_GET, _portal_stress);
+        portal_server.on("/api/stress", HTTP_POST, _portal_stress);
+        portal_server.on("/api/delete", HTTP_POST, _portal_delete);
+        portal_server.on("/api/rmdir", HTTP_POST, _portal_rmdir);
+        portal_server.on("/api/mkdir", HTTP_POST, _portal_mkdir);
+        portal_server.on("/api/rename", HTTP_POST, _portal_rename);
+        portal_server.on("/api/download", HTTP_GET, _portal_download);
+        portal_server.on("/api/upload", HTTP_POST, _portal_upload_done, _portal_upload_handler);
+        portal_server.on("/api/stage-firmware", HTTP_POST, _portal_stage_fw_done, _portal_stage_fw_handler);
+        portal_server.on("/api/reboot", HTTP_POST, _portal_reboot);
+        portal_server.on("/api/clock", HTTP_GET, _portal_clock);
+        portal_server.on("/api/clock/sync", HTTP_POST, _portal_clock_sync);
+        portal_server.on("/api/clock/set", HTTP_POST, _portal_clock_set);
+        portal_server.on("/api/alarm", HTTP_POST, _portal_alarm);
+        portal_server.on("/api/alarm/test", HTTP_POST, _portal_alarm_test);
+        portal_server.on("/api/alarm/sources", HTTP_GET, _portal_alarm_sources);
+        portal_server.on("/api/radio", HTTP_GET, _portal_radio);
+        portal_server.on("/api/radio/play", HTTP_POST, _portal_radio_play);
+        portal_server.on("/api/radio/pause", HTTP_POST, _portal_radio_pause);
+        portal_server.on("/api/radio/stop", HTTP_POST, _portal_radio_stop);
+        portal_server.on("/api/radio/favorite", HTTP_POST, _portal_radio_favorite);
     } // end: routes registered once per boot
 
     portal_server.begin();
 
-    // Advertise the portal via mDNS so it is reachable at http://echoes.local
-    // (docs/gesture-map-v3.md §6.3 warns not to DEPEND on that name on the AP: some
-    // phones do not resolve mDNS from a hotspot, which is why the address is also
-    // logged and published). The IP line has to say which interface is up: on the AP
-    // there is no station address, and printing 0.0.0.0 would send the user nowhere.
-    if (MDNS.begin("echoes"))
-    {
-        MDNS.addService("http", "tcp", 80);
-        LOG("[PORTAL] started at http://echoes.local (or http://%s/)\n",
-            net_ip().c_str());
-    }
-    else
-    {
-        LOG("[PORTAL] mDNS failed — use http://%s/\n", net_ip().c_str());
-    }
+    // Do NOT start mDNS here. In this core the ESPmDNS system-event hook is
+    // commented out, so a responder started while only the AP exists never learns
+    // about the station netif; echoes.local then answers with the AP identity or
+    // not at all while 192.168.0.12 is reachable. _net_on_connected() starts it
+    // once the station has an IP; an AP-only console uses the printed address.
+    portal_mdns_stop();
+    LOG("[PORTAL] started at http://%s/ (mDNS starts on STA association)\n",
+        net_ip().c_str());
 
     // The LAN is the time source: without a station there is no NTP to ask, and the
     // clock card says so (manual clock, alarm still works from the card). With a
@@ -6286,6 +6499,8 @@ void run_audio_lightshow()
     // A queued POST /api/play is acted on here, outside the request handler, so
     // the Wi-Fi teardown happens after the HTTP reply has drained.
     _service_pending_play();
+    // The same hand-over for POST /api/play-last's standalone-show branch.
+    _service_pending_play_last();
     // A queued POST /api/radio/play, for the same reason — but this one keeps the
     // radio up, and the blocking TCP connect happens here rather than in lwIP's
     // request context.
@@ -6680,6 +6895,19 @@ static void _service_pending_play()
     String path = pending_play_path;
     pending_play_path = "";
     _play_standalone(path, nullptr);
+}
+
+// Runs a queued POST /api/play-last for the SD branch once its HTTP reply has
+// had time to drain. The radio branch is queued through radio_pending instead.
+static void _service_pending_play_last()
+{
+    if (!pending_play_last)
+        return;
+    if ((int32_t)(millis() - pending_play_last_at_ms) < 0)
+        return; // still letting the reply reach the browser
+
+    pending_play_last = false;
+    trigger_standalone_show();
 }
 
 // Re-enables WiFi + the portal after a standalone show, so uploads resume
