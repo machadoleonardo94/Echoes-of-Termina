@@ -298,6 +298,20 @@ static void _net_on_connected()
     // Played here, not queued: WiFi mode has no sink to render a queued cue, which is
     // why the association used to complete in silence (bench, 2026-11-27).
     _net_cue(CUE_WIFI_OK);
+
+    // OTA can only open its UDP socket once the station has an IP. This is the
+    // one place that is true at boot, after a reconnect and after a standby wake;
+    // setup_wifi_mode() cannot do it because it runs before the station attempt.
+    // Start it after the cue: the cue installs and uninstalls I2S, and keeping the
+    // OTA socket allocation out of that same heap moment makes the teardown path
+    // independent of it.
+    setup_OTA();
+
+    // The responder was started on the AP address; move it to the station netif
+    // now that the LAN address exists. Without this, echoes.local can answer with
+    // the AP identity or not at all while the IP itself is reachable. Done last so
+    // its free/alloc cycle cannot disturb the cue's I2S teardown.
+    portal_mdns_refresh();
 }
 
 // ---------------------------------------------------------------------------
@@ -385,6 +399,14 @@ void net_poll()
         {
             LOG("[NET] station dropped — AP only, retry in %u s\n",
                 (unsigned)(net_backoff_ms / 1000UL));
+            // The OTA UDP socket lives on the station netif that just went away.
+            // Close it now; _net_on_connected() starts a fresh one after the next
+            // association.
+            stop_OTA();
+            // The station address is gone. Stop the responder rather than moving
+            // it to the AP: an AP-only responder is exactly the stale identity
+            // that made echoes.local intermittent.
+            portal_mdns_stop();
             net_state = net_ap_running ? NET_AP : NET_DOWN;
             net_tried_mask = 0;
             net_retry_at_ms = millis() + net_backoff_ms;
@@ -535,6 +557,7 @@ void net_connect_slot(uint8_t slot)
     net_last_slot = slot;
     net_tried_mask = 0;
     net_try_slot = 0xFF;
+    stop_OTA(); // the old station netif is about to be replaced
     WiFi.disconnect(false, false);
     _net_try_next();
 }

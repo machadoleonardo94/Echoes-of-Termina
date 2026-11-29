@@ -45,6 +45,29 @@ After it reboots into build 20, the three-button flow exists and every later
 update uses it. Do not tell a user on build 19 to look for **Install update**;
 it is not there yet.
 
+### 0.2 The OTA listener starts on association, not at boot
+
+`ArduinoOTA.begin()` opens a lwIP UDP socket, so it needs a station netif with an
+IP. `setup_OTA()` is therefore called from `_net_on_connected()`
+(`net_manager.h`), not from `setup_wifi_mode()`: the boot-time call ran before
+the station attempt and logged `[OTA] Skipped — WiFi not connected` forever
+(field log 2026-11-29). Expect
+
+```
+[NET] associated: HOMELAN, slot 1, ip 192.168.0.12 (...)
+[OTA] Ready on port 3232 at 192.168.0.12
+```
+
+after every association and after a standby wake. A station drop calls
+`stop_OTA()` before the netif disappears; `net_connect_slot()` does the same
+before replacing the station. An AP-only boot still has no OTA listener — that
+is deliberate, not a failure. With `upload_protocol = espota` in
+`platformio.ini`, upload by IP:
+
+```
+pio run -e echoes-v1 -t upload --upload-port 192.168.0.12
+```
+
 ---
 
 ## 1. The three actions

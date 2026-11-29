@@ -204,9 +204,12 @@ void setup_wifi_mode()
     // on the AP from the first pass and on the LAN once the attempt succeeds.
     start_wifi_portal();
 
-    // OTA exists only with an inactive app slot; the 4 MB build compiles it out
-    // (docs/four-mb-n4.md), which is why this is a no-op there.
-    setup_OTA();
+    // OTA is deliberately NOT started here: at this point the station attempt has
+    // not run, so WiFi.status() is not connected and setup_OTA() would skip — and
+    // never be retried (field log 2026-11-29: "[OTA] Skipped — WiFi not
+    // connected" three seconds before "[NET] associated"). net_manager.h starts it
+    // from _net_on_connected(), which also covers a reconnect and a standby wake.
+    // The 4 MB build's setup_OTA() is a no-op stub (docs/four-mb-n4.md).
 }
 
 #endif // MODE_MANAGER_H

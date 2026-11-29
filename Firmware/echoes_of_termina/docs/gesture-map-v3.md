@@ -411,6 +411,14 @@ exist now; the console that drives them is phase 3.
 
 - Address: **`192.168.4.1`**. Do not depend on `echoes.local` on the AP; mDNS
   may not resolve from the phone. Publish the IP in the docs and in the console.
+- **mDNS starts on STA association, not at AP-up** (2026-11-29). The ESPmDNS
+  wrapper in this core has its system-event hook commented out, so a responder
+  started while only the AP exists never learns about the station netif;
+  `echoes.local` then answers with the AP identity or not at all while
+  `192.168.0.12` is reachable. `start_wifi_portal()` therefore leaves mDNS off,
+  `_net_on_connected()` calls `portal_mdns_refresh()` after the association cue
+  and OTA start, and a station drop calls `portal_mdns_stop()`. AP-only remains
+  IP-based (`192.168.4.1`), which is the documented fallback.
 - WPA2, SSID `Echoes`, password `abcd1234` by default; changeable in the
   console and stored in NVS. Never an open AP: the console has no login yet, so
   the AP password is the only gate to audio, files and firmware.

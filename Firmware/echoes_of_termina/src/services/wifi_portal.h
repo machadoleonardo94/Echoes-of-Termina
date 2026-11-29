@@ -6034,6 +6034,39 @@ bool alarm_handle_button(bool wifi_mode)
 // Public API
 // ---------------------------------------------------------------------------
 
+// mDNS has to be restarted when the active interface changes. It is started while
+// the AP is the only address (192.168.4.1), before the station attempt; if it is
+// left there, a LAN browser resolving echoes.local can get the AP identity or no
+// answer at all even though 192.168.0.12 is reachable. The same applies in reverse
+// when the station drops: the name must go back to the AP address.
+static bool portal_mdns_up = false;
+
+void portal_mdns_stop()
+{
+    if (!portal_mdns_up)
+        return;
+    MDNS.end();
+    portal_mdns_up = false;
+}
+
+void portal_mdns_refresh()
+{
+    portal_mdns_stop();
+
+    if (!MDNS.begin("echoes"))
+    {
+        LOG("%s\n", "[PORTAL] mDNS failed — use the IP address");
+        return;
+    }
+    MDNS.addService("http", "tcp", 80);
+    portal_mdns_up = true;
+
+    const String ip = (WiFi.status() == WL_CONNECTED)
+                          ? WiFi.localIP().toString()
+                          : WiFi.softAPIP().toString();
+    LOG("[PORTAL] mDNS ready: http://echoes.local (%s)\n", ip.c_str());
+}
+
 void start_wifi_portal()
 {
     // NOTE: no player is created here. It used to be, purely so /api/status and the
@@ -6247,20 +6280,20 @@ void run_audio_lightshow()
 void wifi_disable_for_show()
 {
     LOG("[MEM] Free heap before WiFi off: %u KB\n",
-                  (unsigned)(ESP.getFreeHeap() / 1024));
+        (unsigned)(ESP.getFreeHeap() / 1024));
     // OTA's UDP socket lives on the netif that is about to disappear. Close it
     // first — handle() would otherwise poll a socket with no TCP/IP stack
     // behind it, which is the "Invalid mbox" assert all over again.
     stop_OTA();
     portal_server.close();
     portal_running = false;
-    MDNS.end();
+    portal_mdns_stop();
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
     net_note_down();
     delay(300);
     LOG("[MEM] Free heap after WiFi off: %u KB\n",
-                  (unsigned)(ESP.getFreeHeap() / 1024));
+        (unsigned)(ESP.getFreeHeap() / 1024));
 }
 
 // ---------------------------------------------------------------------------
