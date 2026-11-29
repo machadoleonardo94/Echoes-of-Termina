@@ -3347,35 +3347,42 @@ setInterval(refreshNet,10000);
 </body></html>
 )rawliteral";
 
+// The two literals above are the readable source. tools/build_web.py strips the
+// full-line JS comments and indentation, then gzips them into this generated
+// header. The gzip arrays are what ships: comments cost flash and transfer time,
+// but the browser only ever sees the compressed payload. The raw literals are
+// now unused and the linker discards them (confirm with nm after a build).
+#include "generated/web_pages.h"
+
 // ---------------------------------------------------------------------------
 // Page handlers
 // ---------------------------------------------------------------------------
 
-// A console page is ~32 KB and used to go out as ONE write. On a slow client
-// that write blocks the main loop for 1.5-2.2 s even with a healthy heap, and
-// for 10-19 s once the decoder has left only 9-11 KB and lwIP cannot allocate
-// the TX pbuf chain. The I2S DMA is 93 ms, so every console reload during a
-// stream starved the decoder and looked like a radio stall (field log
-// 2026-11-28: [LOOP] portal blocked 18918 ms, then [RADIO] stalled).
+// A console page used to go out as ONE 32 KB write. On a slow client that write
+// blocked the main loop for 1.5-2.2 s even with a healthy heap, and for 10-19 s
+// once the decoder had left only 9-11 KB and lwIP could not allocate the TX pbuf
+// chain. The I2S DMA is 93 ms, so every console reload during a stream starved
+// the decoder and looked like a radio stall (field log 2026-11-28:
+// [LOOP] portal blocked 18918 ms, then [RADIO] stalled).
 //
-// Serve the page in 1 KB pieces and pump the decoder between them: the transfer
-// still takes the same wall time, but the stream keeps its buffer filled. At the
-// measured page rate (~15-21 KB/s) that is one pump every 50-65 ms, inside the
-// 93 ms I2S DMA. The small pieces also fit in the heap that is left at 10 KB,
-// where the 32 KB chain did not. _radio_poll() may release the player on a
-// stall; the page keeps sending, which is the right order — the console must
-// not be held hostage by the radio.
+// The gzip payload is ~8.5 KB (/) and ~14.2 KB (/control): small enough that the
+// browser decompresses it, and short enough that the remaining 1 KB chunks keep
+// the decoder pumped. Keep the chunking: _radio_poll() may release the player on
+// a stall, and the console must not be held hostage by the radio.
 #define PORTAL_PAGE_CHUNK 1024
 
-static void _portal_send_page_P(PGM_P page, size_t total)
+// `total` is the compressed length and MUST be passed explicitly: gzip data
+// contains NUL bytes, so strlen_P on this array would truncate the page.
+static void _portal_send_page_gz(const uint8_t *page, size_t total)
 {
+    portal_server.sendHeader("Content-Encoding", "gzip");
     portal_server.setContentLength(total);
     portal_server.send(200, "text/html", ""); // headers only; body follows
 
     while (total > 0)
     {
         const size_t n = (total > PORTAL_PAGE_CHUNK) ? PORTAL_PAGE_CHUNK : total;
-        portal_server.sendContent_P(page, n);
+        portal_server.sendContent_P((PGM_P)page, n);
         page += n;
         total -= n;
 
@@ -3387,27 +3394,43 @@ static void _portal_send_page_P(PGM_P page, size_t total)
     }
 }
 
+// A reload answers 304 and sends no body, which is the cheapest possible page
+// load. Cache-Control: no-cache means "keep it, but revalidate every time"; the
+// ETag is what makes that revalidation a header exchange instead of a page body.
+// The generated header derives the tag from the minified content hash, so a page
+// edit invalidates the cache even if ECHOES_BUILD_ID was not bumped.
+static bool _portal_not_modified(const char *etag)
+{
+    if (portal_server.header("If-None-Match") != etag)
+        return false;
+    portal_server.send(304);
+    return true;
+}
+
 static void _portal_root()
 {
     power_saving_note_page();
 
-    // The page is served straight from .rodata: no String copy, and no template
-    // (see docs/webradio-memory-review.md §5.6). The chunking is about the loop,
-    // not the heap: see _portal_send_page_P().
-    // No-store: after a flash the browser must not keep an older page.
-    portal_server.sendHeader("Cache-Control", "no-store, must-revalidate");
-    portal_server.sendHeader("Pragma", "no-cache");
-    portal_server.sendHeader("Expires", "0");
-    _portal_send_page_P(PORTAL_HTML, strlen_P(PORTAL_HTML));
+    portal_server.sendHeader("Cache-Control", "no-cache");
+    portal_server.sendHeader("Vary", "Accept-Encoding");
+    portal_server.sendHeader("ETag", PORTAL_HTML_GZ_ETAG);
+    if (_portal_not_modified(PORTAL_HTML_GZ_ETAG))
+        return;
+
+    _portal_send_page_gz(PORTAL_HTML_GZ, sizeof(PORTAL_HTML_GZ));
 }
 
 static void _portal_control()
 {
     power_saving_note_page();
-    portal_server.sendHeader("Cache-Control", "no-store, must-revalidate");
-    portal_server.sendHeader("Pragma", "no-cache");
-    portal_server.sendHeader("Expires", "0");
-    _portal_send_page_P(CONTROL_HTML, strlen_P(CONTROL_HTML));
+
+    portal_server.sendHeader("Cache-Control", "no-cache");
+    portal_server.sendHeader("Vary", "Accept-Encoding");
+    portal_server.sendHeader("ETag", CONTROL_HTML_GZ_ETAG);
+    if (_portal_not_modified(CONTROL_HTML_GZ_ETAG))
+        return;
+
+    _portal_send_page_gz(CONTROL_HTML_GZ, sizeof(CONTROL_HTML_GZ));
 }
 
 static void _portal_status()
