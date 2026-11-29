@@ -39,6 +39,12 @@ dist/
 build/
 *.spec
 
+# The console pages are compiled into gzip arrays by tools/build_web.py, which
+# runs as a PlatformIO pre-build hook. The readable source is the pair of raw
+# string literals in src/services/wifi_portal.h, so the generated header is build
+# output: it is rewritten whenever a page changes and must never be edited.
+Firmware/echoes_of_termina/src/generated/
+
 # ── 3. Firmware (PlatformIO) ─────────────────────────────────────────────────
 # .pio/ holds the downloaded toolchain and every per-env build object.
 # compile_commands.json is machine-specific build metadata.
