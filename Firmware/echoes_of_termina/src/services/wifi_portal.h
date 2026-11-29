@@ -121,20 +121,26 @@ static volatile bool player_eof = false;
 // and the array is what the API reads and writes.
 #define RADIO_FAVORITE_COUNT 3
 #define RADIO_URL_MAX_LEN 512
-#define RADIO_PENDING_DELAY_MS 900     // let the 202 reply drain before connecting
-#define RADIO_START_TIMEOUT_MS 6000    // "connected but no audio" verdict
-#define RADIO_TLS_MIN_HEAP_KB 60       // mbedTLS handshake does not fit below this
-#define RADIO_HTTP_MIN_HEAP_KB 18      // decoder + stream buffer headroom
+#define RADIO_PENDING_DELAY_MS 900  // let the 202 reply drain before connecting
+#define RADIO_START_TIMEOUT_MS 6000 // "connected but no audio" verdict
+#define RADIO_TLS_MIN_HEAP_KB 60    // mbedTLS handshake does not fit below this
+#define RADIO_HTTP_MIN_HEAP_KB 18   // decoder + stream buffer headroom
+// The stream input ring. 16 x 1600 = 25,600 B allocated, 1,600 B reserved tail,
+// 24,000 B usable: ~1.5 s at 128 kbit/s and ~1.0 s at 192 kbit/s. The previous
+// 12 x 1600 (17.6 KB usable) was ~1.1 s at 128 kbit/s; the field log showed the
+// ring pinned full, so this extra 6.4 KB is burst/jitter margin, not a fix for a
+// starved producer.
+#define RADIO_STREAM_RING_BYTES (1600 * 16)
 // A stream that has produced audio must keep advancing its playhead. isRunning()
 // does not mean "audio is arriving": the library keeps m_f_running true while it
 // retries a socket that is already gone, so a lost stream looks identical to a
 // playing one and never reaches the timeout verdict below. Watch the playhead.
 // One 10 s window is long enough to ride out a TCP retransmit and short enough
 // that the mask does not sit silent for the rest of the evening.
-#define RADIO_STALL_MS 10000           // no playhead progress = the stream is dead
-#define RADIO_STALL_MAX_RETRIES 2      // automatic reopens before an error is reported
-#define RADIO_STALL_REOPEN_MS 2500     // let the player teardown settle, then reopen
-#define RADIO_STALL_RETRY_RESET_S 60   // this much continuous audio clears the retries
+#define RADIO_STALL_MS 10000         // no playhead progress = the stream is dead
+#define RADIO_STALL_MAX_RETRIES 2    // automatic reopens before an error is reported
+#define RADIO_STALL_REOPEN_MS 2500   // let the player teardown settle, then reopen
+#define RADIO_STALL_RETRY_RESET_S 60 // this much continuous audio clears the retries
 // Free heap at the first decoded second. Below this, lwIP cannot keep feeding a
 // 128 kbit/s stream's TCP window while the console polls. Bench data (builds
 // 26-28, gesture-map-v3.md §6.8) kept 18-24 KB while decoding; the field unit on
@@ -144,9 +150,9 @@ static volatile bool player_eof = false;
 #define RADIO_THIN_HEAP_KB 20
 // Measured on Echoes V1 with the 8x512 I2S DMA patch (docs/webradio-memory-review.md):
 //   new Audio()            ~30 KB   (16 KB DMA ring + object)
-//   connecttohost()        ~11 KB   (8 KB input buffer + TCP)
+//   connecttohost()        ~29 KB   (25.6 KB input ring + TCP)
 //   MP3 decoder buffers     22.7 KB (nine blocks, largest 8.7 KB)
-// so a stream needs ~64 KB from the pre-player point, not the ~120 KB the
+// so a stream needs ~82 KB from the pre-player point, not the ~120 KB the
 // 16x512 DMA version needed. These gates are that plus margin; they exist to
 // refuse early with numbers, not to encode a hard hardware limit.
 //
@@ -158,19 +164,19 @@ static volatile bool player_eof = false;
 //   10 KB short at the moment it mattered, not 14.
 // The gates below cannot create RAM; what changed is that the 14 KB case is now
 // reported as thin headroom and a stalled playhead is handled, not hung on.
-#define RADIO_START_MIN_HEAP_KB 75     // before new Audio(): player + stream buffers + decoder + margin
-#define RADIO_DECODE_MIN_HEAP_KB 45    // after new Audio(): stream buffers + decoder + margin
+#define RADIO_START_MIN_HEAP_KB 82  // before new Audio(): player + 25.6 KB ring + decoder + margin
+#define RADIO_DECODE_MIN_HEAP_KB 52 // after new Audio(): 25.6 KB ring + decoder + margin
 
-static bool radio_active = false;      // a stream is loaded (playing or paused)
+static bool radio_active = false; // a stream is loaded (playing or paused)
 static bool radio_paused = false;
-static bool radio_starting = false;    // a queued/connecting stream
-static String radio_url = "";          // last URL asked for (kept after a stop)
-static String radio_station = "";      // ICY station name, when the server sends one
-static String radio_title = "";        // ICY stream title / HTTP status line
-static String radio_error = "";        // last failure, shown by the console
+static bool radio_starting = false; // a queued/connecting stream
+static String radio_url = "";       // last URL asked for (kept after a stop)
+static String radio_station = "";   // ICY station name, when the server sends one
+static String radio_title = "";     // ICY stream title / HTTP status line
+static String radio_error = "";     // last failure, shown by the console
 static uint32_t radio_started_ms = 0;
 static uint32_t radio_open_heap_kb = 0; // free heap when the stream opened (for the OOM verdict)
-static bool radio_eof_seen = false;    // audio_eof_stream() fired
+static bool radio_eof_seen = false;     // audio_eof_stream() fired
 static bool radio_running_seen = false; // first decoded second logged (not just isRunning())
 
 // Playhead liveness. getAudioCurrentTime() is the only progress signal the
@@ -699,7 +705,16 @@ static void _log_player_state(const char *tag)
 // 8x512 configuration that is 16 KB (see lib/ESP32-audioI2S), so the install fits
 // alongside the portal: measured 92 -> 62 KB free with Wi-Fi up. The old
 // 16x512 build needed a WiFi teardown for the same call.
-static void _ensure_player()
+//
+// `for_stream` chooses the input ring. A web stream gets 16 x 1600 = 25.6 KB,
+// of which 1.6 KB is the library's reserved tail, so the usable ring is 24.0 KB:
+// ~1.5 s at 128 kbit/s and ~1.0 s at 192 kbit/s. The old 4.8 KB ring was a
+// 14 KB-heap compromise; with the BT reservation released (mode_manager.h) the
+// stream has ~91 KB left at the decoder without SD and ~63 KB with it. SD files
+// keep the 4.8 KB ring: a card read does not need network jitter margin, and the
+// show path needs the heap more. Must happen before the first connecttohost() —
+// the library refuses a resize after the audio path is initialised.
+static void _ensure_player(bool for_stream = false)
 {
     if (player != nullptr)
         return;
@@ -710,11 +725,7 @@ static void _ensure_player()
         LOG("%s\n", "[AUDIO] could not allocate the player");
         return;
     }
-    // The input ring defaults to 8 KB. Four MP3 frames plus the reserved tail is
-    // 6.4 KB, which is enough for a web stream and leaves ~1.6 KB more to the
-    // decoder. Must happen before the first connecttohost() — the library
-    // refuses a resize after the audio path is initialised.
-    player->setBufsize(1600 * 4, -1);
+    player->setBufsize(for_stream ? RADIO_STREAM_RING_BYTES : (1600 * 4), -1);
     player->setPinout(I2S_BCLK, I2S_LRC, I2S_DOUT);
     // Seeds player_volume_percent and player_volume from NVS, then hands the
     // derived step to the freshly built decoder.
@@ -927,8 +938,8 @@ static void _radio_open(const String &url)
 
     // Preflight the whole radio budget before touching the heap. With the
     // 8x512 DMA patch, new Audio() costs ~30 KB (16 KB of it the DMA ring),
-    // connecttohost() adds ~11 KB (8 KB input buffer + TCP) and the helix MP3
-    // decoder needs 22.7 KB in nine blocks (largest 8.7 KB) — ~64 KB from here.
+    // connecttohost() adds ~29 KB (25.6 KB input ring + TCP) and the helix MP3
+    // decoder needs 22.7 KB in nine blocks (largest 8.7 KB) — ~82 KB from here.
     // With the portal up a V1 sits at ~95 KB; the gate keeps margin and refuses
     // with numbers instead of spending the heap and reporting "not a playable
     // stream" six seconds later.
@@ -938,11 +949,11 @@ static void _radio_open(const String &url)
         radio_starting = false;
         _radio_set_error("only " + String(heap_kb) + " KB free — a stream needs ~" +
                          String((unsigned)RADIO_START_MIN_HEAP_KB) +
-                         " KB for the I2S DMA ring and the decoder; play from the card instead");
+                         " KB for the player, input ring and decoder; play from the card instead");
         return;
     }
 
-    _ensure_player();
+    _ensure_player(true);
     if (player == nullptr)
     {
         radio_starting = false;
@@ -1177,6 +1188,28 @@ static bool _radio_resume()
     return _radio_toggle_pause();
 }
 
+// Live input-ring figures for the console. The library default for a RAM-only
+// build is 5 x 1600 = 8 KB, but _ensure_player() raises streams to 16 x 1600 =
+// 25.6 KB (24.0 KB usable after the 1.6 KB reserved tail). The console must
+// report that ring, not the library default.
+//
+// Only call this while a stream is loaded: before InBuff::init() the pointers
+// are null, and freeSpace() would underflow to 0xFFFFFFFF.
+static void _json_radio_buffer(String &json)
+{
+    if (player == nullptr || !radio_active)
+    {
+        json += ",\"buf_filled\":0,\"buf_free\":0,\"buf_size\":0";
+        return;
+    }
+    const uint32_t filled = player->inBufferFilled();
+    const uint32_t free_bytes = player->inBufferFree();
+    json += ",\"buf_filled\":" + String(filled);
+    json += ",\"buf_free\":" + String(free_bytes);
+    // freeSpace() already subtracts the sentinel byte, so this is the usable ring.
+    json += ",\"buf_size\":" + String(filled + free_bytes + 1);
+}
+
 static void _json_radio(String &json)
 {
     json += ",\"radio\":{\"active\":";
@@ -1188,7 +1221,9 @@ static void _json_radio(String &json)
     json += ",\"url\":\"" + _json_escape(radio_url) + "\"";
     json += ",\"station\":\"" + _json_escape(radio_station) + "\"";
     json += ",\"title\":\"" + _json_escape(radio_title) + "\"";
-    json += ",\"error\":\"" + _json_escape(radio_error) + "\"}";
+    json += ",\"error\":\"" + _json_escape(radio_error) + "\"";
+    _json_radio_buffer(json);
+    json += "}";
 }
 
 static void _play_index(int idx)
@@ -2011,9 +2046,21 @@ function renderRadio(d){
     var line=d.station?d.station:'Streaming';
     if(d.title && d.title!==d.station) line+=' - '+d.title;
     if(d.paused) line+=' (paused)';
+    // Live ring figures from the decoder, not the library default: a stream gets
+    // 16 x 1600 B (24.0 KB usable), not the 8 KB RAM-only default.
+    var buf='';
+    if(d.buf_size){
+      // "0.0 KB free" reads like an exhausted buffer; below 1 KB say "full" and
+      // lead with what is buffered. A full ring is healthy: the net is ahead.
+      var freeTxt=(d.buf_free<1000)?'full':((d.buf_free/1000).toFixed(1)+' KB free');
+      buf='<br><span class="empty">Input ring: '+(d.buf_filled/1000).toFixed(1)+' / '+
+        (d.buf_size/1000).toFixed(1)+' KB buffered ('+freeTxt+')'+
+        (d.psram===false?' &middot; no PSRAM':'')+'</span>';
+    } else if(d.psram===false){
+      buf='<br><span class="empty">No PSRAM: the stream runs from internal RAM.</span>';
+    }
     st.innerHTML='<span class="ok">'+esc(line)+'</span><br><span class="empty">'+esc(d.url)+
-      (d.heap?' &middot; '+Math.round(d.heap/1024)+' KB heap':'')+'</span>'+
-      (d.psram===false?'<br><span class="empty">No PSRAM: the stream buffer is 8 KB, so playback may stutter.</span>':'');
+      (d.heap?' &middot; '+Math.round(d.heap/1024)+' KB heap':'')+'</span>'+buf;
   } else if(d.starting){
     st.innerHTML='<span class="empty">Connecting...</span>';
   } else if(d.error){
@@ -3768,6 +3815,7 @@ static void _portal_radio()
     json += ",\"error\":\"" + _json_escape(radio_error) + "\"";
     json += ",\"heap\":" + String(ESP.getFreeHeap());
     json += ",\"psram\":" + String(ESP.getPsramSize() > 0 ? "true" : "false");
+    _json_radio_buffer(json);
     json += ",\"favorites\":[";
     for (uint8_t i = 0; i < RADIO_FAVORITE_COUNT; i++)
     {
@@ -6274,14 +6322,19 @@ void run_audio_lightshow()
             // t = the decoder's own position in whole seconds; file = bytes read.
             // Both freeze if the decode/I2S pipeline stalls, whereas the lightshow
             // playhead keeps moving either way because it interpolates with millis().
-            LOG("[AUDIO] rate=%u ch=%u bits=%u running=%d t=%u s file=%u heap=%u KB\n",
-                          player->getSampleRate(),
-                          player->getChannels(),
-                          player->getBitsPerSample(),
-                          player->isRunning() ? 1 : 0,
-                          (unsigned)player->getAudioCurrentTime(),
-                          (unsigned)player->getFilePos(),
-                          (unsigned)(ESP.getFreeHeap() / 1024));
+            // buf is the input-ring fill/total: a stream should normally sit well
+            // below total, and a value pinned near total is the choppiness signal.
+            const uint32_t in_filled = player->inBufferFilled();
+            const uint32_t in_total = in_filled + player->inBufferFree() + 1;
+            LOG("[AUDIO] rate=%u ch=%u bits=%u running=%d t=%u s file=%u heap=%u KB buf=%u/%u\n",
+                player->getSampleRate(),
+                player->getChannels(),
+                player->getBitsPerSample(),
+                player->isRunning() ? 1 : 0,
+                (unsigned)player->getAudioCurrentTime(),
+                (unsigned)player->getFilePos(),
+                (unsigned)(ESP.getFreeHeap() / 1024),
+                (unsigned)in_filled, (unsigned)in_total);
         }
     }
     // After player->loop(): detects a stream that never produced audio, or one
