@@ -46,6 +46,7 @@ enum UiFeedbackMode : uint8_t
     UI_FB_IDLE = 0,
     UI_FB_FLASH,   // N blinks, framed in a colour that says what was confirmed
     UI_FB_PREVIEW, // a steady fill held for a duration (console's "Test light")
+    UI_FB_LAYOUT,  // one mirror pair at a time (console's "Test layout")
 };
 
 static UiFeedbackMode ui_fb_mode = UI_FB_IDLE;
@@ -53,6 +54,8 @@ static uint32_t ui_fb_until_ms = 0;
 static uint32_t ui_fb_last_frame_ms = 0;
 static uint8_t ui_fb_blinks = 0; // how many blinks to draw
 static uint32_t ui_fb_color = 0; // packed NEO_RGB, 24-bit: a uint16_t would truncate it
+static uint8_t ui_fb_layout_step = 0;
+static uint32_t ui_fb_layout_next_ms = 0;
 
 // True while the overlay is drawing. run_lightshow()/run_led_animation() yield on it.
 bool ui_feedback_active() { return ui_fb_mode != UI_FB_IDLE; }
@@ -93,6 +96,24 @@ void ui_preview(uint32_t color, uint32_t duration_ms)
     ui_fb_last_frame_ms = 0;
 }
 
+// Walk the 14 mirror pairs of the selected mask layout, one pair every 300 ms.
+// Non-blocking on purpose: the pump advances it, so the HTTP handler returns at
+// once and neither the decoder nor a show is held for the ~4 s the walk takes.
+// The caller is expected to check that a mask layout is actually active.
+#define UI_LAYOUT_TEST_STEP_MS 300
+#define UI_LAYOUT_TEST_TOTAL_MS (LED_LAYOUT_MASK_BANDS * UI_LAYOUT_TEST_STEP_MS + 100)
+
+void ui_layout_test_start()
+{
+    if (led_layout_table() == nullptr)
+        return;
+    ui_fb_mode = UI_FB_LAYOUT;
+    ui_fb_layout_step = 0;
+    ui_fb_layout_next_ms = millis();
+    ui_fb_until_ms = millis() + UI_LAYOUT_TEST_TOTAL_MS;
+    ui_fb_last_frame_ms = 0;
+}
+
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
@@ -107,6 +128,33 @@ static void _ui_fb_fill(uint32_t color)
 static void _ui_fb_clear()
 {
     _ui_fb_fill(0);
+}
+
+// One band pair per step, in band order 0..13. table[b] and table[27-b] are exactly
+// the two zones the FFT lights for that band, so a correct walk shows two physically
+// mirrored LEDs at a time and a wrong table shows it immediately.
+static void _ui_fb_draw_layout(uint32_t now)
+{
+    if ((int32_t)(now - ui_fb_layout_next_ms) < 0)
+        return;
+    ui_fb_layout_next_ms = now + UI_LAYOUT_TEST_STEP_MS;
+
+    const uint8_t *table = led_layout_table();
+    if (table == nullptr || ui_fb_layout_step >= LED_LAYOUT_MASK_BANDS)
+    {
+        _ui_fb_clear();
+        return;
+    }
+
+    uint16_t a = (uint16_t)(table[ui_fb_layout_step] - 1);
+    uint16_t b = (uint16_t)(table[27 - ui_fb_layout_step] - 1);
+    majora.clear();
+    if (a < majora_led_count)
+        majora.setPixelColor(a, majora.Color(255, 255, 255));
+    if (b < majora_led_count)
+        majora.setPixelColor(b, majora.Color(255, 255, 255));
+    majora.show();
+    ui_fb_layout_step++;
 }
 
 static void _ui_fb_draw_flash(uint32_t now)
@@ -136,6 +184,13 @@ void ui_feedback_pump()
         // Clear on the way out. Without this the last overlay frame would stay lit
         // whenever nothing else is rendering (LED_ANIM_NONE and no show playing).
         _ui_fb_clear();
+        return;
+    }
+
+    // The pair walk runs on its own 300 ms step, not the render frame period.
+    if (ui_fb_mode == UI_FB_LAYOUT)
+    {
+        _ui_fb_draw_layout(now);
         return;
     }
 

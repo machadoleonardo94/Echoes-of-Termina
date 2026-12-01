@@ -482,7 +482,8 @@ Controls:
 - play, pause, stop, next, prev;
 - seek (needs a new endpoint);
 - volume (persisted);
-- LED count, brightness (percent of the derived safety ceiling), animation mode;
+- LED count, brightness (percent of the derived safety ceiling), animation mode,
+  and the 28-LED mask layout (Strip / Mask A / Mask B — FFT only);
 - mode switch (Wi-Fi ↔ Bluetooth) — this reboots the board, so it is a
   deliberate action with a confirmation;
 - “return to console after playback” toggle (needs firmware support).

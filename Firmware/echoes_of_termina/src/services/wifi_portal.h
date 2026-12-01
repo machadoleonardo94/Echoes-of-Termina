@@ -26,10 +26,12 @@
 //*!    POST /api/next      → next track in current folder
 //*!    POST /api/prev      → previous track in current folder
 //*!    POST /api/volume    → body: v=<0-100>  (persisted to NVS, restored at boot)
-//*!    POST /api/leds      → body: count=<1-200>, anim=<0|1|2> and/or
-//*!                          bright=<0-100>  (all persisted; count/anim applied
-//*!                          live, brightness applied live even mid-show)
+//*!    POST /api/leds      → body: count=<1-200>, anim=<0|1|2>,
+//*!                          layout=<0|1|2> and/or bright=<0-100>
+//*!                          (all persisted; count/anim/layout applied live,
+//*!                          brightness applied live even mid-show)
 //*!    POST /api/leds/test → light the strip at the saved brightness for 1.5 s
+//*!    POST /api/leds/layout-test → walk the 14 mirror pairs of Mask A/B
 //*!    POST /api/delete    → body: path=<file under /Echoes/>
 //*!    POST /api/rmdir     → body: path=<empty dir under /Echoes/>
 //*!    POST /api/mkdir     → body: path=<new dir under /Echoes/>
@@ -1572,6 +1574,20 @@ details[open] summary{margin-bottom:10px}
   <div class="note">A song's own .echoes lightshow always takes priority. Brightness is
     the strip's own level &mdash; it is independent of Volume. Pressing Play drops Wi-Fi,
     so set both before you start a song.</div>
+
+  <label style="margin-top:10px">Mask layout (generated animations, 28-LED mask only)</label>
+  <select id="layout">
+    <option value="1">Mask A &mdash; eyes mid</option>
+    <option value="2">Mask B &mdash; eyes bass</option>
+    <option value="0" selected>Strip (no remap)</option>
+  </select>
+  <div class="note">The generated animations are remapped: FFT by frequency, envelope
+    bottom-to-top. A song's own .echoes lightshow always uses its authored addresses.
+    Mask layouts need the 28-LED mask.</div>
+  <div class="ctl" style="margin-top:8px">
+    <button class="btn" id="led-layout-test" disabled>Test layout</button>
+    <span class="note" style="margin:0;align-self:center">Walks the FFT band pairs in order.</span>
+  </div>
 </div>
 
 <div class="card">
@@ -1988,6 +2004,15 @@ function refreshStatus(){
       document.getElementById('led-cap').innerHTML=capNote;
     }
     if(d.anim!==undefined) document.getElementById('anim').value=d.anim;
+
+    // Mask layout is a preference; it is only visible in the FFT and only meaningful
+    // on the 28-LED mask. The select stays usable (a 28-LED strip is a funny edge
+    // case), but the pair walk is pointless unless a mask table is selected.
+    var layout=(d.layout===undefined?0:Number(d.layout));
+    var lsel=document.getElementById('layout');
+    if(lsel && d.layout!==undefined) lsel.value=layout;
+    var lt=document.getElementById('led-layout-test');
+    if(lt) lt.disabled=!(d.leds===28 && layout!==0);
   }).catch(function(){
     if(!stopPolling){
       document.getElementById('linkstate').textContent=
@@ -2175,6 +2200,18 @@ document.getElementById('led-test').addEventListener('click',function(){
 
 document.getElementById('anim').addEventListener('change',function(){
   post('/api/leds','anim='+this.value).then(function(r){
+    if(!r.ok) r.text().then(function(t){alert('Error: '+t);});
+  });
+});
+
+document.getElementById('layout').addEventListener('change',function(){
+  post('/api/leds','layout='+this.value).then(function(r){
+    if(r.ok) refreshStatus(); else r.text().then(function(t){alert('Error: '+t);});
+  });
+});
+
+document.getElementById('led-layout-test').addEventListener('click',function(){
+  post('/api/leds/layout-test','').then(function(r){
     if(!r.ok) r.text().then(function(t){alert('Error: '+t);});
   });
 });
@@ -3706,6 +3743,8 @@ static void _portal_status()
                   // current at `eff`, so the UI can show what brightness costs.
                   ",\"leds\":" + String((unsigned)majora_led_count) +
                   ",\"anim\":" + String((unsigned)led_anim_mode_get()) +
+                  // 0=strip/no remap, 1=Mask A, 2=Mask B. Only the FFT reads it.
+                  ",\"layout\":" + String((unsigned)led_layout_get()) +
                   ",\"bright\":" + String((unsigned)led_brightness_percent()) +
                   ",\"cap\":" + String((unsigned)led_brightness_ceiling()) +
                   ",\"eff\":" + String((unsigned)led_effective_brightness()) +
@@ -4419,13 +4458,15 @@ static void _portal_volume()
     portal_server.send(200, "text/plain", "OK");
 }
 
-// POST /api/leds — body: count=<1-200> and/or anim=<0|1|2>
+// POST /api/leds — body: count=<1-200>, anim=<0|1|2>, layout=<0|1|2> and/or
+// bright=<0-100>
 //
-// Both values are validated, persisted to NVS and applied immediately (the strip is
-// resized and the ceiling recomputed on the spot). The one caveat worth knowing:
-// pressing Play tears Wi-Fi down so the decoder can claim the RAM
-// (see _play_standalone), so the portal is unreachable while a song is playing.
-// A change made here therefore takes effect from the NEXT Play.
+// All values are validated, persisted to NVS and applied immediately (the strip is
+// resized and the ceiling recomputed on the spot; the layout only changes which
+// physical zone the FFT paints). The one caveat worth knowing: pressing Play tears
+// Wi-Fi down so the decoder can claim the RAM (see _play_standalone), so the portal
+// is unreachable while a song is playing. A change made here therefore takes effect
+// from the NEXT Play.
 static void _portal_leds()
 {
     power_saving_note_http();
@@ -4460,6 +4501,21 @@ static void _portal_leds()
         changed = true;
     }
 
+    if (portal_server.hasArg("layout"))
+    {
+        int l = portal_server.arg("layout").toInt();
+        if (l < 0 || l > (int)LED_LAYOUT_MASK_B)
+        {
+            portal_server.send(400, "text/plain", "layout must be 0..2");
+            return;
+        }
+        // Safe mid-show and safe on a non-28 strip: the setter only records the
+        // preference. The FFT asks for the table each frame and gets nullptr unless
+        // the strip is 28 LEDs, so a 28-LED strip is the only "funny" case.
+        set_led_layout((uint8_t)l);
+        changed = true;
+    }
+
     if (portal_server.hasArg("bright"))
     {
         int b = portal_server.arg("bright").toInt();
@@ -4476,12 +4532,12 @@ static void _portal_leds()
 
     if (!changed)
     {
-        portal_server.send(400, "text/plain", "Missing count, anim or bright");
+        portal_server.send(400, "text/plain", "Missing count, anim, layout or bright");
         return;
     }
 
-    LOG("[PORTAL] LEDs: count=%u anim=%s bright=%u%% (eff %u/255, ceiling %u/255, ~%u mA)\n",
-        (unsigned)majora_led_count, led_anim_mode_name(),
+    LOG("[PORTAL] LEDs: count=%u anim=%s layout=%s bright=%u%% (eff %u/255, ceiling %u/255, ~%u mA)\n",
+        (unsigned)majora_led_count, led_anim_mode_name(), led_layout_name(),
         (unsigned)led_brightness_percent(),
         (unsigned)led_effective_brightness(),
         (unsigned)led_brightness_ceiling(),
@@ -4503,6 +4559,25 @@ static void _portal_leds_test()
         (unsigned)led_brightness_percent(),
         (unsigned)led_effective_brightness(),
         (unsigned)led_worst_case_ma());
+    portal_server.send(200, "text/plain", "OK");
+}
+
+// POST /api/leds/layout-test — walk the 14 mirror pairs of the selected mask.
+//
+// A request, not a setting. It returns immediately; the pair walk runs in the
+// ui_feedback overlay at 300 ms per pair, so the HTTP handler is not blocked for
+// four seconds and the show/animation renderers stand down while it runs.
+static void _portal_led_layout_test()
+{
+    power_saving_note_http();
+    if (led_layout_table() == nullptr)
+    {
+        portal_server.send(400, "text/plain",
+                           "select Mask A or Mask B on a 28-LED mask first");
+        return;
+    }
+    ui_layout_test_start();
+    LOG("[PORTAL] LED layout test: %s\n", led_layout_name());
     portal_server.send(200, "text/plain", "OK");
 }
 
@@ -6464,6 +6539,7 @@ void start_wifi_portal()
         portal_server.on("/api/volume", HTTP_POST, _portal_volume);
         portal_server.on("/api/leds", HTTP_POST, _portal_leds);
         portal_server.on("/api/leds/test", HTTP_POST, _portal_leds_test);
+        portal_server.on("/api/leds/layout-test", HTTP_POST, _portal_led_layout_test);
         // Network card (docs/gesture-map-v3.md §6.6). The scan is a POST because it holds
         // the loop for a second or two and must never be triggered by a page load.
         portal_server.on("/api/net", HTTP_GET, _portal_net);
