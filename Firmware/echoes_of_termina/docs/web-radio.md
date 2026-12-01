@@ -20,7 +20,7 @@ The two URLs supplied for testing are web pages, not streams; neither can play.
 | Can the console take a custom URL? | Yes: `POST /api/radio/play` with `url=` |
 | Play/pause from the console? | Yes: `/api/radio/pause` toggles; Wi-Fi stays up |
 | Store favorites? | Yes: three slots in NVS (`radio/fav0..2`), editable from the page |
-| Which boards? | **Echoes V2** (PSRAM, 300 KB ring) is the robust target. V1/N16/N4 start a plain-HTTP stream above 82 KB free; their internal ring is now 24.0 KB (4.8 → 17.6 → 24.0 KB), so they tolerate ~1.5 s at 128 kbit/s but still have less margin than PSRAM |
+| Which boards? | **Echoes V2** (PSRAM, 300 KB ring) is the robust target. V1/N4 start a plain-HTTP stream above 82 KB free; their internal ring is now 24.0 KB (4.8 → 17.6 → 24.0 KB), so they tolerate ~1.5 s at 128 kbit/s but still have less margin than PSRAM |
 | HTTPS streams? | Only with ≥60 KB free after the player exists; in practice PSRAM-only |
 | `https://lofi.radio/` | **Not a stream** — a 140 KB web page with a JS jukebox of individual MP3s |
 | `https://studio.lofigirl.com/projects/medieval-lofi` | **Not a stream** — a web app page (YouTube-backed), 429 to non-browser clients |

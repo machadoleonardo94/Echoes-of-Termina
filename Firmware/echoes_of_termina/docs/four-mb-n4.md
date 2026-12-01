@@ -2,8 +2,8 @@
 
 Status: **development-only target.** The N4 profile exists to debug the single
 N4 bench device and exercise test functions; it is not a production SKU.
-Production boards are the N8R2 (8 MB) and N16 (16 MB) modules, which keep the
-dual-slot OTA path. This build is updated over UART only.
+The production module is the 8 MB N8R2 part, which keeps the dual-slot OTA
+path. This build is updated over UART only.
 
 The low-budget Echoes V1 replaces the 8 MB module with an **N4** part — 4 MB of
 flash, no PSRAM. This note records why the current firmware does not fit a 4 MB
@@ -69,8 +69,8 @@ Two things follow:
 **Decision: one app partition, no OTA.** This is the trade-off the earlier note
 pointed at. It is acceptable because the N4 board is a development/debug unit:
 every firmware change there is a bench UART flash, and no production unit
-depends on a Wi-Fi update path. The N8R2/N16 production boards are unchanged
-and keep `ArduinoOTA`, `/api/stage-firmware` and the staged/armed
+depends on a Wi-Fi update path. The N8R2 production board is unchanged
+and keeps `ArduinoOTA`, `/api/stage-firmware` and the staged/armed
 `/firmware.bin` path.
 
 Build 20's console makes the split visible: `/api/info` reports `"ota": false`
@@ -296,7 +296,8 @@ In rising order of cost:
    later feature has to pay for itself again.
 4. **Use an N8 module** — same PCB, 8 MB, existing dual-slot OTA. This is the
    clean product fix if N4 units must be updated in the field.
-5. **Move to N16** (`[env:esp32-N16]` exists) and keep the 16 MB dual-slot table.
+5. **Move to N16** (add an `esp32-N16` environment; `boards/esp32-n16.json`
+   exists) and keep the 16 MB dual-slot table.
 
 **Recommendation:** keep N4 on UART while it is a development/bench board. If a
 field unit must update without a cable, change the module to N8/N16; only fund

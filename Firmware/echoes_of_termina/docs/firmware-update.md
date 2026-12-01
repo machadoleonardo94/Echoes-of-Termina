@@ -1,8 +1,8 @@
-# Firmware updates for Echoes V1 (N8R2) — scaffold
+# Firmware updates for Echoes V1 (8 MB) — scaffold
 
 **Status:** implemented scaffold, build 20 · 2026-11-26  
-**Scope:** Echoes V1 with the **N8R2** module (8 MB flash, dual-slot OTA) and the
-other OTA-capable boards (V2, N16). The N4 development board stays
+**Scope:** Echoes V1 with the **N8** module (8 MB flash, dual-slot OTA) and the
+other OTA-capable board (V2). The N4 development board stays
 on UART.  
 **Question:** how does a user who has a configured Echoes install a compiled
 `.bin` without a cable, and how do we publish that `.bin`?
@@ -25,7 +25,7 @@ device has no authentication yet.
 | When flash is written | On the next boot, before Wi-Fi/I2S/decoder | The risky write runs with maximum free RAM and no radio |
 | Apply gate | `/firmware.apply`, written only by “Install update” | Staging a file must not change firmware on an accidental reboot |
 | Image checks | board ID, byte count, SHA-256, app-image header | A wrong/truncated/merged image is refused before `Update.begin()` |
-| UART | Development and recovery only | N8R2/N16 are production; N4 is dev-only |
+| UART | Development and recovery only | the 8 MB builds are production; N4 is dev-only |
 | N4 (4 MB) | UART only; console says so | One app slot, no inactive partition |
 
 The product sentence:
@@ -185,7 +185,7 @@ UART is fine on a bench: BOOT/EN, a CH340/FTDI adapter and `esptool`. It is not
 a user experience for a mask in a living room. On Echoes V1 the USB-C port is
 charging only; the UART is on `PORT1`, and the bench adapter's DTR/RTS are not
 wired to EN/GPIO0. UART remains the recovery path and the N4 development path,
-not the release path for N8R2/N16.
+not the release path for the OTA-capable builds.
 
 ---
 
@@ -193,22 +193,24 @@ not the release path for N8R2/N16.
 
 `/api/info` and `/api/firmware` report the same identity fields, built from build
 flags, not from pinout guesswork. A shared pinout is not a shared flash layout:
-`echoes-v1-n8r2`, `echoes-v1-n4` and `echoes-v1-n16` are the same PCB with
-different modules.
+`echoes-v1-n8`, `echoes-v1-n4` and a 16 MB `echoes-v1-n16` build are the same PCB
+with different modules.
 
 | Env | `board` | Name | Flash | PSRAM | OTA | Layout |
 |---|---|---|---|---|---|---|
-| `echoes-v1` | `echoes-v1-n8r2` | Echoes V1 (N8R2) | 8 MB | no (pins reserved for I2S) | yes | `8mb-dual` |
+| `echoes-v1` | `echoes-v1-n8` | Echoes V1 (N8) | 8 MB | no (I2S owns GPIO16/17) | yes | `8mb-dual` |
 | `echoes-v1-n4` | `echoes-v1-n4` | Echoes V1 (N4) | 4 MB | no | **no** | `4mb-single` |
-| `esp32-N16` | `echoes-v1-n16` | Echoes V1 (N16) | 16 MB | no | yes | `16mb-dual` |
 | `echoes-v2` | `echoes-v2` | Echoes V2 (N8R2) | 8 MB | yes | yes | `8mb-dual` |
+
+There is no N16 environment today: `boards/esp32-n16.json` is kept for a module that
+was never assembled, so nothing builds or releases it.
 
 The flags live in [`platformio.ini`](../platformio.ini):
 
 ```ini
--DECHOES_FW_VERSION=\"0.9.0-pre\"
--DECHOES_BUILD_ID=20
--DECHOES_BOARD_ID=\"echoes-v1-n8r2\"
+-DECHOES_FW_VERSION=\"0.9.1-pre\"
+-DECHOES_BUILD_ID=52
+-DECHOES_BOARD_ID=\"echoes-v1-n8\"
 -DECHOES_FLASH_MB=8
 -DECHOES_HAS_PSRAM=0
 -DECHOES_PARTITION_LAYOUT=\"8mb-dual\"
@@ -369,7 +371,6 @@ flags, maps each env to `.pio/build/<env>/firmware.bin`, and copies it into
 ```text
 releases/Echoes_V1_N8_B20.bin
 releases/Echoes_V1_N4_B20.bin
-releases/Echoes_V1_N16_B20.bin
 releases/Echoes_V2_N8R2_B20.bin
 releases/latest.json
 releases/SHA256SUMS.txt
@@ -426,7 +427,7 @@ A full release builds every release target first (the N4 is included so the
 catalog is complete, but it is UART-only):
 
 ```powershell
-pio run -e echoes-v1 -e echoes-v1-n4 -e echoes-v2 -e esp32-N16
+pio run -e echoes-v1 -e echoes-v1-n4 -e echoes-v2
 python tools/make_firmware_manifest.py --notes "…"
 ```
 
@@ -531,8 +532,8 @@ button without a tested image would be worse than an honest recovery note.
   transport, not the publisher. A signed manifest is the eventual answer.
 - **No delta updates.** Every install uploads the full ~2.2 MB app image.
 - **Compiled, not yet hardware-tested.** All release envs compile, but only
-  the N8R2 flow is the target of the next bench pass; V2/N16 have the
-  same code and need the same checks before they are release-ready.
+  the N8R2 flow is the target of the next bench pass; V2 has the
+  same code and needs the same checks before it is release-ready.
 
 ---
 
@@ -546,7 +547,8 @@ the console disables **Provide .bin** and **Install update** with an explanation
 `501`. The board is flashed over UART; see
 [`four-mb-n4.md`](four-mb-n4.md).
 
-This is deliberate: N4 is a development/debug SKU. Production is N8R2/N16.
+This is deliberate: N4 is a development/debug SKU. Production is the 8 MB module
+(N8 on V1, N8R2 on the V2 target).
 
 If an N4 ever has to update without UART, the only realistic route is a
 recovery/updater partition (a small `ota_0` updater that writes the `factory`
@@ -564,7 +566,7 @@ Done in this scaffold:
   slot), RAM 76,692 B (23.4 %), IRAM 5,128 B free.
 - `pio run -e echoes-v1-n4` succeeds: flash 2,234,505 B (55.0 % of the 3.875 MB
   slot), RAM 74,692 B (22.8 %), IRAM 5,128 B free.
-- `pio run -e echoes-v2 -e esp32-N16` also succeeds. The N8R2 board profile
+- `pio run -e echoes-v2` also succeeds. The N8R2 board profile
   keeps its existing 340 B IRAM headroom (the guard warns;
   the update code itself did not move the number).
 - `tools/collect_firmware.py` produced the flat `…_B20.bin` files with the

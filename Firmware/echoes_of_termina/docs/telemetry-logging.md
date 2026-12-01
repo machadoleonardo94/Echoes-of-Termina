@@ -507,6 +507,9 @@ Build 19 (2026-11-26), `pio run` for all four environments:
 | echoes-v1-n4 | 2,213,553 B | 5,128 B |
 | esp32-N16 | 2,224,497 B | 5,128 B |
 
+The `esp32-N16` row is the build-19 record: that environment has since been
+removed, because the module was never assembled.
+
 **Exit:** a 7-day soak should leave one file per day, no lost boots, no audio
 glitches; the console total stays within a line or two of the real folder size;
 pulling the card mid-run costs one warning and a 60 s pause, not a crash; and

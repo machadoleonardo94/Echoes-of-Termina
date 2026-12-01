@@ -233,15 +233,14 @@ Consequences:
   `CONFIG_SPIRAM_*` is still an **untested** experiment, not a promise the console
   can make.
 
-### 2.5 The image matrix: three production, one development
+### 2.5 The image matrix: two production, one development
 
-The release matrix contains three production app images:
+The release matrix contains two production app images (V2 once its PCB is respun):
 
 | Environment | Board | Flash | PSRAM | OTA | Image |
 |---|---|---|---|---|---|
 | `echoes-v1` | Echoes V1 N8 | 8 MB | off | yes | 2,178,752 B |
 | `echoes-v2` | Echoes V2 (N8R2) | 8 MB | on | yes | 2,178,896 B |
-| `esp32-N16` | Echoes V1 N16 | 16 MB | off | yes | 2,154,832 B |
 
 The N4 target is a **development-only** board used to debug the single N4 unit
 and test functions. It is not a production SKU and is updated over UART only:
@@ -689,7 +688,7 @@ so the page stays reachable while a stream plays. It is a separate queue from
 
 Feasibility hinges on the stream buffer, not the UI: ESP32-audioI2S allocates
 300 KB in PSRAM (Echoes V2) but only 8 KB in internal RAM by default; the
-firmware raises that to 24 KB on V1/N16/N4, where the radio, portal and decoder
+firmware raises that to 24 KB on V1/N4, where the radio, portal and decoder
 must share the remaining heap. The firmware therefore gates on free heap and on
 `https://` (mbedTLS needs ~40 KB) and reports the headroom in `/api/radio`. On
 the PSRAM-less boards this is expected to stutter or fail; the console says so
@@ -733,8 +732,8 @@ Full findings, API and bench plan: [`web-radio.md`](web-radio.md).
 Implementation notes:
 
 - `board` should be a build flag, not inferred from `PINOUT_NAME` alone:
-  `-DECHOES_BOARD_ID=\"echoes-v1-n4\"` per environment. `esp32-N16` shares the
-  V1 pinout but not the flash size; the ID must distinguish it.
+  `-DECHOES_BOARD_ID=\"echoes-v1-n4\"` per environment. A shared pinout is not a
+  shared flash layout, so the ID has to tell `echoes-v1-n8` from `echoes-v1-n4`.
 - `fw` and `build` come from the same constants the manifest generator reads.
   `FIRMWARE_BUILD` already exists (currently 9); add a version string.
 - `ota` is `ECHOES_OTA`; `partition` is a short layout name, not a filename.
@@ -873,11 +872,10 @@ widens the CSRF surface.
 | `echoes-v1` | `esp32-n8` | Echoes V1 (N8) | 8 MB | no | yes | production |
 | `echoes-v1-n4` | `esp32-n4` | Echoes V1 (N4) | 4 MB | no | **no** | **dev only** |
 | `echoes-v2` | `esp32-n8r2` | Echoes V2 (N8R2) | 8 MB | yes | yes | production when built |
-| `esp32-N16` | `esp32-n16` | Echoes V1 (N16) | 16 MB | no | yes | production |
 
 The board ID should be a build flag in `platformio.ini`, not derived at runtime
-from the pinout: `echoes-v1`, `echoes-v1-n4` and `esp32-N16` share a pinout but
-not a flash layout.
+from the pinout: `echoes-v1` (N8) and `echoes-v1-n4` share a pinout but not a
+flash layout.
 
 ### 7.2 `firmware/latest.json`
 
@@ -973,7 +971,7 @@ needed. A `built` timestamp and a free-text `source` complete the record.
 ### 7.4 Release checklist
 
 1. Bump `ECHOES_FW_VERSION` / `ECHOES_BUILD_ID` once, for all envs.
-2. `pio run -e echoes-v1 -e echoes-v1-n4 -e echoes-v2 -e esp32-N16`
+2. `pio run -e echoes-v1 -e echoes-v1-n4 -e echoes-v2`
    (diagnostic envs excluded).
 3. Generate `firmware/<version>/<board>/firmware.bin` and the N4 merged image.
 4. Generate `manifest.json` + `SHA256SUMS.txt`.
@@ -1015,15 +1013,15 @@ log shows the progress. That is the path to keep.
 |---|---|---|
 | **A. UART / Web Serial** | A USB-serial adapter, BOOT/EN ritual on some adapters, a companion | **Chosen**; N4 is dev-only and this is the only path that works |
 | **B. Recovery partition** | Repartition (factory ~2.5 MB + small updater ~1.2 MB), a second app to build/maintain, bootloader/otadata switching, bench testing | **Not planned**; no production unit needs it |
-| **C. Shrink to dual-slot** | Cut 121–154 KB from the image, then live with ~0 headroom | Not needed; production uses N8R2/N16 |
-| **D. Use an N8 module** | ~1–2 USD BOM change, same PCB | Production already uses N8R2/N16 |
+| **C. Shrink to dual-slot** | Cut 121–154 KB from the image, then live with ~0 headroom | Not needed; production uses the N8R2 module |
+| **D. Use an N8 module** | ~1–2 USD BOM change, same PCB | Production already uses the N8 module |
 | **E. Keep 4 MB as a bench-only board** | No OTA, documented | **This is the decision** |
 
 ### 8.3 Recovery-partition sketch (not planned)
 
 This is the only architecture that could apply a Wi-Fi-uploaded image on a
 4 MB board without a cable. It is **not planned**: the N4 is a development
-board, and production units are N8R2/N16 with dual-slot OTA. The sketch is kept
+board, and production units are the N8R2 module with dual-slot OTA. The sketch is kept
 only as a reference if that decision changes.
 
 Partition table (one possible split):
@@ -1225,7 +1223,6 @@ Test on a real phone at 360 px, not only desktop DevTools.
 | Echoes V1 N8 | 8 MB | yes | stage + apply, wrong image, interrupted, NVS preserved |
 | Echoes V1 N4 | 4 MB | no | identity, 501, UART flash, merged image, boot log |
 | Echoes V2 | 8 MB + PSRAM | yes | build-only; pinout/buttons; playback + Wi-Fi experiment, stage, LEDs |
-| ESP32 N16 | 16 MB | yes | partition table, stage |
 
 ### 11.4 Failure injection
 
@@ -1256,7 +1253,7 @@ Test on a real phone at 360 px, not only desktop DevTools.
 2. **Must it control playback live?** If yes, the PSRAM/Wi-Fi coexistence
    experiment on V2 is the critical path, and the N4/V1 cannot do it.
 3. **Is N4 a shipping SKU or a one-off?** Answered: a one-off development
-   board. UART-only is final; production is N8R2/N16.
+   board. UART-only is final; production is the 8 MB module.
 4. **Is a device PIN/token acceptable?** If not, the console cannot safely
    expose firmware upload on a LAN.
 5. **Where does the UI live?** Embedded in firmware (simple, coupled) or on SD

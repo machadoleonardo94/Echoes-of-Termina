@@ -1179,8 +1179,8 @@ async function exportFolder() {
 
 const FW_LABELS = {
   'echoes-v1': 'Echoes V1 · bench',
-  'marajoara-v3': 'Marajoara V3 · mask',
-  'esp32-N16': 'Echoes V1 · 16 MB',
+  'echoes-v1-n4': 'Echoes V1 · 4 MB dev',
+  'echoes-v2': 'Echoes V2 · target',
 };
 
 // TODO(firmware, planned — not implemented in this prototype):

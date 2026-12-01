@@ -202,7 +202,7 @@ not the number that decides; `dma_largest` is.
 ### 5.4 https cannot fit, by design
 
 `WiFiClientSecure` + mbedTLS handshake costs 30–40 KB. At 59 KB before the
-decoder, the 60 KB gate is right — but it means no https on V1/V2/N16/N4, and
+decoder, the 60 KB gate is right — but it means no https on V1/V2/N4, and
 that is a product decision, not a bug.
 
 ### 5.5 The LED and show path
