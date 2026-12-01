@@ -74,7 +74,7 @@ build-10 figures were 16×512 and are kept in the memory review):
 |---|---|
 | Wi-Fi + portal, no player | ~95 KB |
 | `new Audio()` (8×512 DMA + object) | −33 KB → ~62 KB |
-| `connecttohost()` (4.8 KB InBuff + TCP) | −11 KB → ~51 KB |
+| `connecttohost()` (4.8 KB InBuff + TCP, builds 13–17) | −11 KB → ~51 KB |
 | MP3 decoder (nine blocks, 22.7 KB) | → ~28 KB |
 | Any TLS handshake (mbedTLS) | −30–40 KB (does not fit) |
 
@@ -86,8 +86,8 @@ build-10 figures were 16×512 and are kept in the memory review):
 > at **91 KB free**; using the documented ~28 KB SD mount cost, a card-present
 > unit should sit near 63 KB. The input ring is now 24.0 KB usable (19.2 KB more
 > than the 4.8 KB baseline), so expect roughly 6.4 KB less free at the decoder
-> than the 17.6 KB step. The console pages are served as generated gzip (~8.5 KB
-> `/`, ~14.2 KB `/control`) with content-hash ETags, so a page reload is a header
+> than the 17.6 KB step. The console pages are served as generated gzip (~10 KB
+> `/`, ~14 KB `/control`) with content-hash ETags, so a page reload is a header
 > exchange instead of ~90 KB of HTML.
 
 The **web-stream** input ring is **24,000 B usable** on the PSRAM-less boards

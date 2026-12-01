@@ -577,7 +577,7 @@ Three conclusions that shape phase 3 and 4:
    `_find_lightshow_for()` whether a show exists. Whether 85 is the right figure
    is still open — it passed here, but with only ~12 KB left afterwards.
 3. **10-20 KB is this firmware's normal steady state, not a fault.** The radio
-   passes its 45 KB gate at 47 KB and then settles at 18-24 KB while decoding,
+   passed its then-45 KB gate at 47 KB and then settled at 18-24 KB while decoding,
    for minutes, without trouble. The show's 12 KB is the low end of that band.
    The gates are pre-flight checks, not reserves — so do not read a low steady
    number as a bug, and do not add a "minimum free" check behind the decoder that

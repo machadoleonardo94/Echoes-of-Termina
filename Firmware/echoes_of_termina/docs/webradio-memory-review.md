@@ -377,7 +377,10 @@ holds.
 default. At 84 kbit/s that is ~0.46 s of stream buffer on top of 93 ms of DMA;
 fine on a LAN, and the first thing to raise if dropouts appear. **2026-11-29:
 raised to `1600 * 12` (19,200 B allocated, 17,600 B usable, ~1.1 s at 128
-kbit/s) after the BT release; the 4.8 KB figure is the build-17 measurement.**
+kbit/s) after the BT release, then to `1600 * 16` for web streams (25,600 B
+allocated, 24,000 B usable, ~1.5 s at 128 kbit/s) once that room was measured;
+the 4.8 KB figure is the build-17 measurement.** SD playback keeps `1600 * 4`:
+a card read needs no network jitter margin and the show path needs the heap more.
 
 ### 5.10 Standalone playback no longer needs the Wi-Fi teardown (build 18)
 
@@ -450,9 +453,9 @@ strips full-line JS comments and indentation and gzips both pages into
 `src/generated/web_pages.h`. The firmware serves the gzip bytes with an explicit
 length and content-hash ETag (`Cache-Control: no-cache`, `304` on revalidation).
 The raw literals remain the readable source and are discarded by the linker;
-`echoes-v1` flash dropped by ~67 KB while the transfer size fell from ~90 KB to
-~22.7 KB. This is a flash and loop-time win, not a heap win — the old `send_P`
-path was already zero-copy.
+`echoes-v1` flash dropped by ~67 KB while the transfer size fell from ~90 KB per
+page to about 9.7 KB (`/`) and 14.1 KB (`/control`). This is a flash and
+loop-time win, not a heap win — the old `send_P` path was already zero-copy.
 
 ---
 
