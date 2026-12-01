@@ -3743,7 +3743,9 @@ static void _portal_status()
                   // current at `eff`, so the UI can show what brightness costs.
                   ",\"leds\":" + String((unsigned)majora_led_count) +
                   ",\"anim\":" + String((unsigned)led_anim_mode_get()) +
-                  // 0=strip/no remap, 1=Mask A, 2=Mask B. Only the FFT reads it.
+                  // 0=strip/no remap, 1=Mask A, 2=Mask B. The FFT reads the band
+                  // table; the envelope reads the shared height order. See
+                  // docs/led-mask-layout.md.
                   ",\"layout\":" + String((unsigned)led_layout_get()) +
                   ",\"bright\":" + String((unsigned)led_brightness_percent()) +
                   ",\"cap\":" + String((unsigned)led_brightness_ceiling()) +

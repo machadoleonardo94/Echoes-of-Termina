@@ -147,17 +147,21 @@ The API is small and form-encoded:
 
 | Route | Purpose |
 |---|---|
-| `GET /api/status`, `GET /api/files` | state, directory listing |
+| `GET /api/status`, `GET /api/files`, `/api/info`, `/api/firmware` | state, directory listing, identity, staged image |
 | `POST /api/play`, `/api/play-last`, `/api/stop`, `/api/pause`, `/api/next`, `/api/prev` | transport (the deck's idle Play replays the remembered source) |
-| `POST /api/volume`, `/api/leds` | volume, strip length, animation |
+| `POST /api/volume`, `/api/leds`, `/api/leds/test`, `/api/leds/layout-test` | volume; strip count, brightness, animation and mask layout; the two test overlays |
+| `GET /api/net`, `POST /api/net/slot`, `/forget`, `/connect`, `/ap`, `/scan` | network card: saved networks, scan, hotspot |
+| `POST /api/mode`, `/api/power/off`, `/api/reboot` | mode switch (restarts), power off, reboot |
 | `POST /api/upload`, `/api/download`, `/api/delete`, `/api/rmdir`, `/api/mkdir`, `/api/rename` | file management |
 | `POST /api/stage-firmware`, `/api/firmware/apply` | SD firmware update |
 | `GET /api/radio` | stream state and three favorite URLs |
 | `POST /api/radio/play`, `/pause`, `/stop`, `/favorite` | web radio (experimental; keeps Wi-Fi up — see [`web-radio.md`](web-radio.md)) |
+| `POST /api/cue`, `GET/POST /api/sounds`, `POST /api/sdbench`, `GET/POST /api/stress` | bench tools: one cue, voice packs, SD throughput, power ramps |
 
-It has no `/api/info`, no board or firmware version in `/api/status`, no auth,
-no CORS, and no request log. A hosted console therefore cannot identify the
-device, and cannot safely choose an image even if it could reach it.
+This predates the implemented console: `/api/info`, `/api/firmware` and the board and
+firmware fields in `/api/status` now exist (§0), so a hosted console can identify the
+device and choose an image. Still true: no auth, no CORS and no request log — which is
+why the console must not be exposed and why staging is the only path a browser drives.
 
 ### 2.2 The desktop client already pairs
 
@@ -482,7 +486,8 @@ Controls:
 - seek (needs a new endpoint);
 - volume (persisted);
 - LED count, brightness (percent of the derived safety ceiling), animation mode,
-  and the 28-LED mask layout (Strip / Mask A / Mask B — FFT only);
+  and the 28-LED mask layout (Strip / Mask A / Mask B — see
+  [`led-mask-layout.md`](led-mask-layout.md));
 - mode switch (Wi-Fi ↔ Bluetooth) — this reboots the board, so it is a
   deliberate action with a confirmation;
 - “return to console after playback” toggle (needs firmware support).
