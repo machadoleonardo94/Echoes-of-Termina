@@ -64,7 +64,7 @@ stage, and kept its show in internal flash instead.
 Compile-time, selected per environment (`src/shared/pinout.h`); defining two
 boards, or none, is a build error rather than a silent fallback.
 
-| Signal | Echoes V1 (bench) | Echoes V2 (bench rev) | Marajoara V3 (mask) |
+| Signal | Echoes V1 (bench) | Echoes V2 bench PCB | V2 target / Marajoara V3 (mask) |
 |---|---|---|---|
 | I2S speaker DOUT / BCLK / LRC | 16 / 17 / 18 | 13 / 27 / 18 | 13 / 27 / 18 |
 | I2S mic BCLK / WS / SD | 27 / 26 / 34 | 26 / 25 / 34 | 25 / 26 / 34 |
@@ -78,27 +78,32 @@ boards, or none, is a build error rather than a silent fallback.
 | `PWR_SRC` sense | — | — | 35 |
 | I2C SDA / SCL | 21 / 22 | 21 / 22 | 21 / 22 |
 
-Three environments select these — `echoes-v1`, `echoes-v2` and `marajoara-v3` — and
+Three environments select a map — `echoes-v1`, `echoes-v1-n4` and `echoes-v2` — and
 `src/shared/pinout.h` refuses to compile unless exactly one board flag is set. V1 keeps
-the DAC on the PSRAM pins, so it builds with PSRAM off; V2 is the revision that moved
-I2S, the SD lines, the buttons and the second LED channel off those pins; V3 closed the
-pin budget: GPIO5, GPIO12, GPIO16 and GPIO17 are left to strapping and the PSRAM chip,
-GPIO1/GPIO3 to the UART0 console, and GPIO34–39 are input-only. On V3 the mask chain and
-the external strip are two independent LED channels, the charger's `CHRG#`/`STDBY#` drive
-panel LEDs only (no MCU status tap — charge state is inferred from the rail and cell ADC
-channels), and the external button input is fed by a touch module that presents itself as
-an ordinary active-high press.
+the DAC on the PSRAM pins, so it builds with PSRAM off. The third column is the map the
+`echoes-v2` build compiles, and the Marajoara V3 mask is wired to it: it moved I2S, the
+SD lines, the buttons and the second LED channel off GPIO16/17. The middle column is the
+intermediate Echoes V2 bench PCB (32U-N8): its LED, button and latch pins differ from the
+target map, and it needs a respin before it is a build target — that is why the `echoes-v2`
+environment compiles the third column instead.
 
-`pinout.h` follows the board files; its Marajoara V3 block was corrected against
+That map closed the pin budget: GPIO5, GPIO12, GPIO16 and GPIO17 are left to strapping
+and the PSRAM chip, GPIO1/GPIO3 to the UART0 console, and GPIO34–39 are input-only. The
+mask chain and the external strip are two independent LED channels, the charger's
+`CHRG#`/`STDBY#` drive panel LEDs only (no MCU status tap — charge state is inferred from
+the rail and cell ADC channels), and the external button input is fed by a touch module
+that presents itself as an ordinary active-high press.
+
+`pinout.h` follows these maps; the V2/V3 block was corrected against
 `Marajoara_V3.kicad_pcb` on 2026-11-21 (button 33, latch 4, mask 23 / strip 19, mic
 BCLK 25 / WS 26). `Hardware/PCBs/Marajoara_V3/Docs/Production review.md` §3.2 records the
 deltas and the firmware features they touch.
 
 The module's PSRAM chip owns GPIO16 and GPIO17 internally. Echoes V1 puts I2S on
 both of those pins, so that environment must build with PSRAM disabled — the pinout
-header asserts this and refuses to compile a contradictory combination. Marajoara V3
-moved the amplifier onto pins the 1-bit SD bus no longer needs, which is what makes
-PSRAM usable there.
+header asserts this and refuses to compile a contradictory combination. The V2/V3 map
+puts the amplifier on pins the 1-bit SD bus no longer needs, which is what makes PSRAM
+usable there.
 
 ---
 
@@ -110,10 +115,13 @@ Two mutually exclusive modes, chosen at boot from NVS and switchable at runtime:
 over the air, the sink decodes it and drives I2S directly: no file, no card. Feedback
 tones and the volume overlay are mixed into the same output path.
 
-**Wi-Fi mode** — the board joins a network (WiFiManager captive portal) and serves an
-HTTP control panel on port 80, advertising itself over mDNS as `echoes.local`. The
-portal lists the card, starts and pauses playback, sets volume, adjusts the LED strip,
-manages files, stages a firmware image and reboots.
+**Wi-Fi mode** — the board raises its own AP from boot and serves the HTTP console on
+port 80, then joins a saved network from `loop()`: the station attempt never blocks the
+boot, and the console is reachable either way. The hotspot is `192.168.4.1`; once
+associated, the console also answers on `echoes.local`, because mDNS is started when
+there is a station address to publish. The portal lists the card, starts and pauses
+playback, sets volume, adjusts the LED strip, manages files, stages a firmware image and
+reboots.
 
 Local playback is the ESP32-audioI2S decoder reading MP3/AAC/WAV from the card —
 there is no OPUS or Vorbis decoder in the firmware, which is why the editor
@@ -207,15 +215,17 @@ design decisions behind the map, is in
 
 | Route | Purpose |
 |---|---|
-| `GET /api/status`, `/api/files` | device state, directory listing |
-| `GET /api/clock`, `POST /api/clock/sync`, `/api/clock/set` | clock and NTP/manual time |
-| `POST /api/alarm`, `/api/alarm/test`, `GET /api/alarm/sources` | alarm |
+| `GET /api/status`, `/api/files`, `/api/info`, `/api/firmware` | state, directory listing, identity, staged image |
+| `POST /api/play`, `/api/play-last`, `/api/stop`, `/api/pause`, `/api/next`, `/api/prev` | transport; from idle, Play repeats the remembered source |
+| `POST /api/volume`, `/api/leds`, `/api/leds/test`, `/api/leds/layout-test` | volume (NVS), strip count/brightness/animation/layout, the two test overlays |
 | `GET /api/radio`, `POST /api/radio/play`, `/api/radio/pause`, `/api/radio/stop`, `/api/radio/favorite` | web radio |
+| `GET /api/net`, `POST /api/net/slot`, `/api/net/forget`, `/api/net/connect`, `/api/net/ap`, `/api/net/scan` | network card: saved networks, scan, hotspot |
+| `POST /api/mode`, `/api/power/off`, `/api/reboot` | mode switch (restarts), power off, reboot |
+| `GET /api/clock`, `POST /api/clock/sync`, `/api/clock/set`, `GET /api/alarm/sources`, `POST /api/alarm`, `/api/alarm/test` | clock (NTP or manual) and alarm |
 | `GET/POST /api/logs`, `POST /api/logs/erase` | telemetry log state/toggle, erase |
-| `POST /api/play`, `/api/stop`, `/api/pause`, `/api/next`, `/api/prev` | transport |
-| `POST /api/volume`, `/api/leds` | volume (persisted to NVS), strip length and brightness |
 | `POST /api/upload`, `/api/download`, `/api/delete`, `/api/rmdir`, `/api/mkdir`, `/api/rename` | file management |
-| `POST /api/stage-firmware`, `/api/reboot` | SD firmware update (8 MB builds only) |
+| `POST /api/stage-firmware`, `/api/firmware/apply` | staged image and apply (dual-slot builds only) |
+| `POST /api/cue`, `GET/POST /api/sounds`, `POST /api/sdbench`, `GET/POST /api/stress` | bench tools: one cue, voice packs, SD throughput, power ramps (stress card only in the bench build) |
 
 ### Update paths
 
@@ -240,22 +250,22 @@ design decisions behind the map, is in
 
 ```powershell
 cd Firmware\echoes_of_termina
-pio run -e marajoara-v3            # mask board
-pio run -e echoes-v1               # bench board
-pio run -e echoes-v1 -t upload     # flash the bench board over OTA
+pio run -e echoes-v1               # bench board, 8 MB
+pio run -e echoes-v1-n4            # 4 MB dev board, UART only
+pio run -e echoes-v2               # 8 MB + PSRAM target, PCB still to be respun
+pio run -e echoes-v1 -t upload     # flash the bench board over OTA (espota)
 ```
 
 | Environment | Board | Notes |
 |---|---|---|
-| `echoes-v1` | Echoes V1 (N8) | 8 MB partitions, PSRAM disabled |
+| `echoes-v1` | Echoes V1 (N8) | 8 MB, dual-slot OTA, PSRAM off (I2S owns GPIO16/17) |
 | `echoes-v1-n4` | Echoes V1 (N4) | 4 MB single slot, UART only, dev board |
-| `echoes-v2` | Echoes V2 | 8 MB partitions, no PSRAM |
-| `esp32-N16` | Echoes V1 (N16) | 16 MB flash, no PSRAM |
-| `marajoara-v3` | Marajoara V3 | PSRAM enabled |
-| `marajoara-v3-bench` | diagnostic | one-shot microSD throughput benchmark |
+| `echoes-v2` | Echoes V2 target (N8R2) | 8 MB, dual-slot OTA, PSRAM on; PCB needs a respin |
 
-`marajoara-v3-bench` is not a release image; `echoes-v1-n4` is a development target,
-not a production SKU.
+`echoes-v1-n4` is a development target, not a production SKU. There is no N16 environment
+(`boards/esp32-n16.json` is kept for a module that was never assembled) and no separate
+diagnostic twin: the bench-only cards are compiled into the N4 build with
+`-DSTRESS_TEST=1`.
 
 The VS Code extension recommendation is **pioarduino**
 (`.vscode/extensions.json`); it drives the same `platformio.ini` and `pio` core, so
@@ -379,9 +389,11 @@ from the tree; these photos are what is left.
 ## Status and known limitations
 
 - **Bluetooth, SD playback and the console work without PSRAM.** The old limit — the
-  portal could not coexist with the decoder — was removed by serving the page from
-  flash with `send_P()` and by vendoring the audio library with an 8×512 I2S DMA ring.
-  PSRAM is still useful margin, and three IDF levers remain untried on Marajoara V3:
+  portal could not coexist with the decoder — was removed by serving the pages from
+  flash as build-time gzip and by vendoring the audio library with an 8×512 I2S DMA
+  ring. Wi-Fi mode also hands the Bluetooth reservation back to the heap on the way in
+  (~48 KB measured). PSRAM is still useful margin, and three IDF levers remain untried on
+  the V2/V3 map:
   `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY` (lwIP/net80211/pp/bt BSS into PSRAM),
   `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP` (prefer PSRAM for Wi-Fi buffers) and
   `CONFIG_SPIRAM_SPEED_80M`. Even with PSRAM, IDF holds back 32 KB of DMA-capable
@@ -394,15 +406,15 @@ from the tree; these photos are what is left.
   module's internal flash, loaded into RAM wholesale rather than streamed, and the script
   dialect stopped at `SET` and `FADE`. The firmware project was removed from the tree and
   the photos in `Media/` are what remain; it is not a supported target.
-- **Web radio is experimental, not PSRAM-only.** With the 8×512 DMA patch the portal
-  idles at ~95 KB and a plain-HTTP stream starts above 75 KB free (45 KB after the player
-  exists). One AAC stream played on the N4 bench; on the PSRAM-less boards the 4.8 KB
-  internal input ring leaves little margin against Wi-Fi jitter, so expect stutter on a
-  busy network. Marajoara V3's PSRAM gives the library a 300 KB ring and the decoder and
-  lwIP more room, and is the recommended target. HTTPS needs ~60 KB
-  after the player and is effectively PSRAM-only. The firmware refuses below the gates
-  with the numbers instead of spending the heap and reporting "not a playable stream"
-  six seconds later.
+- **Web radio is experimental, not PSRAM-only.** With the 8×512 DMA patch and the
+  Bluetooth reservation released, a stream starts above 82 KB free (52 KB once the player
+  exists) and the web-stream input ring is 24 KB usable — ~1.5 s at 128 kbit/s. One AAC
+  stream played on the N4 bench; on the PSRAM-less boards that ring is still the only
+  margin against Wi-Fi jitter, so expect stutter on a busy network. Echoes V2's PSRAM
+  gives the library a 300 KB ring and the decoder and lwIP more room, and is the target
+  once the PCB is respun. HTTPS needs ~60 KB after the player and is effectively
+  PSRAM-only. The firmware refuses below the gates with the numbers instead of spending
+  the heap and reporting "not a playable stream" six seconds later.
 - If driving a large LED strip, the board cannot handle the FFT animation and audio gets choppy.
 - The MAX98357A channel-select resistors decide which amplifier carries which channel;
   verify them per board before trusting a stereo test. The default value is 1M for (L+R)/2. Swap for 10k for Left channel, and 220k for Right Channel
