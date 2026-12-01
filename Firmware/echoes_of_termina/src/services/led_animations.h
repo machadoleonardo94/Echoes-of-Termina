@@ -297,7 +297,9 @@ static void _anim_level_colour(float t, uint8_t *r, uint8_t *g, uint8_t *b)
 }
 
 // Fills from the centre outward, mirrored, so the bar grows symmetrically about
-// the middle of the strip — the same centre the FFT spread uses.
+// the middle of the strip — the same centre the FFT spread uses. On a 28-LED mask
+// with a layout selected, the table re-orders the same pairs by physical height so
+// the bar fills bottom-to-top instead.
 static void led_anim_render_envelope()
 {
     uint16_t total = majora_led_count;
@@ -306,6 +308,12 @@ static void led_anim_render_envelope()
 
     uint16_t half = total / 2; // LEDs on each side of the centre
     float lit_f = led_env_level * (float)half;
+
+    // A mask layout gives the envelope its own height-sorted order: step 0 is the
+    // bottom spikes, step 13 the top horns. It is deliberately not the FFT band
+    // table, which would make the bar jump from the top of the centre column to the
+    // eyes and then to the bottom spikes.
+    const uint8_t *env = led_envelope_table();
 
     for (uint16_t k = 0; k < half; k++)
     {
@@ -322,12 +330,21 @@ static void led_anim_render_envelope()
         uint8_t r, g, b;
         _anim_level_colour(t, &r, &g, &b);
 
-        uint16_t left = (uint16_t)(half - 1 - k);
-        uint16_t right = (total & 1) ? (uint16_t)(half + 1 + k) : (uint16_t)(half + k);
-
         // Scale by frac, which is what softens the leading edge.
-        _anim_set(left, (uint8_t)(r * frac), (uint8_t)(g * frac), (uint8_t)(b * frac));
-        _anim_set(right, (uint8_t)(r * frac), (uint8_t)(g * frac), (uint8_t)(b * frac));
+        if (env != nullptr)
+        {
+            _anim_set((uint16_t)(env[k] - 1),
+                      (uint8_t)(r * frac), (uint8_t)(g * frac), (uint8_t)(b * frac));
+            _anim_set((uint16_t)(env[27 - k] - 1),
+                      (uint8_t)(r * frac), (uint8_t)(g * frac), (uint8_t)(b * frac));
+        }
+        else
+        {
+            uint16_t left = (uint16_t)(half - 1 - k);
+            uint16_t right = (total & 1) ? (uint16_t)(half + 1 + k) : (uint16_t)(half + k);
+            _anim_set(left, (uint8_t)(r * frac), (uint8_t)(g * frac), (uint8_t)(b * frac));
+            _anim_set(right, (uint8_t)(r * frac), (uint8_t)(g * frac), (uint8_t)(b * frac));
+        }
     }
 
     // Odd strips have one true centre LED, which belongs to the bar too.
@@ -348,10 +365,18 @@ static void led_anim_render_envelope()
         uint16_t k = (uint16_t)(peak_f - 1.0f);
         if (k >= half)
             k = (uint16_t)(half - 1);
-        uint16_t left = (uint16_t)(half - 1 - k);
-        uint16_t right = (total & 1) ? (uint16_t)(half + 1 + k) : (uint16_t)(half + k);
-        _anim_set(left, 255, 140, 0);
-        _anim_set(right, 255, 140, 0);
+        if (env != nullptr)
+        {
+            _anim_set((uint16_t)(env[k] - 1), 255, 140, 0);
+            _anim_set((uint16_t)(env[27 - k] - 1), 255, 140, 0);
+        }
+        else
+        {
+            uint16_t left = (uint16_t)(half - 1 - k);
+            uint16_t right = (total & 1) ? (uint16_t)(half + 1 + k) : (uint16_t)(half + k);
+            _anim_set(left, 255, 140, 0);
+            _anim_set(right, 255, 140, 0);
+        }
     }
 }
 
@@ -721,7 +746,8 @@ static void _anim_fft_colour(float t, uint8_t *r, uint8_t *g, uint8_t *b)
 // One band per LED position, band 0 at the centre. The position -> band mapping is
 // nearest-neighbour, so every LED always gets a value even in the one case where
 // there are fewer bands than positions (bands caps at 96 while a 200-LED strip has
-// 100 positions per side).
+// 100 positions per side). A 28-LED mask with a layout preset replaces the position
+// mapping with that preset's band table; see services/led_layout.h.
 static void led_anim_render_fft()
 {
     uint16_t total = majora_led_count;
@@ -731,6 +757,14 @@ static void led_anim_render_fft()
     uint16_t half = (uint16_t)(total / 2);
     if (half == 0)
         return;
+
+    // A 28-LED mask preset is a BAND table, not a pixel map: band b is the mirror
+    // pair (layout[b], layout[27-b]). It is only valid where the band plan has
+    // exactly 14 bands, which is the 28-LED case. Anything else keeps the normal
+    // centre-out position mapping.
+    const uint8_t *layout = led_layout_table();
+    if (layout != nullptr && fft_band_count != LED_LAYOUT_MASK_BANDS)
+        layout = nullptr;
 
     for (uint16_t k = 0; k < half; k++)
     {
@@ -748,10 +782,22 @@ static void led_anim_render_fft()
         if (lvl > 1.0f)
             lvl = 1.0f;
 
-        uint16_t left = (uint16_t)(half - 1 - k);
-        uint16_t right = (total & 1) ? (uint16_t)(half + 1 + k) : (uint16_t)(half + k);
-        _anim_set(left, (uint8_t)(r * lvl), (uint8_t)(g * lvl), (uint8_t)(bl * lvl));
-        _anim_set(right, (uint8_t)(r * lvl), (uint8_t)(g * lvl), (uint8_t)(bl * lvl));
+        if (layout != nullptr)
+        {
+            // 1-based table -> 0-based pixel index. Both LEDs of the pair get the
+            // same band level and colour, which is what makes the face symmetric.
+            _anim_set((uint16_t)(layout[b] - 1),
+                      (uint8_t)(r * lvl), (uint8_t)(g * lvl), (uint8_t)(bl * lvl));
+            _anim_set((uint16_t)(layout[27 - b] - 1),
+                      (uint8_t)(r * lvl), (uint8_t)(g * lvl), (uint8_t)(bl * lvl));
+        }
+        else
+        {
+            uint16_t left = (uint16_t)(half - 1 - k);
+            uint16_t right = (total & 1) ? (uint16_t)(half + 1 + k) : (uint16_t)(half + k);
+            _anim_set(left, (uint8_t)(r * lvl), (uint8_t)(g * lvl), (uint8_t)(bl * lvl));
+            _anim_set(right, (uint8_t)(r * lvl), (uint8_t)(g * lvl), (uint8_t)(bl * lvl));
+        }
     }
 
     // An odd strip has one true centre LED, which belongs to band 0 with the pair
@@ -1018,11 +1064,12 @@ void set_led_anim_mode(uint8_t m)
 uint8_t led_anim_mode_get() { return (uint8_t)led_anim_mode; }
 const char *led_anim_mode_name() { return _led_anim_mode_name((uint8_t)led_anim_mode); }
 
-// Boot path: read the persisted mode. Reports the tap state, and warns about the
-// one source format the tap cannot read.
+// Boot path: read the persisted animation and mask layout. Reports the tap state,
+// and warns about the one source format the tap cannot read.
 void apply_led_anim_config()
 {
     load_led_anim_mode();
+    load_led_layout();
     LOG("[LED] Animation: %s (default %s)\n",
         _led_anim_mode_name((uint8_t)led_anim_mode),
         _led_anim_mode_name((uint8_t)LED_ANIM_DEFAULT));

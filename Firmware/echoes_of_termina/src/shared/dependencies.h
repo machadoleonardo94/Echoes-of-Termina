@@ -129,6 +129,10 @@
 // LED strip configuration (runtime count + brightness ceiling). Must precede
 // lightshow.h, which walks the strip with the configured count.
 #include "services/led_config.h"
+// 28-LED mask layout presets. Before ui_feedback.h, whose "Test layout" overlay
+// walks the same band tables, and before led_animations.h, which applies them to
+// the FFT. See services/led_layout.h.
+#include "services/led_layout.h"
 // UI feedback overlay — the strip as the interface's answer. Before lightshow.h
 // and led_animations.h on purpose: both of them stand down while the overlay owns
 // the strip, so they need ui_feedback_active() above them.
