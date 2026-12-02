@@ -1,6 +1,6 @@
 """Capture raw serial output from the Echoes board for a bounded window.
 
-Usage:  python tools/serial_capture.py [port] [seconds] [baud]
+Usage:  python Tools/Bench/serial_capture.py [port] [seconds] [baud]
 
 Writes every received byte straight to stdout (unbuffered) so the output can be
 redirected to a log file. Read-only: it never writes to the port, so it is safe

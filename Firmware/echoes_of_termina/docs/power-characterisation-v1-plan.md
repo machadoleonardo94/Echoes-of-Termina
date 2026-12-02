@@ -651,5 +651,5 @@ a constant.
 | `STRESS` telemetry token + one `STRESS` line per run in the daily log + `docs/telemetry.md` row | done |
 | UART progress: `V_off`, one line per step, `done` with the result | done |
 | `docs/power-characterisation-v1.md` — results, tables, per-mode floors, `R_fit` | after the runs |
-| `tools/stress_report.py` — parse `stress_test.txt`, fit `R_fit`, emit the table rows | done, self-test passes |
+| `Tools/Bench/stress_report.py` — parse `stress_test.txt`, fit `R_fit`, emit the table rows | done, self-test passes |
 | Rail-path model: cell ESR, Q1, D8/D4, PCB trace, connector, temperature | separate simulation session |

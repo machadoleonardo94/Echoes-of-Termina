@@ -48,7 +48,7 @@ Firmware/echoes_of_termina/src/generated/
 # ── 3. Firmware (PlatformIO) ─────────────────────────────────────────────────
 # .pio/ holds the downloaded toolchain and every per-env build object.
 # compile_commands.json is machine-specific build metadata.
-# *.log comes from tools/serial_capture.py (e.g. serial_click2.log, serial_flash.log).
+# *.log comes from Tools/Bench/serial_capture.py (e.g. serial_click2.log, serial_flash.log).
 .pio/
 compile_commands.json
 *.log
@@ -92,7 +92,7 @@ Executable/echoes/projects/*
 #   Firmware/echoes_of_termina/boards/*.json        board defs for each env
 #   Firmware/echoes_of_termina/partitions_*.csv     partition tables per flash size
 #   Firmware/echoes_of_termina/docs/**              flowcharts + two-button UI doc
-#   Firmware/echoes_of_termina/tools/*.py           serial_capture, make_flowcharts
+#   Firmware/echoes_of_termina/tools/*.py           build, release and docs scripts
 #   Hardware/**/production/**                       fab outputs (BOM, netlist, ZIP)
 #   Datasheets/**                                   component reference PDFs
 #   Executable/echoes/projects/README.txt           placeholder that keeps the folder
@@ -129,3 +129,6 @@ Hardware/**/*Assembly*.step
 # WCH CH340 datasheet (the CH340G edition documents the CH340C fitted as U9) is
 # a vendor reference kept local, not vendored.
 Datasheets/*CH340*.pdf
+
+# Converted audio from Tools/**/opus_to_mp3.py: upload artifacts, never source.
+Tools/**/*.mp3

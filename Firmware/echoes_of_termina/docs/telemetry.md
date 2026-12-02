@@ -141,17 +141,17 @@ status poll never walks the directory.
 
 ## Tooling
 
-`tools/telemetry_summary.py <file-or-folder>` parses one log or a whole
-`/Echoes/logs` folder and prints event counts, every `BOOT` with its reason and
-downtime, the `TIME` corrections (`jumped`, `boot_downtime`) and the battery
-series. It also validates the format: a line that is not
-`HH:MM:SS,EVENT,key=value,…` is reported, including a final line cut short by a
-power loss. Exit code 1 means the file does not match this contract, so it works
-as a check after a change.
+`Tools/Bench/telemetry_summary.py <file-or-folder>` (run from the repository
+root) parses one log or a whole `/Echoes/logs` folder and prints event counts,
+every `BOOT` with its reason and downtime, the `TIME` corrections (`jumped`,
+`boot_downtime`) and the battery series. It also validates the format: a line
+that is not `HH:MM:SS,EVENT,key=value,…` is reported, including a final line cut
+short by a power loss. Exit code 1 means the file does not match this contract,
+so it works as a check after a change.
 
 ```sh
-python tools/telemetry_summary.py 2026-11-26.txt
-python tools/telemetry_summary.py /Volumes/SD/Echoes/logs
+python Tools/Bench/telemetry_summary.py 2026-11-26.txt
+python Tools/Bench/telemetry_summary.py /Volumes/SD/Echoes/logs
 ```
 
 `build=` in `BOOT`/`FW` is `FIRMWARE_BUILD` from `shared/firmware_identity.h`

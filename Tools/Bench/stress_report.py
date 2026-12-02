@@ -16,9 +16,9 @@ current, so it is not a measured resistance, and it stops at the V_REG sense poi
 the load-side trace is not in it.
 
 Usage:
-    python tools/stress_report.py /path/to/stress_test.txt
-    python tools/stress_report.py /path/to/stress_test.txt --out runs.csv
-    python tools/stress_report.py --self-test
+    python Tools/Bench/stress_report.py /path/to/stress_test.txt
+    python Tools/Bench/stress_report.py /path/to/stress_test.txt --out runs.csv
+    python Tools/Bench/stress_report.py --self-test
 """
 
 import argparse

@@ -11,7 +11,7 @@ modelled on `EquipaHA_S3/src/utilities/save_to_sd.h` but adapted to this firmwar
 Progress: **phases 1–6 implemented.** Phase 3 adds the requested events; phase 4
 adds the diagnostic set; phase 5 converted every remaining `Serial.*` call, so
 `Serial.` now appears only in `log_serial.h`; phase 6 added
-`tools/telemetry_summary.py`, recorded the image sizes and finished this contract.
+`Tools/Bench/telemetry_summary.py`, recorded the image sizes and finished this contract.
 `tools/check_iram.py` guards the IRAM budget on every link.
 
 Resolved decisions: **D1** ISO dates, **D2** `/Echoes/logs`, **D3** explicit
@@ -444,7 +444,7 @@ effectively years of normal use** — a useful yardstick, not a limit.
 | `src/services/controls.h`, `alarm`, `audio_cues` | Phase 5: `logf` sweep + `ALARM`/`AUDIO` events. |
 | `tools/check_iram.py` | **new** — post-link IRAM report/guard (§2.1). |
 | `docs/telemetry.md` | **new** — the file format/event contract (this doc is the plan; that one is the reference). |
-| `tools/telemetry_summary.py` | **new (optional)** — parse a logs folder into daily counts + voltage curve; doubles as the format test. |
+| `Tools/Bench/telemetry_summary.py` | **new (optional)** — parse a logs folder into daily counts + voltage curve; doubles as the format test. |
 
 ---
 
@@ -461,7 +461,7 @@ values" rule, footprint policy (16 MB threshold, no deletion).
 ### Phase 1 — serial timestamps (2–4 h) — **done**
 `log_serial.h`; prefix on the boot/power/network path (~70 sites). No telemetry
 yet, no SD impact.
-**Verify:** `tools/serial_capture.py COM7 20` shows `[HH:MM:SS.mmm]`; a boot with
+**Verify:** `Tools/Bench/serial_capture.py COM7 20` shows `[HH:MM:SS.mmm]`; a boot with
 the clock unset shows `[+000012.345]`; no IRAM regression; all five envs build.
 **Exit:** every line a user sees during boot/idle/wake is stamped.
 
@@ -494,7 +494,7 @@ three deliberate uses there (two `write()` calls and the `log_raw` macro).
 
 ### Phase 6 — footprint reporting, release, docs (1.5 h) — **done**
 16 MB reporting threshold + append-failure backoff (§3.8), `FIRMWARE_BUILD` bumped
-to **19**, `docs/telemetry.md` finished, `tools/telemetry_summary.py` added (parses
+to **19**, `docs/telemetry.md` finished, `Tools/Bench/telemetry_summary.py` added (parses
 and validates a log or a whole folder, exit 1 on a format break), image sizes
 recorded:
 
@@ -513,7 +513,7 @@ removed, because the module was never assembled.
 **Exit:** a 7-day soak should leave one file per day, no lost boots, no audio
 glitches; the console total stays within a line or two of the real folder size;
 pulling the card mid-run costs one warning and a 60 s pause, not a crash; and
-`tools/telemetry_summary.py` returns `format OK`. The soak is the remaining open
+`Tools/Bench/telemetry_summary.py` returns `format OK`. The soak is the remaining open
 item — everything else in this phase is in place.
 
 Total: **~14–24 h**, spread over six reviewable commits.

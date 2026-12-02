@@ -1,7 +1,7 @@
 """Summarise a telemetry log file or folder.
 
 Usage:
-    python tools/telemetry_summary.py <file-or-dir> [--quiet]
+    python Tools/Bench/telemetry_summary.py <file-or-dir> [--quiet]
 
 Reads the format documented in docs/telemetry.md and reports event counts, boot
 records, time fixes and the battery series. It also validates the format: any

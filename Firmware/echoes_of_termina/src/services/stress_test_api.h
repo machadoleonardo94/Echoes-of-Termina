@@ -51,7 +51,7 @@
 #define STRESS_TIMEOUT_MS 180000UL
 // No pre-probe. A fixed load before the ramp can only brown the board out before the
 // measurement starts, and once the ramp runs its V_REG/model-current curve is a
-// better resistance estimate than any single probe point (tools/stress_report.py
+// better resistance estimate than any single probe point (Tools/Bench/stress_report.py
 // fits it as R_fit). The static V_off is still taken, for sag.
 #define STRESS_LED_MA 60 // WS2812 white, 5 V; an upper-bound model, never a measurement
 
