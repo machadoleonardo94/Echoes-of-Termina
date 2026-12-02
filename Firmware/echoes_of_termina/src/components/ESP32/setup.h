@@ -65,8 +65,19 @@ void setup_ESP32()
         (int)psramFound(),
         (unsigned)(ESP.getPsramSize() / 1024));
 
-    //* Setup Watchdog
-    esp_task_wdt_init(180, true);
+    //* Setup Watchdog — 60 s, panic.
+    //* The timeout is a STALL detector, not a duration limit. Every path that can
+    //* legitimately spend longer than a few seconds feeds it as it goes: upload and
+    //* download chunks, firmware staging, the SHA-256 read, the stress ramp, the SD
+    //* benchmark. Nothing in the firmware is designed to hold the loop for more
+    //* than ~10 s, so 60 s is six times the worst intended block.
+    //* The case it exists for: a client that stops sending mid-upload without
+    //* closing the socket. WebServer::_uploadReadByte() waits forever there
+    //* ("while(!client.available() && client.connected()) delay(2)"), no other
+    //* timer is running, and this is the only thing that gets the board back.
+    //* It used to be 180 s — sized for the 2 MB firmware stage — which is far too
+    //* long to leave the audio path and the buttons dead.
+    esp_task_wdt_init(60, true);
     esp_task_wdt_add(NULL);
 
     //* OTA is NOT started here. This function runs before any WiFi init, and

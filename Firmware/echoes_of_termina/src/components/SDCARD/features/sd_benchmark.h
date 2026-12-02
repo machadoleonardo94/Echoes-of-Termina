@@ -43,9 +43,14 @@
 #define SDBENCH_MP3_KBPS 320
 // A card that is failing can make one 4 KB write/read take seconds. The run is
 // synchronous, so cap the whole benchmark rather than let a bad card hold the
-// loop forever. 60 s covers 4 MB of media at ~70 KB/s; a slower card times out
-// with an error, which is a useful result in itself.
-#define SDBENCH_TIMEOUT_MS 60000UL
+// loop forever. 30 s is ~14x the whole run on a healthy card (field log
+// 2026-12-01: 545 ms write + 256 ms of reads + 1.3 s media = 2.2 s) and still
+// lets the 4 MB media cap finish at 137 KB/s — 3.4x the 40 KB/s a 320 kbps
+// stream needs. A card slower than that is worth failing: it times out with an
+// error, which is a useful result in itself. It also stays under the 60 s task
+// watchdog, so the bench always gets to report instead of the board rebooting
+// mid-run.
+#define SDBENCH_TIMEOUT_MS 30000UL
 
 static bool sdbench_expired(uint32_t deadline_ms)
 {
@@ -96,6 +101,10 @@ static uint32_t sdbench_read(const char *path, size_t chunk, size_t max_bytes,
            (n = f.read(buf, chunk)) > 0)
     {
         total += (size_t)n;
+        // A failing card turns one chunk into seconds; the run is allowed 60 s
+        // (SDBENCH_TIMEOUT_MS), so it must not look like a stalled loop to the
+        // task watchdog on the way to its own deadline.
+        esp_task_wdt_reset();
         if (sdbench_expired(deadline_ms))
         {
             expired = true;
@@ -198,6 +207,9 @@ bool sd_benchmark(SdBenchResult &out)
     bool write_timeout = false;
     for (int i = 0; i < SDBENCH_WRITE_CHUNKS; i++)
     {
+        // Same reason as the read loop: 512 KB on a struggling card can consume
+        // most of SDBENCH_TIMEOUT_MS, and the watchdog must not cut it short.
+        esp_task_wdt_reset();
         if (sdbench_expired(deadline_ms))
         {
             write_timeout = true;
