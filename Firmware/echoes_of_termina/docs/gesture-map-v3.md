@@ -199,8 +199,8 @@ Three different jobs share this area, split by voltage:
 | condition | what happens |
 |---|---|
 | rail < **3100 mV under load** | **low-rail guard** (§7.1): suspend audio and the show, `CUE_LOW_BATTERY`, three red blinks, then standby. Re-sampled 250 ms later with the load off. |
-| resting rail ≥ `POWER_OFF_CUTOFF_MV` (3500) | the off state: audio/lightshow/radio down, strip dark, CPU 80 MHz, then light sleep in **one-hour steps**. Each wake writes exactly one `VOLT` event and goes straight back down — 24 points a day, the discharge curve of the cell across cycles. A touch on `TOUCH1` revives and restarts. The gate is held HIGH throughout. |
-| resting rail < 3500 mV | the **cutoff**: gate dropped, no wake source, deep sleep. Evaluated at **every sleep decision** — the low-rail standby, the 30-minute inactivity step, and the off state — and hourly while off. A touch re-powers the board through the PMOS, so this protects the cell until someone interacts; the firmware then boots, sees the cell is still under the floor at its next sleep decision, and cuts again. |
+| resting rail ≥ `POWER_OFF_CUTOFF_MV` (3300) | the off state: audio/lightshow/radio down, strip dark, CPU 80 MHz, then light sleep in **one-hour steps**. Each wake writes exactly one `VOLT` event and goes straight back down — 24 points a day, the discharge curve of the cell across cycles. A touch on `TOUCH1` revives and restarts. The gate is held HIGH throughout. |
+| resting rail < 3300 mV | the **cutoff**: gate dropped, no wake source, deep sleep. Evaluated at **every sleep decision** — the low-rail standby, the 30-minute inactivity step, and the off state — and hourly while off. A touch re-powers the board through the PMOS, so this protects the cell until someone interacts; the firmware then boots, sees the cell is still under the floor at its next sleep decision, and cuts again. |
 
 Details that are load-bearing:
 

@@ -108,6 +108,12 @@ void setup()
   //* No-op unless a bench build (-DSTRESS_TEST=1) and a run flag were found.
   stress_test_boot();
 
+  //* A brownout boot on a cell that is actually done stops here, before the radio.
+  //* setup_SDCARD + telemetry_begin have run, so the record can be written; the
+  //* mode block has not, so nothing has started the WiFi calibration spike that
+  //* makes a flat cell brown out again. Does not return when the gate fires.
+  power_boot_guard();
+
   //* A staged, armed firmware image is applied here, before WiFi, I2S or the
   //* decoder have claimed any RAM. "Armed" means the console wrote
   //* /firmware.apply; a bin that was only uploaded is left alone. Ignored when the

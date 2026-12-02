@@ -60,9 +60,10 @@
 #define POWER_OFF_MONITOR_US (3600ULL * 1000ULL * 1000ULL)
 // Latch-off floor, in millivolts of the *resting* rail. Below this the gate is
 // dropped for good: protecting the cell beats staying awake (owner's call,
-// 2026-11-27, raised from 3100 to 3500 for long-term cell life).
+// 2026-11-27, raised from 3100 to 3500 for long-term cell life; 3300 since
+// 2026-12-01, with the brownout boot gate below as the flat-cell backstop).
 //
-// Deliberately separate from the under-load warning below: 3500 mV is where a 1S
+// Deliberately separate from the under-load warning below: 3300 mV is where a 1S
 // cell is genuinely near empty, while 3100 mV is only where a *loaded* rail sags.
 // Conflating the two meant a healthy cell that sagged under the decoder was cut at
 // 3100 and a tired cell could sit at 3400 for days. Now the warning acts first, the
@@ -72,7 +73,7 @@
 // `pio run -e echoes-v1-n4 -t upload -DPOWER_OFF_CUTOFF_MV=4250` makes the first
 // off gesture take it. Do not ship that.
 #ifndef POWER_OFF_CUTOFF_MV
-#define POWER_OFF_CUTOFF_MV 3500
+#define POWER_OFF_CUTOFF_MV 3300
 #endif
 
 // Under-load rail floor (owner's spec, 2026-11-27): the *warning* threshold, and it
@@ -94,6 +95,11 @@
 void adc_sample_battery();
 
 void power_saving_begin();
+// Brownout-boot gate: if the last reset was a BROWNOUT and the cell is below
+// POWER_OFF_CUTOFF_MV, record, flush and drop the latch instead of starting the
+// radio. Called once from setup(), before the mode block. Does not return when it
+// acts. See the definition for why the radio is the thing to skip.
+void power_boot_guard();
 void power_saving_note_http(); // user action: counts as activity
 void power_saving_note_page(); // page served: counts as activity
 void power_saving_note_poll(); // background poll: marks the page, not activity
@@ -509,19 +515,59 @@ static void _power_off_cutoff(uint32_t mv)
 }
 
 // ---------------------------------------------------------------------------
-// Low-rail guard — 2800 mV under load
+// Boot guard — a brownout that ended the run on a cell that is actually done
 // ---------------------------------------------------------------------------
 //
-// The rail sags under the decoder, the lightshow and the radio. At 2800 mV the
-// firmware stops being clever and suspends the load: audio and the show go, the
+// A BROWNOUT reset says the 3V3 rail collapsed, not that the cell is empty: the
+// rail recovers the moment the load goes away. That is what turns a flat cell into
+// a boot loop — the 2026-12-01 17:28 log has four boots in seventy seconds, each
+// one replaying the brownout cue and starting the radio, because esp_wifi_start is
+// the heaviest load this board applies and the boot path reaches it before
+// anything has measured the cell.
+//
+// This runs after the card and telemetry are up and before the mode block, so the
+// ADC reads the resting voltage with no radio, no decoder and a dark strip. Under
+// POWER_OFF_CUTOFF_MV it takes the same exit as the sleep path: record, flush,
+// latch low. Above it, it says so and gets out of the way — that line is how a log
+// reader tells "the gate fired" from "the gate was not needed".
+void power_boot_guard()
+{
+    if (esp_reset_reason() != ESP_RST_BROWNOUT)
+        return;
+
+    adc_sample_battery();
+    if (adcVoltage == 0)
+        return; // no usable reading: never act on a zero
+    if (adcVoltage >= POWER_OFF_CUTOFF_MV)
+    {
+        LOG("[POWER] brownout boot at %u mV — above the %u mV floor, continuing\n",
+            (unsigned)adcVoltage, (unsigned)POWER_OFF_CUTOFF_MV);
+        return;
+    }
+
+    // _power_off_cutoff() announces itself with the power-off cue. That is right
+    // from the gesture path, where someone is standing there; here the amplifier is
+    // the last thing a cell that just refused to carry the radio should spend
+    // energy on. The BOOT record, the serial line and the reason=cutoff VOLT entry
+    // are the announcement.
+    power_off_announced = true;
+    _power_off_cutoff(adcVoltage); // does not return
+}
+
+// ---------------------------------------------------------------------------
+// Low-rail guard — POWER_LOW_RAIL_MV under load
+// ---------------------------------------------------------------------------
+//
+// The rail sags under the decoder, the lightshow and the radio. At POWER_LOW_RAIL_MV
+// the firmware stops being clever and suspends the load: audio and the show go, the
 // user gets the low-battery cue and three red blinks, and the board drops into
 // standby. That is also what protects the boot: without it a sag deepens until the
 // brownout detector resets the chip mid-track.
 //
 // What happens next is the owner's split (2026-11-27): the load is gone, so the
-// rail recovers to the cell's resting voltage. Above the 3100 mV floor that was a
-// sag, and the board sleeps in standby; below it the cell really is flat and the
-// gate is dropped for good. The re-sample below is what tells the two apart.
+// rail recovers to the cell's resting voltage. Above the POWER_OFF_CUTOFF_MV floor
+// that was a sag, and the board sleeps in standby; below it the cell really is flat
+// and the gate is dropped for good. The re-sample below is what tells the two apart.
 static void _power_low_battery()
 {
     LOG("[POWER] rail %u mV under load — suspending playback\n", (unsigned)adcVoltage);
@@ -883,6 +929,7 @@ void power_saving()
 #else // !POWER_SAVING_ENABLE
 
 void power_saving_begin() {}
+void power_boot_guard() {}
 void power_saving_note_http() {}
 void power_saving_note_page() {}
 void power_saving_note_poll() {}
