@@ -219,11 +219,6 @@ static uint16_t stress_step_r_mohm(uint16_t v_off, uint16_t v_now, uint16_t load
     return (uint16_t)(r > 65535UL ? 65535UL : r);
 }
 
-// Reference resistance for the saturation flag: set from the first ramp step whose
-// model current is above the divider's noise floor, cleared between runs.
-static uint16_t stress_r_ref_mohm = 0;
-static void stress_r_ref_reset() { stress_r_ref_mohm = 0; }
-
 // Integer square root, for the fit residual. No libm on this path: the number is
 // reported, not used in arithmetic, and a few LSB of error on an RMS in millivolts is
 // below what the ADC can resolve anyway.
@@ -575,6 +570,11 @@ static void stress_run_lights(StressResult &result)
     // No pre-probe: it would add a load before the ramp and can only fail the run
     // early. The ramp's V_REG/current curve is the resistance measurement.
     uint8_t outcome = STRESS_RESULT_NONE;
+    // Reference for the saturation flag: latched at the first step that is out of the
+    // ADC's quantisation noise (see the ramp loop). A plain local — it used to be a
+    // function-local static inside the loop, which survived into the next run in the
+    // same boot, so a second run compared against the previous cell's resistance.
+    uint16_t r_ref_mohm = 0;
     for (uint16_t level = stress_log.step_level;; level += stress_log.step_level)
     {
         if (level > 255)
@@ -605,11 +605,17 @@ static void stress_run_lights(StressResult &result)
         // model stopped describing the load (bench 2026-11-27 21:33, 144 LEDs: r fell
         // 190 -> 127 mOhm above ~2 A while the rail dropped to 3.28 V).
         //
-        // 100 mA is the first step where the divider is above its own noise floor.
-        static uint16_t r_ref_mohm = 0;
-        if (r_ref_mohm == 0 && step.est_ma >= 100)
+        // The reference is latched at the first step at or above 600 mA, and a flag
+        // needs a real sag as well. Both guards exist because one low-current step is
+        // mostly quantisation: at 141 mA the sag is ~7 ADC LSB, which is ±30 mOhm on
+        // a single reading (field log 2026-12-01 20:10, USB, 12 LEDs: the 141 mA step
+        // read 191 mOhm against a fitted 145, and that inflated value then flagged the
+        // accurate 600-720 mA points as "saturating"). Below ~200 mV of sag the strip
+        // is still tracking the model, so a dip in r there is measurement, not a bend.
+        if (r_ref_mohm == 0 && step.est_ma >= 600)
             r_ref_mohm = r_mohm;
-        const bool saturating = (r_ref_mohm != 0) && ((uint32_t)r_mohm * 10UL < (uint32_t)r_ref_mohm * 7UL);
+        const bool saturating = (r_ref_mohm != 0) && sag >= 200 &&
+                                ((uint32_t)r_mohm * 10UL < (uint32_t)r_ref_mohm * 7UL);
 
         LOG("[STRESS] b=%u: rail %u mV, load %u mA (model), sag %u mV, source to rail %u mR%s\n",
             (unsigned)level, (unsigned)step.v_reg, (unsigned)step.est_ma,
@@ -618,7 +624,6 @@ static void stress_run_lights(StressResult &result)
         if (outcome != STRESS_RESULT_NONE || level >= 255)
             break;
     }
-    stress_r_ref_reset();
 
     if (outcome == STRESS_RESULT_NONE)
         outcome = STRESS_RESULT_MAX;
