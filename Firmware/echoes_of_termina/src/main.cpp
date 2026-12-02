@@ -192,7 +192,10 @@ void loop()
   t_stage = millis();
   if (active_mode == MODE_WIFI)
     handle_wifi_portal();
-  loop_stage("portal", t_stage);
+  // A file upload runs inside the portal handler for its whole length (a 15 MB
+  // track took 92 s on 2026-12-01). That is a transfer, not a stall, so its
+  // duration is subtracted the way the power stage subtracts its light sleep.
+  loop_stage("portal", t_stage, portal_upload_block_ms());
 
   t_stage = millis();
   if (active_mode == MODE_WIFI)

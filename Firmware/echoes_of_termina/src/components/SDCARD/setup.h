@@ -62,6 +62,11 @@ bool setup_SDCARD()
     if (!SD_MMC.exists("/Echoes/logs"))
         createDir(SD_MMC, "/Echoes/logs");
 
+    // Unfinished uploads (".part") from a reset, a brownout or a phone that left
+    // the transfer: dropped here, while nothing else is using the card. Silence
+    // means the last run ended cleanly.
+    removePartialUploads(SD_MMC);
+
     sdcard = true;
     LOG("[SD CARD] SETUP FINISHED!\n");
     return true;

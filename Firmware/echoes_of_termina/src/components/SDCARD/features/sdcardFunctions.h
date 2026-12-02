@@ -51,6 +51,92 @@ void createDir(fs::FS &fs, const char *path)
   }
 }
 
+// An upload writes "<name>.part" and renames it to the real name only after the
+// last byte has landed (services/wifi_portal.h), so a .part on the card is by
+// definition a transfer that never finished: a brownout, a phone that went away,
+// or a reset. Nothing reads one, and the media paths only ever see the renamed
+// file. They are therefore garbage the next time the board comes up, and this is
+// where they are dropped - no NVS flag, no bookkeeping: the filename is the
+// record, and the size in the log says how far the transfer got.
+//
+// Collected first, deleted after each directory is closed: a delete during
+// openNextFile() iteration can skip an entry in FATFS. Four is enough for a card
+// that has been through one interruption; anything beyond it waits for the next
+// boot and is counted in the log rather than silently ignored.
+#define PARTIAL_SWEEP_MAX 4
+#define PARTIAL_PATH_MAX 160
+static char _partial_paths[PARTIAL_SWEEP_MAX][PARTIAL_PATH_MAX];
+static uint32_t _partial_sizes[PARTIAL_SWEEP_MAX];
+static uint8_t _partial_count;
+static uint16_t _partial_overflow;
+
+static void collectPartials(fs::FS &fs, const char *dirname, uint8_t depth)
+{
+  File dir = fs.open(dirname);
+  if (!dir || !dir.isDirectory())
+    return;
+
+  for (File f = dir.openNextFile(); f;)
+  {
+    const String path = String(f.path());
+    if (f.isDirectory())
+    {
+      if (depth > 1)
+        collectPartials(fs, path.c_str(), depth - 1);
+    }
+    else if (path.endsWith(".part"))
+    {
+      if (_partial_count < PARTIAL_SWEEP_MAX)
+      {
+        strncpy(_partial_paths[_partial_count], path.c_str(), PARTIAL_PATH_MAX - 1);
+        _partial_paths[_partial_count][PARTIAL_PATH_MAX - 1] = '\0';
+        _partial_sizes[_partial_count] = f.size();
+        _partial_count++;
+      }
+      else
+      {
+        _partial_overflow++;
+      }
+    }
+    f = dir.openNextFile();
+  }
+  dir.close();
+}
+
+// Remove unfinished uploads left under /Echoes. Returns how many went.
+uint8_t removePartialUploads(fs::FS &fs)
+{
+  _partial_count = 0;
+  _partial_overflow = 0;
+  collectPartials(fs, "/Echoes", 3);
+
+  uint8_t removed = 0;
+  for (uint8_t i = 0; i < _partial_count; i++)
+  {
+    if (fs.remove(_partial_paths[i]))
+    {
+      // A reset never closes the file, and FAT commits the directory entry's size
+      // only on close: a brownout therefore leaves the .part listed at 0 B even
+      // though 10 MB went into it. The serial progress lines are the record of how
+      // far the transfer got; printing "0 KB" here would only mislead.
+      const uint32_t kb = _partial_sizes[i] / 1024;
+      if (kb)
+        LOG("[SD CARD] Removed unfinished upload: %s (%u KB)\n", _partial_paths[i], (unsigned)kb);
+      else
+        LOG("[SD CARD] Removed unfinished upload: %s\n", _partial_paths[i]);
+      removed++;
+    }
+    else
+    {
+      LOG("[SD CARD] Could not remove unfinished upload: %s\n", _partial_paths[i]);
+    }
+  }
+  if (_partial_overflow)
+    LOG("[SD CARD] %u more unfinished upload(s) left for the next boot\n",
+        (unsigned)_partial_overflow);
+  return removed;
+}
+
 void removeDir(fs::FS &fs, const char *path)
 {
   LOG("Removing Dir: %s\n", path);

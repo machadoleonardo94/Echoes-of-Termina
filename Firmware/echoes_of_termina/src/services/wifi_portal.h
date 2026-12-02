@@ -1467,7 +1467,8 @@ h1{color:#88ccee;margin-bottom:20px;font-size:1.4rem;letter-spacing:.04em}
 h2{color:#99ddff;font-size:0.8rem;margin-bottom:12px;text-transform:uppercase;letter-spacing:.08em}
 .row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #1e1e1e}
 .row:last-child{border-bottom:none}
-.fname{font-size:0.85rem;word-break:break-all;cursor:pointer}
+.fname{font-size:0.85rem;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row>span{min-width:0}
 .dirname{color:#aadcff}
 .fsize{color:#555;font-size:0.75rem;margin-left:6px;white-space:nowrap}
 .btn{border:1px solid;border-radius:4px;padding:3px 10px;cursor:pointer;font-size:0.78rem;background:transparent;transition:background .15s;margin-left:6px;color:#ccc;border-color:#444}
@@ -1502,6 +1503,8 @@ b{color:#bbb}
 .note{overflow-wrap:anywhere}
 .note.err{color:#c44}
 .note.ok{color:#4c4}
+.upbar{height:6px;background:#1e1e1e;border-radius:3px;overflow:hidden;margin:6px 0}
+.upfill{height:100%;width:0;background:#88ccee;transition:width .12s}
 .tag{font-size:.62rem;color:#cc9a33;border:1px solid #55401c;border-radius:3px;padding:1px 5px;vertical-align:middle;letter-spacing:.03em;text-transform:none;margin-left:4px}
 code{font-family:ui-monospace,monospace;font-size:.72rem;color:#aadcff;overflow-wrap:anywhere}
 details{border-top:1px solid #1e1e1e;margin-top:14px;padding-top:12px}
@@ -1622,8 +1625,8 @@ details[open] summary{margin-bottom:10px}
   </div>
   <div class="note" id="alarmstatus">Alarm off</div>
   <div class="note">The alarm plays the selected track on repeat until you press either
-    button. Wi-Fi turns off while it rings; this page comes back when you stop it.
-    The alarm rings in Wi-Fi mode only.</div>
+    button. If the board is short of RAM, Wi-Fi turns off while it rings and this page
+    comes back when you stop it. The alarm rings in Wi-Fi mode only.</div>
 </div>
 
 <div class="card">
@@ -1640,6 +1643,11 @@ details[open] summary{margin-bottom:10px}
   <div class="ctl">
     <input type="text" id="upfolder" placeholder="Song folder name (optional) &mdash; bundles all files into one folder">
   </div>
+  <div id="upbox" hidden style="margin-top:10px">
+    <div class="row"><span id="upname" class="fname"></span><span id="upcount" class="fsize"></span></div>
+    <div class="upbar"><div class="upfill" id="upfill"></div></div>
+    <div class="note" id="upstate">&nbsp;</div>
+  </div>
   <div class="ctl">
     <input type="text" id="newdir" placeholder="New folder name">
     <button class="btn" id="mkdirbtn">New Folder</button>
@@ -1651,6 +1659,20 @@ details[open] summary{margin-bottom:10px}
 <script>
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 function base(p){return p.split('/').pop();}
+// Display-only cut. The file keeps its real name on the card - a lightshow's
+// .echoes, a saved alarm path, or your own copy of the card may reference it - and
+// only the page shows a shorter label. The marker goes before the extension so the
+// type stays visible, and the full name stays in the element's title.
+function shortName(n){
+  n=String(n);
+  if(n.length<=40)return n;
+  var dot=n.lastIndexOf('.');
+  var ext=(dot>0&&n.length-dot<=8)?n.slice(dot):'';
+  var stem=ext?n.slice(0,dot):n;
+  var keep=40-5-ext.length;
+  if(keep<1)return n.slice(0,40);
+  return stem.slice(0,keep)+'[...]'+ext;
+}
 function fmt(b){if(b<1024)return b+'B';if(b<1048576)return(b/1024).toFixed(1)+'KB';return(b/1048576).toFixed(1)+'MB';}
 function post(path,body){return fetch(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});}
 
@@ -1658,6 +1680,10 @@ var curPath='/Echoes';
 // Set once a Play request has been accepted: the device drops Wi-Fi to free the
 // RAM the decoder needs, so polling would only produce failed requests.
 var stopPolling=false;
+// Set while a file is on the wire. The device serves one connection at a time and
+// the POST holds the loop for its whole length, so a status/clock/radio poll sent
+// now would only queue behind it and time out - which reads as a frozen board.
+var uploading=false;
 
 // ── Transport deck ────────────────────────────────────────────────────────
 // One Play/Pause button for whichever source is live. From idle it starts the
@@ -1829,7 +1855,7 @@ function renderClock(d){
 }
 
 function refreshClock(){
-  if(stopPolling) return;
+  if(stopPolling||uploading) return;
   fetch('/api/clock').then(function(r){return r.json();}).then(renderClock).catch(function(){
     document.getElementById('clockmeta').textContent='Clock unavailable';
   });
@@ -1843,7 +1869,7 @@ function loadAlarmSources(){
     var found=false;
     (d.sources||[]).forEach(function(s){
       var o=document.createElement('option');
-      o.value=s.path; o.textContent=s.name+' - '+s.dir;
+      o.value=s.path; o.textContent=shortName(s.name)+' - '+s.dir; o.title=s.path;
       sel.appendChild(o);
       if(s.path===cur) found=true;
     });
@@ -1883,13 +1909,13 @@ function saveAlarm(){
 function testAlarm(){
   var source=document.getElementById('alarmsource').value||'';
   if(!source){ alert('Choose a music file first.'); return; }
-  if(!confirm('Play this alarm now? Wi-Fi will drop and the page will go offline.')) return;
+  if(!confirm('Play this alarm now?')) return;
   post('/api/alarm/test','source='+encodeURIComponent(source)).then(function(r){
     if(!r.ok) return r.text().then(function(t){throw new Error(t);});
     stopPolling=true;
     updateDeck();
     document.getElementById('alarmstatus').textContent='Alarm test starting - press a button to stop';
-    document.getElementById('linkstate').textContent='Alarm ringing - Wi-Fi is off; this page reconnects when you stop it';
+    document.getElementById('linkstate').textContent='Alarm ringing - press a button to stop';
   }).catch(function(e){ alert('Could not test alarm: '+e.message); });
 }
 
@@ -1950,7 +1976,7 @@ document.getElementById('alarmtest').addEventListener('click',testAlarm);
 // The main page only asks /api/status for the fields its five cards show. The
 // maintenance numbers live on /control, on their own polling page.
 function refreshStatus(){
-  if(stopPolling)return;
+  if(stopPolling||uploading)return;
   fetch('/api/status').then(r=>r.json()).then(function(d){
     document.getElementById('linkstate').innerHTML='Online &middot; <b>'+esc(d.ip)+
       '</b> &middot; SD '+(d.sd?'ready':'not found');
@@ -1961,7 +1987,7 @@ function refreshStatus(){
         (r.paused?'<span class="empty">paused</span>':'<span class="ok">streaming</span>')+
         ' <span class="empty">(web radio)</span>';
     } else if(d.track){
-      np.innerHTML='<b>'+esc(base(d.track))+'</b> '+(d.playing?'<span class="ok">playing</span>':'<span class="empty">paused/stopped</span>');
+      np.innerHTML='<b title="'+esc(base(d.track))+'">'+esc(shortName(base(d.track)))+'</b> '+(d.playing?'<span class="ok">playing</span>':'<span class="empty">paused/stopped</span>');
     } else {
       np.innerHTML='<span class="empty">Stopped</span>';
     }
@@ -2040,11 +2066,11 @@ function loadFiles(){
     });
     es.forEach(function(f){
       if(f.isDir){
-        html+='<div class="row"><span class="fname dirname" data-path="'+esc(f.path)+'">&#128193; '+esc(f.name)+'</span>'+
+        html+='<div class="row"><span class="fname dirname" data-path="'+esc(f.path)+'" title="'+esc(f.name)+'">&#128193; '+esc(shortName(f.name))+'</span>'+
           '<span><button class="btn" data-act="rn" data-path="'+esc(f.path)+'">Ren</button>'+
           '<button class="btn del" data-act="rmdir" data-path="'+esc(f.path)+'">Del</button></span></div>';
       } else {
-        html+='<div class="row"><span><span class="fname">'+esc(f.name)+'</span><span class="fsize">'+fmt(f.size)+'</span></span>'+
+        html+='<div class="row"><span><span class="fname" title="'+esc(f.name)+'">'+esc(shortName(f.name))+'</span><span class="fsize">'+fmt(f.size)+'</span></span>'+
           '<span>'+(f.playable?'<button class="btn play" data-act="play" data-path="'+esc(f.path)+'">Play</button>':'')+
           '<button class="btn" data-act="down" data-path="'+esc(f.path)+'">Down</button>'+
           '<button class="btn" data-act="rn" data-path="'+esc(f.path)+'">Ren</button>'+
@@ -2070,17 +2096,19 @@ document.getElementById('files').addEventListener('click',function(e){
 
 function ok(r){if(!r.ok)r.text().then(function(t){alert('Error: '+t);});else refreshStatus();}
 
-// Play is a two-step affair: the device answers, then switches its radio off so
-// the decoder can allocate the I2S DMA buffers. Report that instead of leaving
-// the page looking like the click did nothing.
+// Play is a two-step affair: the device answers, then may switch its radio off so
+// the decoder can allocate the I2S DMA buffers. Report that instead of leaving the
+// page looking like the click did nothing. "May" is deliberate: the gate is the
+// free heap, so a board with room keeps Wi-Fi and this page stays live (see
+// SD_KEEP_WIFI_* in _play_standalone).
 function playFile(path){
   var msg='<b>'+esc(base(path))+'</b> <span class="ok">starting&hellip;</span><br>'+
-    '<span class="empty">Wi-Fi is switching off so the decoder can claim the RAM. '+
-    'This page goes offline &mdash; the track keeps playing.</span>';
+    '<span class="empty">If the board needs the RAM, Wi-Fi switches off so the '+
+    'decoder can claim it &mdash; the track keeps playing.</span>';
   stopPolling=true;
   updateDeck();
   document.getElementById('linkstate').textContent=
-    'Playing - Wi-Fi is off; this page reconnects when the show ends';
+    'Playing - the page reconnects if Wi-Fi had to go';
   post('/api/play','path='+encodeURIComponent(path)).then(function(r){
     if(!r.ok){r.text().then(function(t){stopPolling=false;updateDeck();alert('Error: '+t);});return;}
     document.getElementById('np').innerHTML=msg;
@@ -2118,20 +2146,106 @@ document.getElementById('next').addEventListener('click',function(){post('/api/n
 document.getElementById('nav-music').addEventListener('click',function(){curPath='/Echoes/Music';loadFiles();});
 document.getElementById('nav-lightshows').addEventListener('click',function(){curPath='/Echoes/Lightshows';loadFiles();});
 
+// ── Upload ─────────────────────────────────────────────────────────────────
+// One file per POST, in order. The device parses the whole multipart body inside
+// a single loop pass, so a second upload would just queue behind the first.
+// size= and name= are the page's only contribution the device cannot derive:
+// upload.totalSize stays 0 until the last chunk on its side, so the percentage,
+// the free-space check and the end-of-transfer length check all need the size
+// up front.
+function upState(msg,cls){
+  var el=document.getElementById('upstate');
+  el.className=cls||'note';
+  el.textContent=msg;
+}
+
+var upXhr=null, upStall=null, upStalled=false;
+
+// Leave the transfer state: the queue is over, or it stopped on a failure.
+function upSettle(msg,cls){
+  uploading=false;
+  clearTimeout(upStall);
+  upXhr=null;
+  document.getElementById('upbtn').disabled=false;
+  upState(msg,cls);
+}
+
+// A total-duration timeout is the wrong instrument here: a 120 MB song takes
+// ~7 minutes at 300 KB/s and that is normal. What is not normal is a transfer
+// that stops moving, so the clock restarts on every progress event and two
+// minutes of silence aborts it - which is also what turns a wedged board into
+// a visible failure instead of a bar that never moves.
+function upWatch(){
+  upStalled=false;
+  clearTimeout(upStall);
+  upStall=setTimeout(function(){
+    upStalled=true;
+    if(upXhr) upXhr.abort();
+  },120000);
+}
+
+var upT0=0;
+function upBegin(f,i,n){
+  uploading=true;
+  upT0=Date.now();
+  document.getElementById('upbtn').disabled=true;
+  document.getElementById('upbox').hidden=false;
+  document.getElementById('upname').textContent=shortName(f.name);
+  document.getElementById('upname').title=f.name;
+  document.getElementById('upcount').textContent=(i+1)+' of '+n;
+  document.getElementById('upfill').style.width='0%';
+  upState('Sending '+fmt(f.size)+'...','note');
+}
+
+function upProgress(e){
+  if(!e.lengthComputable||!e.total)return;
+  var pct=Math.min(100,Math.round(e.loaded*100/e.total));
+  document.getElementById('upfill').style.width=pct+'%';
+  var s=(Date.now()-upT0)/1000;
+  var rate=(s>0.3)?(e.loaded/s):0;
+  upState('Sending '+fmt(e.loaded)+' of '+fmt(e.total)+' - '+fmt(rate)+'/s','note');
+}
+
 function uploadFiles(files,dir,i){
   if(i>=files.length){
     document.getElementById('upfile').value='';
     document.getElementById('upfolder').value='';
+    document.getElementById('upfill').style.width='100%';
+    upSettle('Done - '+files.length+' file'+(files.length===1?'':'s')+' written to the card.','note ok');
     loadFiles();
     loadAlarmSources();   // a newly uploaded song is immediately selectable
     return;
   }
+  var f=files[i];
   var fd=new FormData();
-  fd.append('file',files[i]);
-  fetch('/api/upload?dir='+encodeURIComponent(dir),{method:'POST',body:fd}).then(function(r){
-    if(r.ok)uploadFiles(files,dir,i+1);
-    else r.text().then(function(t){alert('Upload failed: '+t);});
-  });
+  fd.append('file',f);
+  var xhr=new XMLHttpRequest();
+  upBegin(f,i,files.length);
+  xhr.open('POST','/api/upload?dir='+encodeURIComponent(dir)+
+    '&size='+encodeURIComponent(f.size)+'&name='+encodeURIComponent(f.name));
+  xhr.upload.onprogress=function(e){upWatch();upProgress(e);};
+  // Body sent, response pending: this is the phase where a slow rename - or a
+  // brownout - used to look like a page that simply froze at 100%. Say so.
+  xhr.upload.onload=function(){upWatch();upState('Sent - writing to the card...','note');};
+  xhr.onload=function(){
+    if(xhr.status>=200&&xhr.status<300){uploadFiles(files,dir,i+1);return;}
+    upSettle('Failed on '+shortName(f.name)+': '+(xhr.responseText||('HTTP '+xhr.status))+
+      ' ('+(files.length-i-1)+' file(s) left - press Upload to retry them)','note err');
+  };
+  xhr.onerror=function(){
+    upSettle('Lost the board on '+shortName(f.name)+' (brownout or Wi-Fi drop); '+
+      (files.length-i-1)+' file(s) left.','note err');
+  };
+  xhr.onabort=function(){
+    if(upStalled)
+      upSettle('Stalled on '+shortName(f.name)+' - no bytes for 2 min, so the upload was '+
+        'dropped. '+(files.length-i-1)+' file(s) left.','note err');
+    else
+      upSettle('Cancelled on '+shortName(f.name)+'.','note err');
+  };
+  upXhr=xhr;
+  upWatch();
+  xhr.send(fd);
 }
 
 document.getElementById('upbtn').addEventListener('click',function(){
@@ -2277,7 +2391,7 @@ function renderRadio(d){
 }
 
 function refreshRadio(){
-  if(stopPolling) return;
+  if(stopPolling||uploading) return;
   fetch('/api/radio').then(r=>r.json()).then(renderRadio).catch(function(){});
 }
 
@@ -3618,6 +3732,11 @@ static void _portal_send_page_gz(const uint8_t *page, size_t total)
         portal_server.sendContent_P((PGM_P)page, n);
         page += n;
         total -= n;
+
+        // A client that stops reading makes each send() wait out its socket
+        // timeout; 14 chunks of that is over a minute, which is a slow page load
+        // rather than a stalled loop.
+        esp_task_wdt_reset();
 
         if (player != nullptr)
         {
@@ -5214,13 +5333,99 @@ static void _portal_download()
 // ---------------------------------------------------------------------------
 // File upload
 // ---------------------------------------------------------------------------
+//
+// The upload owns the main loop for its whole length: the WebServer parses the
+// multipart body inside one handleClient() call, so an 8 MB track at ~300 KB/s
+// stops audio, buttons, the status endpoint and the ADC for ~30 s (that is the
+// [LOOP] portal blocked line in main.cpp). Nothing else in the firmware runs
+// while this handler is in here, which is why it reports its own progress: a
+// transfer that stalls, aborts or dies with the rail used to leave no record
+// between the POST starting and the next boot.
+//
+// Bytes go to "<name>.part" and are renamed only after the last one, so a reset
+// in the middle of an upload leaves a .part file rather than a truncated track
+// that the library, the lightshow lookup and the alarm source list would all
+// offer to play. UPLOAD_FILE_ABORTED closes and removes it: the final handler is
+// not called on an aborted body, which is the same reason the staging endpoint
+// below handles that state explicitly.
+//
+// The page posts ?size= and ?name=. size is the only way to know the total
+// before the last chunk (upload.totalSize stays 0 until END), so it drives the
+// percentage, the free-space check and the end-of-transfer size check. name is
+// only a fallback for a client that sends no filename in the part header.
 
 static File _upload_file;
-static String _upload_path;
-// File::operator bool() is false once the file is closed, so track the open
-// result separately: it tells _portal_upload_done whether the write ever
-// started (a null file at START means the target could not be opened).
-static bool _upload_file_open = false;
+static String _upload_path; // final name: what the library and the alarm see
+static String _upload_part; // "<final>.part": what is actually being written
+static bool _upload_active = false;
+static bool _upload_ok = false;
+static bool _upload_failed = false;
+static uint32_t _upload_bytes = 0;
+static uint32_t _upload_declared = 0;
+static uint32_t _upload_t0 = 0;
+static uint32_t _upload_last_log_ms = 0;
+static uint32_t _upload_last_log_bytes = 0;
+static uint32_t _upload_next_log_bytes = 0;
+static uint32_t _upload_rail_min = 0;
+static uint32_t _upload_block_ms = 0;
+static bool _upload_block_ready = false;
+static char _upload_reason[64] = {0};
+
+// One progress line per 512 KB or 2 s, whichever comes first: a 8 MB track at
+// 300 KB/s gives ~16 lines, enough to see a stall and few enough to read.
+#define UPLOAD_PROGRESS_BYTES (512UL * 1024UL)
+#define UPLOAD_PROGRESS_MS 2000UL
+// The same headroom the staging endpoint reserves: never fill the card to the byte.
+#define UPLOAD_SPACE_SLACK (256UL * 1024UL)
+
+static void _upload_fail(const char *reason)
+{
+    _upload_failed = true;
+    _upload_ok = false;
+    snprintf(_upload_reason, sizeof(_upload_reason), "%s", reason);
+}
+
+// The rail is sampled here rather than by read_adc(): the loop is blocked for the
+// whole transfer, so this is the only place the ADC runs while the card write and
+// the radio are loading the rail together. That is the measurement the brownout
+// needs and the serial log previously could not have.
+static void _upload_progress_log()
+{
+    const uint32_t now = millis();
+
+    adc_sample_battery();
+    if (_upload_rail_min == 0 || adcVoltage < _upload_rail_min)
+        _upload_rail_min = adcVoltage;
+
+    // Rate over the interval since the previous line, not since the start: the
+    // 2026-12-01 log averaged 159 KB/s over a transfer that ran at 230 KB/s for
+    // the first half and 120 KB/s for the second, and a cumulative figure hides
+    // exactly the slowdown worth seeing. The done line carries the average.
+    const uint32_t dbytes = _upload_bytes - _upload_last_log_bytes;
+    const uint32_t dms = now - _upload_last_log_ms;
+    const uint32_t kbps = (dms > 0) ? (uint32_t)((uint64_t)dbytes * 1000ULL / dms / 1024ULL) : 0;
+
+    _upload_last_log_ms = now;
+    _upload_last_log_bytes = _upload_bytes;
+    _upload_next_log_bytes = (_upload_bytes / UPLOAD_PROGRESS_BYTES + 1) * UPLOAD_PROGRESS_BYTES;
+
+    const unsigned heap = (unsigned)(ESP.getFreeHeap() / 1024);
+    const unsigned big = (unsigned)(ESP.getMaxAllocHeap() / 1024);
+
+    if (_upload_declared > 0)
+    {
+        const unsigned pct = (unsigned)((uint64_t)_upload_bytes * 100ULL / _upload_declared);
+        LOG("[PORTAL] Upload %lu/%lu KB %u%% %lu KB/s heap %uK (big %uK) rail %u mV\n",
+            (unsigned long)(_upload_bytes / 1024), (unsigned long)(_upload_declared / 1024), pct,
+            (unsigned long)kbps, heap, big, (unsigned)adcVoltage);
+    }
+    else
+    {
+        LOG("[PORTAL] Upload %lu KB %lu KB/s heap %uK (big %uK) rail %u mV\n",
+            (unsigned long)(_upload_bytes / 1024), (unsigned long)kbps,
+            heap, big, (unsigned)adcVoltage);
+    }
+}
 
 static void _portal_upload_handler()
 {
@@ -5234,6 +5439,8 @@ static void _portal_upload_handler()
             dir = "/Echoes";
 
         String fname = upload.filename;
+        if (fname.length() == 0 && portal_server.hasArg("name"))
+            fname = portal_server.arg("name"); // client sent no part filename
         int cut = -1;
         int slash = fname.lastIndexOf('/');
         int bslash = fname.lastIndexOf('\\');
@@ -5258,39 +5465,212 @@ static void _portal_upload_handler()
 
         if (_upload_file)
             _upload_file.close();
+
+        _upload_bytes = 0;
+        _upload_declared = 0;
+        _upload_active = true;
+        _upload_ok = false;
+        _upload_failed = false;
+        _upload_reason[0] = '\0';
+        _upload_t0 = millis();
+        _upload_last_log_ms = _upload_t0;
+        _upload_last_log_bytes = 0;
+        _upload_next_log_bytes = UPLOAD_PROGRESS_BYTES;
+
+        if (portal_server.hasArg("size"))
+        {
+            const long declared = portal_server.arg("size").toInt();
+            if (declared > 0)
+                _upload_declared = (uint32_t)declared;
+        }
+
+        // The name is stored exactly as sent. The console cuts it for display only
+        // (shortName() in PORTAL_HTML): a lightshow's .echoes or a saved alarm path
+        // can reference the real name, and renaming a file on arrival would break
+        // that reference for nothing the page cannot do with a label.
         _upload_path = dir + "/" + fname;
-        _upload_file = SD_MMC.open(_upload_path.c_str(), FILE_WRITE);
-        _upload_file_open = (bool)_upload_file;
-        if (!_upload_file)
-            LOG("[PORTAL] Upload open failed: %s\n", _upload_path.c_str());
+        _upload_part = _upload_path + ".part";
+
+        uint64_t free_bytes = 0;
+        if (sdcard)
+        {
+            const uint64_t total = SD_MMC.totalBytes();
+            const uint64_t used = SD_MMC.usedBytes();
+            free_bytes = (total > used) ? (total - used) : 0;
+        }
+
+        // Refuse before writing rather than after filling the card (the staging
+        // endpoint does the same). The body still arrives; it is just not stored.
+        if (!sdcard)
+        {
+            _upload_fail("no SD card");
+        }
+        else if (_upload_declared > 0 && free_bytes < (uint64_t)_upload_declared + UPLOAD_SPACE_SLACK)
+        {
+            char why[64];
+            snprintf(why, sizeof(why), "no space (%lu KB free, %lu KB needed)",
+                     (unsigned long)(free_bytes / 1024), (unsigned long)(_upload_declared / 1024));
+            _upload_fail(why);
+        }
+        else
+        {
+            _upload_file = SD_MMC.open(_upload_part.c_str(), FILE_WRITE);
+            if (!_upload_file)
+                _upload_fail("could not open the target on the card");
+        }
+
+        adc_sample_battery();
+        _upload_rail_min = adcVoltage;
+
+        char declared[24];
+        if (_upload_declared > 0)
+            snprintf(declared, sizeof(declared), "%lu B", (unsigned long)_upload_declared);
+        else
+            snprintf(declared, sizeof(declared), "size unknown");
+        LOG("[PORTAL] Upload start %s %s, free %lu MB, heap %uK (big %uK), rail %u mV\n",
+            _upload_path.c_str(), declared, (unsigned long)(free_bytes / (1024ULL * 1024ULL)),
+            (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024),
+            (unsigned)adcVoltage);
+
+        if (_upload_failed)
+            LOG("[PORTAL] Upload refused %s - %s\n", _upload_path.c_str(), _upload_reason);
     }
     else if (upload.status == UPLOAD_FILE_WRITE)
     {
-        if (_upload_file)
-            _upload_file.write(upload.buf, upload.currentSize);
+        if (!_upload_active)
+            return;
+        if (!_upload_failed && _upload_file)
+        {
+            const size_t written = _upload_file.write(upload.buf, upload.currentSize);
+            if (written != upload.currentSize)
+            {
+                // A short write used to be discarded, which turned a failing card
+                // into "Uploaded: ... (N bytes)" and a 200. Stop and say so.
+                char why[64];
+                snprintf(why, sizeof(why), "write returned %u of %u at %lu B",
+                         (unsigned)written, (unsigned)upload.currentSize,
+                         (unsigned long)_upload_bytes);
+                _upload_fail(why);
+                LOG("[PORTAL] Upload failed %s at %lu B - %s\n", _upload_path.c_str(),
+                    (unsigned long)_upload_bytes, _upload_reason);
+            }
+            else
+            {
+                _upload_bytes += upload.currentSize;
+                const uint32_t now = millis();
+                if (_upload_bytes >= _upload_next_log_bytes ||
+                    now - _upload_last_log_ms >= UPLOAD_PROGRESS_MS)
+                    _upload_progress_log();
+            }
+        }
         esp_task_wdt_reset();
     }
     else if (upload.status == UPLOAD_FILE_END)
     {
+        if (!_upload_active)
+            return;
+        _upload_active = false;
+
+        const uint32_t ms = millis() - _upload_t0;
+        if (_upload_file)
+            _upload_file.close();
+
+        // The client's declared length is the only total the device has; a body
+        // that ends at a different length is not the file the page promised.
+        if (!_upload_failed && _upload_declared > 0 && _upload_bytes != _upload_declared)
+        {
+            char why[64];
+            snprintf(why, sizeof(why), "expected %lu B, received %lu B",
+                     (unsigned long)_upload_declared, (unsigned long)_upload_bytes);
+            _upload_fail(why);
+        }
+
+        if (!_upload_failed)
+        {
+            if (SD_MMC.exists(_upload_path.c_str()))
+                SD_MMC.remove(_upload_path.c_str());
+            if (!SD_MMC.rename(_upload_part.c_str(), _upload_path.c_str()))
+                _upload_fail("could not rename .part into place");
+            else
+                _upload_ok = true;
+        }
+
+        if (_upload_ok)
+        {
+            const uint32_t kbps =
+                (ms > 0) ? (uint32_t)((uint64_t)_upload_bytes * 1000ULL / ms / 1024ULL) : 0;
+            LOG("[PORTAL] Upload done %s %lu B in %lu.%01lu s (%lu KB/s), rail min %u mV\n",
+                _upload_path.c_str(), (unsigned long)_upload_bytes,
+                (unsigned long)(ms / 1000), (unsigned long)((ms % 1000) / 100),
+                (unsigned long)kbps, (unsigned)_upload_rail_min);
+        }
+        else
+        {
+            SD_MMC.remove(_upload_part.c_str());
+            // A refusal at START (no card, no space) already named the reason;
+            // do not repeat it as an end-of-transfer failure at 0 B.
+            if (_upload_bytes > 0)
+                LOG("[PORTAL] Upload failed %s at %lu B - %s\n", _upload_path.c_str(),
+                    (unsigned long)_upload_bytes, _upload_reason);
+        }
+
+        _upload_block_ms = ms;
+        _upload_block_ready = true;
+    }
+    else if (upload.status == UPLOAD_FILE_ABORTED)
+    {
+        // The final handler is not called on an aborted multipart body, so this
+        // is the only place the partial file and the open handle can be dropped.
+        if (!_upload_active)
+            return;
+        _upload_active = false;
+        _upload_ok = false;
+        _upload_failed = true;
+
+        const uint32_t ms = millis() - _upload_t0;
         if (_upload_file)
         {
             _upload_file.close();
-            LOG("[PORTAL] Uploaded: %s (%u bytes)\n", _upload_path.c_str(), (unsigned)upload.totalSize);
+            _upload_file = File();
         }
+        SD_MMC.remove(_upload_part.c_str());
+        snprintf(_upload_reason, sizeof(_upload_reason), "%s", "aborted by the client");
+        LOG("[PORTAL] Upload aborted %s after %lu B (%lu.%01lu s) - partial removed\n",
+            _upload_path.c_str(), (unsigned long)_upload_bytes,
+            (unsigned long)(ms / 1000), (unsigned long)((ms % 1000) / 100));
+
+        _upload_block_ms = ms;
+        _upload_block_ready = true;
     }
+}
+
+// The whole transfer happens inside handle_wifi_portal(), so the loop-stage timer
+// in main.cpp reports a healthy 92 s upload as "[LOOP] portal blocked 92532 ms".
+// Hand that duration back exactly once, the way the power stage subtracts its
+// light sleep, so [LOOP] keeps meaning "something stalled".
+uint32_t portal_upload_block_ms()
+{
+    if (!_upload_block_ready)
+        return 0;
+    _upload_block_ready = false;
+    return _upload_block_ms;
 }
 
 static void _portal_upload_done()
 {
     power_saving_note_http();
-    // _upload_file_open remembers whether the target file was opened at START
-    // (File::operator bool() is false after it is closed at END). A failed
-    // open means the folder is missing or the SD rejected the write — report
-    // it instead of a fake OK.
-    if (_upload_file_open)
+    // 200 only for a file that was written, length-checked and renamed into place.
+    // Everything else (no space, open failure, short write, abort, size mismatch)
+    // carries the reason back to the page so it can name the file that failed.
+    if (_upload_ok)
+    {
         portal_server.send(200, "text/plain", "OK");
-    else
-        portal_server.send(500, "text/plain", "Upload failed (SD write error)");
+        return;
+    }
+    char reply[160];
+    snprintf(reply, sizeof(reply), "Upload failed: %s",
+             _upload_reason[0] ? _upload_reason : "not started");
+    portal_server.send(500, "text/plain", reply);
 }
 
 // ---------------------------------------------------------------------------
@@ -6068,7 +6448,7 @@ static void _portal_alarm_test()
 
     _alarm_start_playback(source);
     portal_server.send(200, "text/plain",
-                       "Alarm test starting - Wi-Fi will drop; press a button to stop");
+                       "Alarm test starting - press a button to stop");
 }
 
 static void _alarm_scan_sources(const String &dir, int depth, String &json, int &count)
@@ -6680,7 +7060,13 @@ void run_audio_lightshow()
             // below total, and a value pinned near total is the choppiness signal.
             const uint32_t in_filled = player->inBufferFilled();
             const uint32_t in_total = in_filled + player->inBufferFree() + 1;
-            LOG("[AUDIO] rate=%u ch=%u bits=%u running=%d t=%u s file=%u heap=%u KB buf=%u/%u\n",
+            // The rail belongs in this line. It is the only periodic sample that
+            // keeps running while audio loads the board, and a brownout is read from
+            // the last line printed: [ADC] is every 60 s and gated by a 40 mV
+            // deadband, so on its own it can be minutes stale. Same single ADC path
+            // the status card uses (readings.h).
+            adc_sample_battery();
+            LOG("[AUDIO] rate=%u ch=%u bits=%u running=%d t=%u s file=%u heap=%u KB buf=%u/%u rail=%u mV\n",
                 player->getSampleRate(),
                 player->getChannels(),
                 player->getBitsPerSample(),
@@ -6688,7 +7074,7 @@ void run_audio_lightshow()
                 (unsigned)player->getAudioCurrentTime(),
                 (unsigned)player->getFilePos(),
                 (unsigned)(ESP.getFreeHeap() / 1024),
-                (unsigned)in_filled, (unsigned)in_total);
+                (unsigned)in_filled, (unsigned)in_total, (unsigned)adcVoltage);
         }
     }
     // After player->loop(): detects a stream that never produced audio, or one
