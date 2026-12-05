@@ -51,7 +51,13 @@ void adc_sample_battery();
 #define TELEM_NVS_NS "logs"
 
 #define TELEM_BUDGET_KB 16384UL      // reporting threshold, not an enforced cap
-#define TELEM_QUEUE_LEN 8
+// Deep enough to outlast one track at the 120 s cadence (48 x 2 min = 96 min),
+// because a flush cannot happen while the decoder owns the card. At 8 the queue
+// held 16 minutes, so every playback session longer than that lost its head and
+// only the last 8 records survived — the 4 h 25 m hole in
+// docs/battery-24h-2026-12-02.md. telemetry_note_track_end() now flushes at each
+// track boundary, so this is the safety margin, not the mechanism.
+#define TELEM_QUEUE_LEN 48
 #define TELEM_KV_MAX 140
 #define TELEM_LINE_MAX 224
 #define TELEM_FLUSH_MS 5000UL
@@ -535,9 +541,20 @@ static bool _telem_write_all()
 
 static bool _telem_busy()
 {
-    // The SD bus is shared with the decoder; a flush can wait for it.
-    return audio_is_playing() || is_lightshow_playing();
+    // The SD bus is shared with the decoder, but only for local playback: a web
+    // stream arrives over Wi-Fi while the decoder feeds I2S, so the card is free
+    // and a radio session logs at the normal cadence. Treating "audio is playing"
+    // as "the card is busy" kept the whole radio path dark for no reason.
+    return (audio_is_playing() && !audio_is_radio()) || is_lightshow_playing();
 }
+
+// How many ordinary flushes the card deferral has swallowed. Climbing while a
+// local track plays is the proof that the deferral is real; flat, and the logger
+// is writing during playback whether it means to or not. Reported on the [AUDIO]
+// serial line and in /api/status.
+static uint32_t telem_deferred = 0;
+
+uint32_t telemetry_deferred_count() { return telem_deferred; }
 
 static void _telem_flush(bool force)
 {
@@ -557,7 +574,10 @@ static void _telem_flush(bool force)
     if (!force)
     {
         if (_telem_busy())
+        {
+            telem_deferred++;
             return;
+        }
         if ((int32_t)(millis() - telem_backoff_until) < 0)
             return;
     }
@@ -902,6 +922,26 @@ void telemetry_poll()
 // cannot come back from: mode switch, firmware update, light sleep.
 void telemetry_flush_now()
 {
+    _telem_flush(true);
+}
+
+// One battery record plus a forced flush, taken at a track boundary.
+//
+// This is the only instant in a playback session where the SD bus is free: the
+// decoder has read the current file to its end and the next connecttoFS() has
+// not opened anything yet. The I2S DMA still holds ~85 ms of audio (8 x 512 at
+// 48 kHz), so the append lands in the gap that already exists between tracks
+// rather than cutting into one.
+//
+// Called from the eof seam in wifi_portal.h, before the track advances, and from
+// audio_stop_all() so a user stop does not lose the tail either. Without it a
+// playback session is invisible to the log for as long as it lasts: _telem_busy()
+// defers every ordinary flush while the decoder runs.
+void telemetry_note_track_end()
+{
+    if (!telem_ready || !telem_enabled || telem_queue == nullptr)
+        return;
+    telemetry_note_volt();
     _telem_flush(true);
 }
 

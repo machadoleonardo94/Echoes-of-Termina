@@ -93,12 +93,23 @@ void telemetry_note_wake(uint32_t slept_s, const char *cause, uint32_t cycles);
 // main loop is not running and has to make its own record.
 void telemetry_note_volt();
 
+// One battery sample plus a forced flush, at a track boundary. The only moment in
+// a playback session where the SD bus is free, and therefore the only way a long
+// session reaches the card at all: an ordinary flush is deferred while the
+// decoder owns the bus.
+void telemetry_note_track_end();
+
 // Called after EVERY light-sleep cycle, not just the aggregated WAKE. Resets the
 // loop-stall baseline without writing a record: telemetry_note_wake() only
 // reports once per outer window (POWER_WAKE_LOG_CYCLES), but each 10 s cycle
 // still leaves a millis() gap that the stall detector would otherwise log as a
 // WDT event — 2,823 false records in one 8 h standby, one every 10 s.
 void telemetry_note_sleep_gap();
+
+// How many ordinary (non-forced) flushes were skipped because the card was busy.
+// A counter that climbs during local playback is the evidence that the deferral
+// is actually engaging, rather than the write path being unguarded.
+uint32_t telemetry_deferred_count();
 
 // Console: JSON summary and a full erase (returns bytes freed).
 String telemetry_status_json();
@@ -115,7 +126,9 @@ inline void telemetry_event(uint8_t, const char *) {}
 inline void telemetry_flush_now() {}
 inline void telemetry_note_wake(uint32_t, const char *, uint32_t) {}
 inline void telemetry_note_volt() {}
+inline void telemetry_note_track_end() {}
 inline void telemetry_note_sleep_gap() {}
+inline uint32_t telemetry_deferred_count() { return 0; }
 inline String telemetry_status_json() { return String("{\"enabled\":false,\"files\":0,\"bytes\":0,\"kb\":0,\"oldest\":\"\",\"free_kb\":0}"); }
 inline uint32_t telemetry_erase_all() { return 0; }
 

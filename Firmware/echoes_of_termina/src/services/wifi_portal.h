@@ -830,6 +830,10 @@ static void _radio_set_error(const String &error)
 // can show what was being played; the error does too, unless cleared here.
 static void _radio_stop(bool clear_error = true)
 {
+    // A stream never reaches eof, so this is its only terminal event. Emit it
+    // while radio_active still describes what stopped.
+    if ((radio_active || radio_starting) && telemetry_is_enabled())
+        telemetry_event(TELEM_RADIO, "ev=stop");
     radio_pending = false;
     radio_pending_url = "";
     radio_active = false;
@@ -1370,6 +1374,12 @@ static void _play_index(int idx)
     _log_sd_file(current_track.c_str());
     if (!player->connecttoFS(SD_MMC, current_track.c_str()))
         LOG("[AUDIO] connecttoFS FAILED for %s\n", current_track.c_str());
+    // The same event an explicit play writes. Without it an auto-advanced track
+    // produces an `eof` and no `start`, so a playlist reads as a run of endpoints
+    // with no beginnings — every track after the first is invisible to playtime
+    // analysis (2026-12-02 18:59:52: Katzenjammer ends, Astronomia runs 3 minutes
+    // and is only ever seen as an eof).
+    _telem_media(TELEM_AUDIO, player->isRunning() ? "start" : "error", current_track);
     player->setVolume(player_volume);
     LOG("[PORTAL] Playing: %s  (track %u/%u)\n", current_track.c_str(),
         (unsigned)(playlist_index + 1), (unsigned)playlist.size());
@@ -1658,8 +1668,10 @@ details[open] summary{margin-bottom:10px}
     <option value="2">FFT spread</option>
   </select>
   <div class="note">A song's own .echoes lightshow always takes priority. Brightness is
-    the strip's own level &mdash; it is independent of Volume. Pressing Play drops Wi-Fi,
-    so set both before you start a song.</div>
+    the strip's own level &mdash; it is independent of Volume. Max current caps the
+    strip's worst-case white draw (60&nbsp;mA per LED), so a long strip may be capped
+    below 100% brightness; raising it is what makes a long strip brighter. Pressing
+    Play normally keeps Wi-Fi up; only a tight heap drops it.</div>
 
   <label style="margin-top:10px">Mask layout (generated animations, 28-LED mask only)</label>
   <select id="layout">
@@ -3986,7 +3998,8 @@ static void _portal_status()
                   // Diagnostics flag only. The card's numbers (files, KB, free
                   // space) come from /api/logs on demand: walking the directory
                   // on every one-second status poll would be silly.
-                  ",\"logs\":{\"enabled\":" + String(telemetry_is_enabled() ? "true" : "false") + "}";
+                  ",\"logs\":{\"enabled\":" + String(telemetry_is_enabled() ? "true" : "false") +
+                  ",\"deferred\":" + String((unsigned long)telemetry_deferred_count()) + "}";
     _json_radio(json);
     json += "}";
     portal_server.send(200, "application/json", json);
@@ -4582,6 +4595,13 @@ static void _portal_stop()
 // restarts cleanly (the library's plain pauseResume leaves the stream choppy).
 static uint32_t _pause_file_pos = 0;
 
+// Both the console (/api/pause) and the gesture layer come through these two, so
+// the log lives here and the wrappers below do not repeat it.
+//
+// It has to log at all: a paused SD player freezes the playhead while the wall
+// clock keeps going, so in the [AUDIO] timeline a user pause looks exactly like a
+// stall (2026-12-02 14:28: one 10 s window advanced 3 s of playhead and 235 KB of
+// file, which is a ~5 s pause, not a fault). Only the button path used to log.
 static void _audio_pause()
 {
     if (player == nullptr)
@@ -4589,6 +4609,16 @@ static void _audio_pause()
     _pause_file_pos = player->getFilePos();
     player->pauseResume();
     portal_paused = true;
+    // pauseResume() drops m_f_running, so the decoder stops reading the card and
+    // this becomes the same free window as a track boundary. Record the pause and
+    // flush while the samples are still in RAM: a pause can last hours, the cell
+    // keeps draining through it, and without the record the log cannot tell a
+    // paused board from a stalled one (only the serial line above knows).
+    if (telemetry_is_enabled())
+        _telem_media(TELEM_AUDIO, "pause", current_track);
+    telemetry_note_track_end();
+    LOG("[CTRL] paused (SD player) at file %u B, t=%u s\n",
+        (unsigned)_pause_file_pos, (unsigned)player->getAudioCurrentTime());
 }
 
 static void _audio_resume()
@@ -4596,11 +4626,20 @@ static void _audio_resume()
     if (player == nullptr)
         return;
     // Re-seek to the paused byte: setFilePos() frame-aligns and re-syncs the
-    // decoder (see processLocalFile's m_resumeFilePos handling).
+    // decoder (see processLocalFile's m_resumeFilePos handling). The playhead is
+    // recomputed from that byte, so it can land a second or two either side of
+    // where the pause happened on a VBR file — hence the log below.
     if (_pause_file_pos > 0)
         player->setFilePos(_pause_file_pos);
+    // Still paused here, so the card is free and the cell has had the whole pause
+    // to relax: this is the closest thing to an open-circuit reading the log ever
+    // gets, and it has to be taken before pauseResume() reopens the tap.
+    if (telemetry_is_enabled())
+        _telem_media(TELEM_AUDIO, "resume", current_track);
+    telemetry_note_track_end();
     player->pauseResume();
     portal_paused = false;
+    LOG("[CTRL] resumed (SD player) from file %u B\n", (unsigned)_pause_file_pos);
 }
 
 static void _portal_pause()
@@ -7166,6 +7205,11 @@ void run_audio_lightshow()
         if (player_eof)
         {
             player_eof = false;
+            // The card is idle for this instant: the file was read to its end and
+            // the next connecttoFS() has not run. This is the only chance a long
+            // playback session gets to reach the log, so take the sample and flush
+            // before the track advances.
+            telemetry_note_track_end();
             // An alarm is one song: no next track, no loop. Finish here, which
             // stops the show, restores volume and re-enables WiFi.
             if (alarm_is_ringing())
@@ -7263,8 +7307,7 @@ bool audio_pause_now()
         return _radio_pause();
     if (player == nullptr || portal_paused || !player->isRunning())
         return false;
-    _audio_pause();
-    LOG("%s\n", "[CTRL] paused (SD player)");
+    _audio_pause(); // logs, with the resume byte
     return true;
 }
 
@@ -7275,8 +7318,7 @@ bool audio_resume_now()
         return _radio_resume();
     if (player == nullptr || !portal_paused)
         return false;
-    _audio_resume();
-    LOG("%s\n", "[CTRL] resumed (SD player)");
+    _audio_resume(); // logs
     return true;
 }
 
@@ -7415,6 +7457,17 @@ static void _release_audio()
     led_pcm_reset();
     player_eof = false;
     portal_paused = false;
+    // Every teardown path lands here — playlist replaced, the standby monitor
+    // releasing a stopped player, the alarm exit, a switch to radio — so the stop
+    // belongs here and not in each caller. Without it a session can play a track
+    // and end with no terminal event at all (2026-12-02: start 19:03:54, SLEEP
+    // 19:04:18, nothing in between). The card is free at this point: the decoder
+    // is about to be deleted.
+    if (current_track.length() > 0)
+    {
+        _telem_media(TELEM_AUDIO, "stop", current_track);
+        telemetry_note_track_end();
+    }
     current_track = "";
     playlist.clear();
     radio_active = false;
@@ -7447,8 +7500,8 @@ static void _release_audio()
 // gesture that must leave no audio running.
 void audio_stop_all()
 {
-    if (current_track.length() > 0)
-        _telem_media(TELEM_AUDIO, "stop", current_track);
+    // _release_audio() writes the stop and flushes the sample; a second event here
+    // would double it.
     _release_audio();
 }
 
