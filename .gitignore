@@ -75,6 +75,11 @@ fp-info-cache
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+# Editor state that names THIS machine: the pioarduino switches and the build
+# tasks carry a signed-Python path and a COM port. Section 7 tracks
+# extensions.json on purpose; these two do not belong beside it.
+**/.vscode/settings.json
+**/.vscode/tasks.json
 .DS_Store
 Thumbs.db
 desktop.ini
