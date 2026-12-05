@@ -341,6 +341,19 @@ static void _led_apply(uint16_t count)
         (unsigned)_led_estimate_ma(majora_led_count, eff),
         led_off_override ? " [session off]" : "");
 
+    // Put the strip OUT, for real. A WS2812 latches its last frame and keeps
+    // displaying it while the MCU resets (the LEDs are powered independently), so a
+    // board that reset with a lit strip starts the next boot with that load on the
+    // rail — and the radio start a few hundred ms later is the heaviest moment this
+    // board has. Field log 2026-12-02: a 144-LED strip at the 38/255 ceiling plus
+    // `[NET] radio start: cell 3360 mV` browned the rail out four times in a row.
+    //
+    // This has to happen HERE, not next to majora.begin(): clear() only zeroes the
+    // RAM buffer, and a show() before updateLength() above would transmit the
+    // constructor's default length, leaving the rest of a longer strip still lit.
+    majora.clear();
+    majora.show();
+
     // The rate follows the count, so it belongs in the same log block.
     led_log_frame_plan();
 }
