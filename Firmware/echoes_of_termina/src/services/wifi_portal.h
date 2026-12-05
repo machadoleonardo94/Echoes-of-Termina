@@ -19,8 +19,8 @@
 //*!                           without PSRAM, so this endpoint repurposes the same
 //*!                           path the long-press show uses.
 //*!    POST /api/play-last → start the last remembered source the same way an
-//*!                           idle click does: the last radio favourite, or a
-//*!                           standalone SD show. 409 when nothing is remembered.
+//*!                           idle click does: the exact stream URL, or the exact
+//*!                           SD file last played. 409 when nothing is remembered.
 //*!    POST /api/stop      → stop playback
 //*!    POST /api/pause     → toggle pause/resume; optional body: state=pause|resume
 //*!    POST /api/next      → next track in current folder
@@ -223,6 +223,8 @@ static void _release_audio();
 static void _service_pending_play_last();
 void audio_stop_all();
 void trigger_standalone_show();
+bool audio_play_last_sd();
+bool audio_last_sd_available();
 // Declared here because services/power_saving.h is included AFTER this file: the
 // console's Power off button reaches a function the portal cannot otherwise see.
 void power_saving_power_off();
@@ -846,14 +848,17 @@ static void _radio_stop(bool clear_error = true)
 // ---------------------------------------------------------------------------
 //
 // "Play the last source" is why the wall product needs no menu: a mask that is
-// used the same way every evening should come back to the same thing. The KIND is
-// persisted; the stream URL is not, because a URL can go stale — the last used
-// favourite is what comes back, and an empty slot falls through to the first
-// usable one.
+// used the same way every evening should come back to the same thing. The KIND and
+// the actual path are both persisted, so a cold boot returns to the same stream or
+// the same SD file instead of a random show. The radio URL and the SD path are
+// separate keys: losing Wi-Fi must still leave the last card source playable, and
+// leaving the card unplugged must not erase the last station.
 //
-// The kind is cached in RAM as well: /api/status reports it on every poll, and a
-// NVS read per poll is pointless for a value only this file writes.
+// The values are cached in RAM as well: /api/status reports the kind on every poll,
+// and an NVS read per poll is pointless for values only this file writes.
 static String _last_source_kind;
+static String _last_radio_url;
+static String _last_sd_path;
 static bool _last_source_kind_loaded = false;
 
 static void _last_source_kind_load()
@@ -870,6 +875,12 @@ static void _last_source_kind_load()
     _last_source_kind = internal_storage.isKey("last")
                             ? internal_storage.getString("last", "")
                             : String();
+    _last_radio_url = internal_storage.isKey("url")
+                          ? internal_storage.getString("url", "")
+                          : String();
+    _last_sd_path = internal_storage.isKey("path")
+                        ? internal_storage.getString("path", "")
+                        : String();
     internal_storage.end();
 }
 
@@ -880,17 +891,35 @@ const char *audio_last_source_kind()
     return _last_source_kind.c_str();
 }
 
-static void _save_last_source(const char *kind)
+// The exact stream last opened, or the exact SD file last started. Either may be
+// empty independently — a device that only ever played the card has no URL.
+const char *audio_last_radio_url()
 {
     _last_source_kind_load();
-    if (_last_source_kind == kind)
+    return _last_radio_url.c_str();
+}
+
+const char *audio_last_sd_path()
+{
+    _last_source_kind_load();
+    return _last_sd_path.c_str();
+}
+
+static void _save_last_source(const char *kind, const String &path)
+{
+    _last_source_kind_load();
+    const bool radio = (strcmp(kind, "radio") == 0);
+    String &slot = radio ? _last_radio_url : _last_sd_path;
+    if (_last_source_kind == kind && slot == path)
         return; // play/stop loops must not wear flash on every press
 
     _last_source_kind = kind;
+    slot = path;
     internal_storage.begin("audio", false);
     internal_storage.putString("last", kind);
+    internal_storage.putString(radio ? "url" : "path", path);
     internal_storage.end();
-    LOG("[CTRL] last source: %s\n", kind);
+    LOG("[CTRL] last source: %s %s\n", kind, path.c_str());
 }
 
 bool audio_last_source_is_radio()
@@ -962,10 +991,24 @@ static int8_t _radio_last_or_first_favorite()
     return -1;
 }
 
-// Starts the last radio source for a click from idle. Returns the queued
-// favourite index (0-based) or -1 when there is no usable favourite.
+// Starts the remembered stream, or a favourite when the remembered URL is gone.
+//
+// Returns the queued favourite index (0-based), -2 when the exact remembered URL
+// was queued but is not one of the favourites, or -1 when nothing could be queued.
+// Callers must treat both non-negative and -2 as success.
 int8_t audio_radio_start_last()
 {
+    _last_source_kind_load();
+    _radio_load_favorites();
+
+    if (_radio_url_valid(_last_radio_url) && _radio_queue_url(_last_radio_url) >= 0)
+    {
+        for (uint8_t i = 0; i < RADIO_FAVORITE_COUNT; i++)
+            if (radio_favorites[i] == _last_radio_url)
+                return (int8_t)i;
+        return -2;
+    }
+
     return _radio_queue_favorite(_radio_last_or_first_favorite());
 }
 
@@ -1076,7 +1119,7 @@ static void _radio_open(const String &url)
     radio_starting = false;
     radio_paused = false;
     portal_paused = false;
-    _save_last_source("radio");
+    _save_last_source("radio", url);
     LOG("[RADIO] Stream connected (free heap %u KB)\n",
         (unsigned)(ESP.getFreeHeap() / 1024));
     {
@@ -1319,6 +1362,11 @@ static void _play_index(int idx)
     playlist_index = (size_t)idx;
     current_track = playlist[playlist_index];
     portal_paused = false;
+    // Keep the remembered source in step with auto-advance and next/previous, not
+    // just with an explicit play: after a playlist has moved on, "the last played
+    // path" is this track, and a cold boot should resume it rather than track 1.
+    if (!alarm_is_ringing() && SD_MMC.exists(current_track.c_str()))
+        _save_last_source("show", current_track);
     _log_sd_file(current_track.c_str());
     if (!player->connecttoFS(SD_MMC, current_track.c_str()))
         LOG("[AUDIO] connecttoFS FAILED for %s\n", current_track.c_str());
@@ -4405,11 +4453,11 @@ static void _portal_play()
 // POST /api/play-last — the console's Play button from idle.
 //
 // This is deliberately the same decision the idle click makes (see
-// ctrl_play_from_idle in controls.h): a remembered radio source means the last
-// favourite, a remembered card source means a standalone show. The one
-// difference is the fallback: the wall gesture starts a random show when no
-// source is remembered, while a button labelled Play must not start something
-// the user did not choose, so this answers 409 and leaves the deck idle.
+// ctrl_play_from_idle in controls.h): the remembered stream URL, or the exact SD
+// file last played. The one difference is the fallback: the wall gesture starts a
+// random show when nothing usable is remembered, while a button labelled Play must
+// not start something the user did not choose, so this answers 409 and leaves the
+// deck idle.
 static void _portal_play_last()
 {
     power_saving_note_http();
@@ -4449,16 +4497,25 @@ static void _portal_play_last()
         radio_error = "";
         radio_stall_retries = 0;
         int8_t fav = audio_radio_start_last();
-        if (fav < 0)
+        if (fav == -1)
         {
             portal_server.send(409, "text/plain",
-                               "the last source was the radio, but no favourite is saved");
+                               "the last source was the radio, but no stream is remembered or saved");
             return;
         }
-        String json = "{\"queued\":true,\"source\":\"radio\",\"favorite\":" +
-                      String((int)fav) + "}";
+        String json = "{\"queued\":true,\"source\":\"radio\"";
+        if (fav >= 0)
+        {
+            json += ",\"favorite\":" + String((int)fav);
+            LOG("[PORTAL] /api/play-last: radio favourite %u queued\n", (unsigned)(fav + 1));
+        }
+        else
+        {
+            json += ",\"path\":\"" + _json_escape(audio_last_radio_url()) + "\"";
+            LOG("[PORTAL] /api/play-last: remembered stream queued\n");
+        }
+        json += "}";
         portal_server.send(202, "application/json", json);
-        LOG("[PORTAL] /api/play-last: radio favourite %u queued\n", (unsigned)(fav + 1));
         return;
     }
 
@@ -4470,10 +4527,17 @@ static void _portal_play_last()
                                "the last source was the card, but no SD card is present");
             return;
         }
+        if (!audio_last_sd_available())
+        {
+            portal_server.send(409, "text/plain",
+                               "the last card source is no longer on the card");
+            return;
+        }
         pending_play_last = true;
         pending_play_last_at_ms = millis() + PENDING_PLAY_DELAY_MS;
         portal_server.send(202, "application/json", "{\"queued\":true,\"source\":\"show\"}");
-        LOG("%s\n", "[PORTAL] /api/play-last: standalone show queued");
+        LOG("[PORTAL] /api/play-last: last SD source queued: %s\n",
+            audio_last_sd_path());
         return;
     }
 
@@ -7412,7 +7476,7 @@ void audio_stop_all()
 // alongside the portal. Keeping Wi-Fi up means the console stays reachable
 // during playback; dropping it is still the fallback for long strips and tight
 // heaps, and still hands ~40 KB back.
-static void _play_standalone(const String &path, const char *show_path)
+static bool _play_standalone(const String &path, const char *show_path)
 {
     LOG("[PLAY] Standalone: %s\n", path.c_str());
 
@@ -7456,12 +7520,17 @@ static void _play_standalone(const String &path, const char *show_path)
     if (player == nullptr)
     {
         LOG("%s\n", "[PLAY] could not allocate the audio player");
-        return;
+        return false;
     }
 
-    // Remembered for the idle click, which replays the last KIND of source
-    // (docs/gesture-map-v3.md §4.3). Written only when it changes.
-    _save_last_source("show");
+    // Remembered for the idle click (docs/gesture-map-v3.md §4.3). The alarm is
+    // deliberately excluded: a 07:00 ring must not overwrite the source the user
+    // chose last night. Written BEFORE playback starts — NVS is flash, and a write
+    // while the decoder owns I2S is a dropout for nothing. Written only when it
+    // changes, so repeats cost no flash. A path that is not on the card is not
+    // remembered, or the next idle click would chase a file that never existed.
+    if (!alarm_is_ringing() && SD_MMC.exists(path.c_str()))
+        _save_last_source("show", path);
 
     _play_path(path);
 
@@ -7472,6 +7541,43 @@ static void _play_standalone(const String &path, const char *show_path)
         else
             LOG("%s\n", "[SHOW] Lightshow load failed");
     }
+    return player != nullptr && player->isRunning();
+}
+
+// Starts the remembered SD source — the exact file last played, or the first
+// playable file in the remembered folder when only the folder survived. Returns
+// false when there is nothing usable, so the caller can fall back to its own
+// default instead of pretending something started.
+bool audio_play_last_sd()
+{
+    if (!audio_last_sd_available())
+        return false;
+
+    String path = _last_sd_path;
+    File f = SD_MMC.open(path.c_str());
+    const bool had_file = (bool)f;
+    bool is_dir = (had_file && f.isDirectory());
+    if (!had_file)
+    {
+        // The file is gone; the folder it lived in is the fallback.
+        path = _parent_path(path);
+        File d = SD_MMC.open(path.c_str());
+        is_dir = (d && d.isDirectory());
+        if (d)
+            d.close();
+    }
+    if (f)
+        f.close();
+
+    if (!is_dir && !had_file)
+        return false; // neither the file nor its folder is openable
+
+    const String audio = is_dir ? _first_playable_in(path) : path;
+    if (audio.length() == 0)
+        return false;
+
+    LOG("[CTRL] resuming last SD source: %s\n", audio.c_str());
+    return _play_standalone(audio, nullptr);
 }
 
 // Runs a queued POST /api/play once its HTTP reply has had time to drain.
@@ -7498,7 +7604,8 @@ static void _service_pending_play_last()
         return; // still letting the reply reach the browser
 
     pending_play_last = false;
-    trigger_standalone_show();
+    if (!audio_play_last_sd())
+        LOG("%s\n", "[PORTAL] last SD source disappeared before it could start");
 }
 
 // Re-enables WiFi + the portal after a standalone show, so uploads resume

@@ -280,11 +280,12 @@ static void ctrl_click()
     LOG("%s\n", "[CTRL] next track");
 }
 
-// "Play" for this device: the last source, defaulting to a standalone show.
+// "Play" for this device: the exact last source, defaulting to a standalone show.
 //
-// The last source is persisted by wifi_portal.h when playback actually starts, so
-// a mask that has been taught to play the radio comes back to the radio after a
-// power cycle instead of a random show.
+// The branch is chosen by the remembered KIND, not by Wi-Fi. If the last thing
+// played was SD, the radio is never tried, even when Wi-Fi happens to be up. The
+// card is only a fallback when the remembered source WAS the radio and the stream
+// cannot start (no Wi-Fi, no remembered URL, no usable favourite).
 static void ctrl_play_from_idle()
 {
     if (active_mode != MODE_WIFI)
@@ -294,30 +295,59 @@ static void ctrl_play_from_idle()
         ctrl_deny("play: Bluetooth mode plays from the phone, not the card");
         return;
     }
-    if (!ctrl_may_run("play from idle (standalone show)"))
+    if (!ctrl_may_run("play from idle"))
         return;
 
-    // A stream needs the radio; with WiFi down there is nothing to tune into, so
-    // the card is the honest fallback until the AP/standby state machine lands.
-    if (audio_last_source_is_radio() && WiFi.status() == WL_CONNECTED)
+    if (audio_last_source_is_radio())
     {
-        int8_t fav = audio_radio_start_last();
-        if (fav >= 0)
+        // Last source = radio. Resume that stream; only if it cannot start does
+        // the card become a fallback.
+        if (WiFi.status() == WL_CONNECTED)
         {
-            LOG("[CTRL] idle click — restarting the radio (favourite %u)\n",
-                (unsigned)(fav + 1));
-            cue_play(CUE_PLAY);
-            ui_flash((uint8_t)(fav + 1), CTRL_BLUE);
-            return;
+            const int8_t fav = audio_radio_start_last();
+            if (fav != -1) // >= 0: favourite slot; -2: exact remembered URL
+            {
+                if (fav >= 0)
+                {
+                    LOG("[CTRL] idle click — restarting the radio (favourite %u)\n",
+                        (unsigned)(fav + 1));
+                    ui_flash((uint8_t)(fav + 1), CTRL_BLUE);
+                }
+                else
+                {
+                    LOG("%s\n", "[CTRL] idle click — resuming the remembered stream");
+                    ui_flash(1, CTRL_BLUE);
+                }
+                cue_play(CUE_PLAY);
+                return;
+            }
+            LOG("%s\n", "[CTRL] remembered stream unavailable — trying the last SD source");
         }
-        LOG("%s\n", "[CTRL] last source was the radio but no favourite is set — playing a show");
+        else
+        {
+            LOG("%s\n", "[CTRL] last source was radio but Wi-Fi is down — trying the last SD source");
+        }
     }
 
+    // Last source = SD (or the remembered radio could not start): resume the
+    // exact card path. The radio is deliberately not tried here.
     if (!sdcard)
     {
         ctrl_deny("play: no SD card");
         return;
     }
+
+    if (audio_last_sd_available())
+    {
+        LOG("[CTRL] idle click — resuming the last SD source: %s\n",
+            audio_last_sd_path());
+        cue_play(CUE_PLAY);
+        ui_flash(1, CTRL_BLUE);
+        if (audio_play_last_sd())
+            return;
+        LOG("%s\n", "[CTRL] last SD source failed to start — falling back to a show");
+    }
+
     LOG("%s\n", "[CTRL] idle click — starting a standalone show");
     cue_play(CUE_PLAY);
     trigger_standalone_show();
