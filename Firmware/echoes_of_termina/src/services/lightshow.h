@@ -32,11 +32,13 @@
 //*  (lightshow_set_playhead_ms) so the show stays locked to the song — pause
 //*  freezes it, stop clears it, seeks re-sync it.
 //*
-//*  Frame rate: derived from the strip length, not fixed. Driving the strip costs
-//*  ~29 us per LED (Adafruit's ESP32 path blocks for the whole RMT transfer), so a
-//*  single frame period cannot suit both a 28-LED mask and a 200-LED strip. See
-//*  lightshow_frame_period_ms(). FADEs decay by REAL elapsed time, so how fast a
-//*  fade fades does not depend on that period.
+//*  Frame rate: from a duty BUDGET, so it falls as the strip grows — 60 fps at 28
+//*  LEDs, ~18 fps at 144, ~13 fps at 200 — with 60 fps as the ceiling. Driving the
+//*  strip costs ~29 us per LED and Adafruit's ESP32 path blocks for the whole RMT
+//*  transfer, so the strip's share of the loop is fps x cost. It is that share, not
+//*  the frame period, that competes with the decoder; a 12-LED unit at 200 fps took
+//*  4.3% out of the audio. See lightshow_frame_period_ms(). FADEs decay by REAL
+//*  elapsed time, so how fast a fade fades does not depend on the rate.
 //? ------------------------------------------------------------------------------------------
 
 #include "shared/dependencies.h"
@@ -45,34 +47,100 @@
 // Configuration
 // ---------------------------------------------------------------------------
 
-// Frame period. A WS2812 frame costs 24 bits x 1.2 us = 28.8 us per LED plus
-// ~0.34 ms of fixed overhead (reset/latch and the RMT refill handshake). That
-// reproduces the figure the engine was originally tuned around: 28 LEDs ->
-// 28*0.0288 + 0.34 = 1.15 ms. The 2.5x margin keeps show() under ~40% duty so the
-// rest of the loop still has time for the decoder.
+// Frame rate: a duty BUDGET, not a fixed period and not a fixed fps.
 //
-// Yields exactly the old 5 ms at 28 LEDs (so existing mask shows are unchanged),
-// and stretches only as the strip grows: 8 ms at 96, 11 ms at 144, 15 ms at 200
-// LEDs — still ~66 fps at the top of the range.
+// A WS2812 frame costs 24 bits x 1.2 us = 28.8 us per LED plus ~0.34 ms of fixed
+// overhead, and Adafruit's ESP32 path blocks for the whole RMT transfer. So the
+// share of the loop the strip takes is
+//
+//     duty = fps x (0.34 + 0.0288 x LEDs) ms
+//
+// and it is the DUTY, not the frame period, that competes with the decoder. This
+// file used to derive the period from a 2.5x margin on the transfer time, which
+// on a 12-LED unit allowed 200 fps: 13.7% of the loop, of which 4.3% came out of
+// the audio as DMA underrun. Measured 2026-12-02 on the same 256 kbps track, read
+// from the [AUDIO] probe (file bytes per 10 s against the 32 000 B/s the bitrate
+// implies):
+//
+//   FFT animation at 200 fps   file advanced 5 826 816 B in 190.2 s = 95.7%
+//   FFT animation off           file advanced 3 843 072 B in 120.1 s = 100.0%
+//   FFT animation at 30 fps     file advanced 4 803 840 B in 150.1 s = 100.0%
+//
+// 100.0% with a 30 fps animation (2.1% duty) on the same file, same page: the
+// strip had been the whole deficit. From the 200 fps point and the 95.7% it gave,
+// the loop has roughly 13% of spare time on this board at 256 kbps; a 320 kbps
+// track costs a few points more, so the budget below is 8%, which keeps a margin
+// for the heavier files. Everything above that budget comes out of the audio.
+//
+// The consequence is the rate varying with the strip: a 28-LED mask gets the 60
+// fps ceiling, a 144-LED strip gets ~18 fps, a 200-LED strip ~13 fps. That is the
+// deliberate trade (owner, 2026-12-02): audio is the product, the strip is the
+// decoration, and the rate is allowed to fall before the sound does. Both knobs
+// are build flags so a bench strip can be walked up until the [AUDIO] `file` rate
+// stops reading 100% (see LIGHTSHOW_STRIP_DUTY_PCT and LIGHTSHOW_MAX_FPS).
+//
+// FADEs decay by REAL elapsed time, RAMPs interpolate off the playhead and the
+// envelope uses dt, so a lower rate costs smoothness only, never timing.
 #define LIGHTSHOW_LED_US 28.8f
 #define LIGHTSHOW_SHOW_OVERHEAD_MS 0.34f
-#define LIGHTSHOW_MIN_TIMESTEP_MS 5
-#define LIGHTSHOW_DUTY_MARGIN 2.5f
+
+// Share of the loop the strip may hold, transfer only (analysis is a fraction of
+// it at these rates: ~0.2 ms per FFT frame).
+#ifndef LIGHTSHOW_STRIP_DUTY_PCT
+#define LIGHTSHOW_STRIP_DUTY_PCT 8
+#endif
+
+// Ceiling on the refresh rate, whatever the strip length. 60 fps is the target for
+// the short strips; the budget above is what binds on a long one.
+#ifndef LIGHTSHOW_MAX_FPS
+#define LIGHTSHOW_MAX_FPS 60
+#endif
+
+// Transfer time of one frame for *leds* (ms).
+static inline float _lightshow_frame_cost_ms(uint16_t leds)
+{
+    return LIGHTSHOW_SHOW_OVERHEAD_MS + LIGHTSHOW_LED_US * (float)leds / 1000.0f;
+}
 
 // Not static: services/ui_feedback.h is included above this file (the renderers
 // yield to the overlay, so the overlay has to be declared first) and paces its own
 // frames with this. Same translation unit, so this is the only caller-facing change.
 uint16_t lightshow_frame_period_ms()
 {
-    float show_ms = LIGHTSHOW_SHOW_OVERHEAD_MS +
-                    LIGHTSHOW_LED_US * (float)majora_led_count / 1000.0f;
-    uint16_t period = (uint16_t)(show_ms * LIGHTSHOW_DUTY_MARGIN + 0.5f);
-    return period < LIGHTSHOW_MIN_TIMESTEP_MS ? LIGHTSHOW_MIN_TIMESTEP_MS : period;
+    // The slowest of the two limits: the budget (which binds on a long strip) and
+    // the rate ceiling (which binds on a short one).
+    float budget_ms = _lightshow_frame_cost_ms(majora_led_count) *
+                      100.0f / (float)LIGHTSHOW_STRIP_DUTY_PCT;
+    float ceiling_ms = 1000.0f / (float)LIGHTSHOW_MAX_FPS;
+    float period = (budget_ms > ceiling_ms) ? budget_ms : ceiling_ms;
+    return (uint16_t)(period + 0.5f);
+}
+
+// The duty the current strip actually spends, in tenths of a percent (41 = 4.1%).
+// Reported at boot so a bench strip's chosen rate explains itself in the log.
+uint16_t lightshow_frame_duty_x10()
+{
+    float cost_ms = _lightshow_frame_cost_ms(majora_led_count);
+    float period_ms = (float)lightshow_frame_period_ms();
+    if (period_ms <= 0.0f)
+        return 0;
+    return (uint16_t)(cost_ms * 1000.0f / period_ms + 0.5f);
 }
 
 // A stall longer than this is not a frame; decaying by the full gap would nuke
 // every fade at once. Seeks are handled separately by the playhead re-sync.
 #define LIGHTSHOW_MAX_FRAME_DT_S 0.5f
+
+// How far the playhead must move BACKWARDS before it counts as a seek (see
+// lightshow_set_playhead_ms). Only backward moves are seeks: a forward move is
+// what the streaming cursor catches up on, and re-syncing it instead is what
+// turned a single slow pass into a permanent stall (field log 2026-12-02).
+//
+// The value is the playhead's own resolution. getAudioCurrentTime() reports
+// whole seconds and _audio_position_ms() adds at most one second of
+// interpolation, so two consecutive readings may differ by up to a second with
+// no seek involved.
+#define LIGHTSHOW_SEEK_BACK_MS 1000
 
 #define MAX_ADDR_PER_INSTR 8     // explicit addresses per line (wildcard uses the all flag)
 #define LIGHTSHOW_LINE_LEN 160   // max parsed line length (long lines are truncated)
@@ -149,21 +217,72 @@ static uint16_t w_pixels_count = 0; // LEDs the buffer was sized for
 // Internal helpers
 // ---------------------------------------------------------------------------
 
+// Chunk buffer for the line reader.
+//
+// The first version of this function asked show_file.available() and
+// show_file.read() once per BYTE. In this core both are whole-stack calls:
+// available() is `size() - position()`, and position() is an lseek through the
+// VFS into FATFS, while read() enters the same stack for one byte. Per-byte cost
+// is therefore a per-byte round trip, and the cost of walking a show is linear
+// in a way that is invisible at 3.4 MB/s and brutal once the filesystem is busy
+// or slow: the 2026-12-02 field log spends 1.7 s between "Attaching" and
+// "Streaming" on a show that parses to zero commands, and the same walk inside
+// _lightshow_resync() costs 4.5 s at t=180 s of a song (with the decoder waiting
+// for the SD lock). The MP3 does not have this problem because the library reads
+// it in 16 KB chunks.
+//
+// One 256-byte read per chunk removes the per-byte overhead: the same walk is a
+// couple of milliseconds, and the decoder never notices a seek.
+//
+// The buffer is invalidated on every seek/re-open (they are all "go to byte 0"
+// today, but _lightshow_buf_reset() is separate so a future seek can use it).
+static uint8_t show_read_chunk[256];
+static size_t show_read_len = 0;
+static size_t show_read_pos = 0;
+
+static void _lightshow_buf_reset()
+{
+    show_read_len = 0;
+    show_read_pos = 0;
+}
+
+static void _lightshow_seek0()
+{
+    show_file.seek(0);
+    _lightshow_buf_reset();
+}
+
 // Reads one text line (no trailing CR/LF) into *buf* without heap allocation.
-// Returns true if a line (possibly empty) was read.
+// Returns true if any byte was consumed (a final line without a newline is
+// returned once, then the next call reports end of file).
 static bool _lightshow_read_line(char *buf, size_t buflen)
 {
     size_t i = 0;
-    while (show_file.available() && i < buflen - 1)
+    bool any = false;
+    for (;;)
     {
-        int c = show_file.read();
+        if (show_read_pos >= show_read_len)
+        {
+            size_t n = show_file.read(show_read_chunk, sizeof(show_read_chunk));
+            // 0 is end of file. A closed/invalid File returns (size_t)-1 from
+            // FS::File::read(), which the size check catches instead of setting
+            // show_read_len to a huge value.
+            if (n == 0 || n > sizeof(show_read_chunk))
+                break;
+            show_read_len = n;
+            show_read_pos = 0;
+        }
+        any = true;
+        char c = (char)show_read_chunk[show_read_pos++];
         if (c == '\n')
             break;
-        if (c != '\r')
-            buf[i++] = (char)c;
+        // Over-long lines are truncated (LIGHTSHOW_LINE_LEN), not split into a
+        // second bogus line: keep consuming to the newline and drop the tail.
+        if (c != '\r' && i + 1 < buflen)
+            buf[i++] = c;
     }
     buf[i] = '\0';
-    return i > 0 || show_file.available();
+    return any;
 }
 
 // Parses "M:SS[.mmm]" into milliseconds
@@ -365,7 +484,7 @@ static void _lightshow_advance()
 // Rewinds the stream and primes show_next with the first command.
 static void _lightshow_rewind()
 {
-    show_file.seek(0);
+    _lightshow_seek0();
     show_fired_count = 0;
     _lightshow_advance();
 }
@@ -390,7 +509,7 @@ static bool _lightshow_validate(uint32_t *cmd_count, uint16_t *track_count, uint
     bool have_prev = false;
     bool sorted = true;
 
-    show_file.seek(0);
+    _lightshow_seek0();
     while (_lightshow_read_line(line, sizeof(line)))
     {
         const char *p = line;
@@ -416,7 +535,7 @@ static bool _lightshow_validate(uint32_t *cmd_count, uint16_t *track_count, uint
         have_prev = true;
         count++;
     }
-    show_file.seek(0);
+    _lightshow_seek0();
 
     if (cmd_count)
         *cmd_count = count;
@@ -491,7 +610,7 @@ static void _lightshow_resync(uint32_t ms)
     for (int i = 0; i < (int)w_pixels_count; i++)
         w_pixels[i] = wellerman_pixel_t();
 
-    show_file.seek(0);
+    _lightshow_seek0();
     show_fired_count = 0;
 
     char line[LIGHTSHOW_LINE_LEN];
@@ -545,6 +664,9 @@ bool load_lightshow(const char *filepath)
         LOG("[Lightshow] Cannot open %s\n", filepath);
         return false;
     }
+    // Drop whatever the previous show left in the chunk buffer: the new file is
+    // a different stream at position 0.
+    _lightshow_buf_reset();
 
     // Validate before playing: an unsorted file would dump its remaining
     // commands in one burst mid-song (see the format note at the top).
@@ -647,13 +769,36 @@ bool is_lightshow_playing() { return show_playing; }
 uint16_t lightshow_loaded_count() { return show_fired_count; }
 
 // Feeds the engine with the current audio position (ms).
-// Detects seeks and re-syncs the show when the playhead jumps.
+//
+// Only a BACKWARD move is a seek. A forward move needs no rewind: the cursor is
+// behind the playhead by definition, and run_lightshow()'s catch-up loop fires
+// exactly the commands in between, in order, with their real timestamps — which
+// is also better for RAMPs than replaying them at one instant. The one thing a
+// catch-up cannot know is how long a caught-up FADE has already been decaying
+// (a re-sync approximates that with powf); it lands at full brightness and then
+// decays. That is a cosmetic difference for the sub-second jumps this path
+// actually sees, and it is the price of not stalling the decoder.
+//
+// This used to call anything beyond 150 ms a seek, in both directions. That
+// turned a stalled loop into a trap (field log 2026-12-02, V1/N4, 12 LEDs):
+// resuming a paused track mid-song moved the playhead by one whole second
+// (getAudioCurrentTime() has 1 s granularity, and _audio_position_ms() stops
+// interpolating once a pass is slower than 1 s), so the resume re-synced the
+// show. The re-sync walks the .echoes file from byte 0, which cost seconds by
+// two minutes into a song — which starved the decoder, so the NEXT pass also
+// advanced the playhead by more than 150 ms and re-synced again. The cost grows
+// with the playhead, so it never recovers: [LOOP] audio blocked 3472 ms at
+// t=133 s, 4511 ms at t=180 s, playback at ~1/4.7 real time, and the stutter
+// ended only when the track changed to one whose .echoes has no commands.
+//
+// The 1 s of slack is the playhead's own resolution: it can only be reported in
+// whole seconds, so two consecutive readings may differ by up to a second
+// without anything having seeked. See LIGHTSHOW_SEEK_BACK_MS.
 void lightshow_set_playhead_ms(uint32_t ms)
 {
     if (!show_playing)
         return;
-    // A backward move, or a forward jump beyond 150 ms, is a seek
-    if (ms + 150 < show_last_pos_ms || ms > show_last_pos_ms + 150)
+    if (ms + LIGHTSHOW_SEEK_BACK_MS < show_last_pos_ms)
         _lightshow_resync(ms);
     show_playhead_ms = ms;
     show_last_pos_ms = ms;
@@ -662,7 +807,7 @@ void lightshow_set_playhead_ms(uint32_t ms)
 // One-entry memo for the fade decay factor. Consecutive fading pixels almost
 // always share a FADE percentage and every pixel shares the frame's dt, so this
 // turns a powf per pixel per frame into one per frame — worth having because the
-// cost would otherwise scale with the strip length (200 LEDs at 66 fps).
+// cost would otherwise scale with the strip length (200 LEDs at 30 fps).
 static float _lightshow_decay(float retention, float dt_s)
 {
     static float c_ret = -1.0f, c_dt = -1.0f, c_decay = 1.0f;

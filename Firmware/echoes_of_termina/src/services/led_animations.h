@@ -219,9 +219,11 @@ static void led_pcm_analyze(uint16_t window, uint32_t *mean_abs_out, uint32_t *p
 #define LED_ENV_WINDOW 512 // ~12 ms at 44.1 kHz: responsive without chasing transients
 
 // Activity window. Judged over a WINDOW, not per frame: A2DP delivers ~43 blocks/s
-// (1024 frames each, measured) while the pump runs at ~66 fps, so most frames see no
-// new block — that is normal, not silence. A real pause or stop stops blocks
-// entirely, so this still reaches zero within the timeout.
+// (1024 frames each, measured) while the pump runs at ~30 fps (LIGHTSHOW_MIN_FRAME_MS),
+// so most frames see no new block — that is normal, not silence. A real pause or stop
+// stops blocks entirely, so this still reaches zero within the timeout.
+// 150 ms also has to stay above the block interval (~23 ms) with room for a few
+// dropped frames, which is what makes it work at any frame rate.
 #define LED_PCM_ACTIVE_TIMEOUT_MS 150
 
 // Level mapping, in mean-abs terms over the window (fraction of full scale).
@@ -922,11 +924,12 @@ void run_led_animation()
     // decoder does not even exist.
     //
     // Measured on the Echoes V1 board: A2DP delivers 215 blocks per 5000 ms = 43
-    // blocks/s, so a block arrives every ~23 ms while this pump runs at ~66 fps
-    // (15 ms at 200 LEDs). Judging activity per frame — "did a block arrive since
-    // the last frame?" — is therefore false on roughly a third of frames, and the
-    // old code read that as silence: the bar sagged and the FFT bands dipped, once
-    // per frame, at the frame rate. Activity is a WINDOW question, not a frame one.
+    // blocks/s, so a block arrives every ~23 ms while this pump runs at ~30 fps
+    // (33 ms, LIGHTSHOW_MIN_FRAME_MS). Judging activity per frame — "did a block
+    // arrive since the last frame?" — is therefore false on roughly a third of
+    // frames, and the old code read that as silence: the bar sagged and the FFT
+    // bands dipped, once per frame, at the frame rate. Activity is a WINDOW
+    // question, not a frame one.
     uint32_t total = led_pcm_total;
     if (total != last_pcm_total)
     {
@@ -1064,12 +1067,33 @@ void set_led_anim_mode(uint8_t m)
 uint8_t led_anim_mode_get() { return (uint8_t)led_anim_mode; }
 const char *led_anim_mode_name() { return _led_anim_mode_name((uint8_t)led_anim_mode); }
 
+// The rate the strip will run at, and what it costs the loop. Called from both the
+// boot path and a runtime count change (led_config.h _led_apply), because the rate
+// is a function of the strip length: a 144-LED bench test must be able to see which
+// rate was chosen and against which budget without reading the source. `duty` is
+// the transfer time as a share of the loop — the number that competes with the
+// decoder, not the frame rate itself.
+void led_log_frame_plan()
+{
+    uint16_t period = lightshow_frame_period_ms();
+    uint16_t duty_x10 = lightshow_frame_duty_x10();
+    // Rounded rate: the period is whole milliseconds, so a 60 fps ceiling is
+    // 17 ms = 58.8 fps and prints as 59.
+    LOG("[LED] frame plan: %u LEDs -> %u fps (%u ms/frame, %u.%u%% of the loop, budget %u%%)\n",
+        (unsigned)majora_led_count,
+        (unsigned)(period ? ((1000u + period / 2u) / period) : 0),
+        (unsigned)period,
+        (unsigned)(duty_x10 / 10), (unsigned)(duty_x10 % 10),
+        (unsigned)LIGHTSHOW_STRIP_DUTY_PCT);
+}
+
 // Boot path: read the persisted animation and mask layout. Reports the tap state,
 // and warns about the one source format the tap cannot read.
 void apply_led_anim_config()
 {
     load_led_anim_mode();
     load_led_layout();
+
     LOG("[LED] Animation: %s (default %s)\n",
         _led_anim_mode_name((uint8_t)led_anim_mode),
         _led_anim_mode_name((uint8_t)LED_ANIM_DEFAULT));
