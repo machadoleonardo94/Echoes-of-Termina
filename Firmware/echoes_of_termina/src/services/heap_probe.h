@@ -1,6 +1,8 @@
 #if !defined(SERVICE_HEAP_PROBE)
 #define SERVICE_HEAP_PROBE
 
+#include "shared/dependencies.h"
+
 //? ------------------------------------------------------------------------------------------
 //*! Temporary boot probe — DELETE once the boot-time corruption is confirmed gone.
 //*!
@@ -14,9 +16,6 @@
 //*  API that dereferences it would panic. The heap_caps_* calls used here only
 //*  read byte counters, so they never touch the TLSF handle either.
 //? ------------------------------------------------------------------------------------------
-
-#include "shared/dependencies.h"
-
 void heap_probe(const char *tag)
 {
     uint32_t spi_total = (uint32_t)heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
