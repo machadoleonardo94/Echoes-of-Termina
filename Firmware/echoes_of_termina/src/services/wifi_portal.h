@@ -7542,12 +7542,23 @@ void audio_stop_all()
 // With the vendored 8x512 DMA the player is ~30 KB, the MP3 decoder ~23 KB, the
 // input ring 4.8 KB and a .echoes show 1.5 KB (28 LEDs) to 10.4 KB (200). That
 // fits with the portal up on a 28-LED mask, which is why the old unconditional
-// teardown is now a decision. A long strip still does not fit — its RMT frame is
-// 13.8-19.2 KB — and neither does a board that is already short on heap, so those
-// keep the old behaviour.
+// teardown is now a decision. What a long strip adds is its RMT encoding buffer
+// (~96 B per LED, 13.8 KB at 144), which is already committed by the time Play is
+// pressed — so the free-heap figure below is the honest one and there is no
+// separate strip-length gate.
+//
+// There used to be a third, `SD_KEEP_WIFI_MAX_LEDS 56`: above 56 LEDs the radio
+// was dropped during playback regardless of heap. It went on 2026-12-02 because it
+// took the console away on a 144-LED strip that had 123 KB free, and the owner's
+// rule is that losing the console is worse than losing frame rate — the frame rate
+// already falls with the strip (lightshow.h). Both raw thresholds stay overridable
+// for a bench build; nothing else decides this.
+#ifndef SD_KEEP_WIFI_AUDIO_KB
 #define SD_KEEP_WIFI_AUDIO_KB 70 // pre-player free, no show attached
-#define SD_KEEP_WIFI_SHOW_KB 85  // pre-player free, .echoes show attached
-#define SD_KEEP_WIFI_MAX_LEDS 56 // above this the RMT frame dominates
+#endif
+#ifndef SD_KEEP_WIFI_SHOW_KB
+#define SD_KEEP_WIFI_SHOW_KB 85 // pre-player free, .echoes show attached
+#endif
 
 // Plays *path*, optionally attaching a specific lightshow.
 //
@@ -7580,7 +7591,16 @@ static bool _play_standalone(const String &path, const char *show_path)
 
     const uint32_t free_kb = ESP.getFreeHeap() / 1024;
     const uint32_t need_kb = show_expected ? SD_KEEP_WIFI_SHOW_KB : SD_KEEP_WIFI_AUDIO_KB;
-    const bool keep_wifi = (free_kb >= need_kb) && (majora_led_count <= SD_KEEP_WIFI_MAX_LEDS);
+    // Heap only. The strip length used to be a second gate (SD_KEEP_WIFI_MAX_LEDS,
+    // 56), and on 2026-12-02 it dropped the console on a 144-LED strip at 123 KB
+    // free — the heap rule alone would have kept the radio up. Owner's rule the same
+    // day: losing the console is worse than losing frame rate, and the frame rate
+    // already falls with the strip (lightshow.h), so the strip length is the wrong
+    // thing to gate on. What actually consumes the heap at a long strip is the RMT
+    // encoding buffer (~96 B per LED), and by the time Play is pressed the strip has
+    // already drawn frames at that length, so `free_kb` excludes it — the figure
+    // below is the one the player will really see.
+    const bool keep_wifi = (free_kb >= need_kb);
 
     if (keep_wifi)
     {
