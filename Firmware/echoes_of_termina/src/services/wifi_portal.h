@@ -1509,8 +1509,20 @@ static String _find_lightshow_for(const String &audio_path)
 }
 
 // Loads and attaches the lightshow for *audio_path* (or stops any running one).
+//
+// ONLY a Lightshows project can have a show. Everything else — the plain-audio
+// library under /Echoes/Music included — must not even look: no card access, and
+// no "[Lightshow] No .echoes found" line per track. That line read as "the
+// firmware went hunting on the card for this song", which it never did, and the
+// rule it was standing in for is worth stating once: the show lives next to the
+// audio file, and only /Echoes/Lightshows/<project>/ has that shape.
 static void _sync_lightshow(const String &audio_path)
 {
+    if (!audio_path.startsWith("/Echoes/Lightshows/"))
+    {
+        lightshow_stop();
+        return;
+    }
     String show = _find_lightshow_for(audio_path);
     if (show.length() == 0)
     {
@@ -1748,7 +1760,7 @@ details[open] summary{margin-bottom:10px}
     <button class="btn" id="mkdirbtn">New Folder</button>
   </div>
   <div id="files" style="margin-top:10px"><span class="empty">Loading&hellip;</span></div>
-  <div class="note">Select multiple files for a full song pack (audio, .chart, .echoes, .ini, art). With a folder name they're bundled together; without, music goes to /Music and .echoes to /Lightshows.</div>
+  <div class="note">Select multiple files for a full song pack (audio, .chart, .echoes, .ini, art). With a folder name they're bundled together; without, music goes to /Echoes/Music and .echoes to /Echoes/Lightshows.</div>
 </div>
 
 <script>
@@ -2727,7 +2739,9 @@ code{font-family:ui-monospace,monospace;font-size:.72rem;color:#aadcff;overflow-
   </div>
   <div class="note" id="sdbench-out">Writes a 512 KB test file, reads it back in 4 KB and
     512 B chunks, then times the largest media file. Takes a few seconds, and only runs
-    with no track or lightshow loaded.</div>
+    with no track, <b>internet radio</b> or lightshow playing. That radio is the web
+    stream, not Wi-Fi &mdash; stopping it leaves this page connected. Press <b>Stop</b>
+    in Now Playing first.</div>
   <div class="note" style="margin-top:8px">This page polls the board in the
     background, and a poll is <b>not</b> activity: the radio drops five minutes after
     your last click, and the page goes offline with it. Press the mask (or hold
@@ -5195,14 +5209,27 @@ static void _portal_logs_erase()
 //
 // Refused while the decoder or a lightshow owns the SD bus: the write test would
 // starve a track, and a paused player still holds the decoder's buffers.
+//
+// "Owns the bus" means the decoder is running or paused on something, NOT that
+// an Audio object exists. Stop on the deck calls stopSong(), which closes the
+// card file but keeps the object allocated for the next play. Testing
+// `player != nullptr` therefore answered 409 to a Stop the user had just pressed,
+// and the only release path left was the five-minute standby — which drops Wi-Fi
+// and the console with it, so the button could never be reached again. The
+// internet radio is different: _radio_stop() releases the object outright.
 static void _portal_sdbench()
 {
     power_saving_note_http();
-    if (player != nullptr || is_lightshow_playing() ||
+    const bool decoder_on_card =
+        player != nullptr && (player->isRunning() || portal_paused);
+    if (decoder_on_card || is_lightshow_playing() ||
         radio_active || radio_starting || radio_pending)
     {
+        // Say which "radio": the internet stream, not the Wi-Fi the console
+        // arrived on. Turning Wi-Fi off would close the page that hosts this
+        // button, which is exactly the reading the old wording invited.
         portal_server.send(409, "application/json",
-                           "{\"ok\":false,\"error\":\"stop audio, radio or the lightshow first\"}");
+                           "{\"ok\":false,\"error\":\"stop the SD track, the internet radio or the lightshow first\"}");
         return;
     }
 

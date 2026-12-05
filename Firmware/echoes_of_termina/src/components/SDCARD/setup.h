@@ -48,19 +48,32 @@ bool setup_SDCARD()
     uint64_t cardSize = SD_MMC.cardSize() / (1024 * 1024);
     LOG("[SD CARD] size %llu MB\n", cardSize);
 
-    // Dedicated top-level folders for the media library. Idempotent: only
-    // create when missing so the log stays clean on subsequent boots.
-    if (!SD_MMC.exists("/Echoes"))
-        createDir(SD_MMC, "/Echoes");
-    if (!SD_MMC.exists("/Echoes/Music"))
-        createDir(SD_MMC, "/Echoes/Music");
-    if (!SD_MMC.exists("/Echoes/Lightshows"))
-        createDir(SD_MMC, "/Echoes/Lightshows");
-    // Diagnostics log folder (services/telemetry.h). Created unconditionally: it
-    // stays empty until the user opts in, and the telemetry layer then never has
-    // to branch on its absence.
-    if (!SD_MMC.exists("/Echoes/logs"))
-        createDir(SD_MMC, "/Echoes/logs");
+    // The project's folder contract, created on every boot when absent:
+    //   /Echoes/Music        plain audio library
+    //   /Echoes/Lightshows   one project per folder (audio + .echoes)
+    //   /Echoes/logs         opt-in telemetry (services/telemetry.h)
+    //   /Echoes/Messages     voice packs for cues (services/audio_cues_api.h)
+    // A missing Messages folder used to be silent until the first cue failed to
+    // find its pack, so the whole set is checked here rather than where each
+    // feature happens to need it. Names are the canonical capitalised ones the
+    // rest of the firmware uses; FAT is case-insensitive, but keeping one spelling
+    // avoids paths that only resolve on some cards.
+    static const char *kProjectDirs[] = {
+        "/Echoes",
+        "/Echoes/Music",
+        "/Echoes/Lightshows",
+        "/Echoes/logs",
+        "/Echoes/Messages",
+    };
+    for (const char *dir : kProjectDirs)
+    {
+        if (SD_MMC.exists(dir))
+            continue;
+        createDir(SD_MMC, dir);
+        LOG(SD_MMC.exists(dir) ? "[SD CARD] Created %s\n"
+                               : "[SD CARD] Could not create %s\n",
+            dir);
+    }
 
     // Unfinished uploads (".part") from a reset, a brownout or a phone that left
     // the transfer: dropped here, while nothing else is using the card. Silence
