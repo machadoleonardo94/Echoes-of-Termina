@@ -241,20 +241,38 @@ static void led_pcm_analyze(uint16_t window, uint32_t *mean_abs_out, uint32_t *p
 // distribution whose typical value sits well below the long-window mean. Calibrating
 // a fast detector from a slow average under-drives it, every time.
 //
-// Attempt 3 (these values): more gain and a gamma to lift the midrange, so the bar
-// uses its whole length instead of the bottom third:
-//     FLOOR 0.003  ~= -51 dBFS   (below this: dark)
-//     CEIL  0.070  ~= -25 dBFS   (and above: full)
-//     GAMMA 0.6                  (expands the low/mid range upward)
-// LED_ENV_TELEMETRY now logs the actual short-window numbers once a second, so the
-// next adjustment can be made from data instead of by eye.
+// Attempt 4 (2026-12-02, from LED_ENV_TELEMETRY on a real 144-LED strip): the
+// window was simply in the wrong place. Attempt 3 put CEIL at 0.070 = -23 dBFS and
+// every loud track pinned the bar at full, because the material it was calibrated
+// on averaged -30..-23 dBFS while these masters sit at -21..-11. Measured over two
+// tracks (short-window mean|s| of the 12 ms detector, one sample per second):
+//
+//     quietest passage   152  = -46.7 dBFS
+//     typical body      2457..4478 = -22.5..-17.3 dBFS
+//     loudest 10 s      9252  = -11.0 dBFS
+//
+// A 36 dB spread, but consistent across tracks and masters — so a fixed window is
+// still right and an auto-gain is not needed. These values put the quiet passage
+// near the bottom and the loud material around two thirds, leaving the top for
+// real peaks instead of parking there:
+//
+//     FLOOR 0.0018  ~= -55 dBFS   (below this: dark)
+//     CEIL  0.350   ~= -9 dBFS    (and above: full)
+//     GAMMA 0.6                   (lifts the low/mid range upward)
+//
+// Predicted bar heights for the measured means (of 72 lit LEDs at 144):
+//     152 -> 4    671 -> 13   2457 -> 28   4343 -> 40   9252 -> 63
+//     481 -> 11   1106 -> 18  2767 -> 30   4478 -> 41   (peaks may still pin)
+//     594 -> 12   2349 -> 28  3180 -> 33   6662 -> 52
+//
+// LED_ENV_TELEMETRY is still ON in this build so the numbers can confirm the model;
+// it comes off in the next one.
 //
 // CAVEAT worth knowing: the tap is pre-ESP32-volume but NOT pre-source-volume — a
 // phone applies its own volume before the A2DP stream is encoded — so a much louder
-// source will sit higher and can pin the bar at full. LED_ENV_CEIL is the knob; the
-// alternative is an auto-gain that tracks the source level.
-#define LED_ENV_FLOOR 0.003f
-#define LED_ENV_CEIL 0.070f
+// source will sit higher and can still pin the bar. LED_ENV_CEIL is the knob.
+#define LED_ENV_FLOOR 0.0018f
+#define LED_ENV_CEIL 0.350f
 #define LED_ENV_GAMMA 0.6f
 
 // Logs the raw short-window level and the resulting bar height every LED_ENV_TELEMETRY_MS
@@ -283,19 +301,42 @@ static void _anim_set(uint16_t idx, uint8_t r, uint8_t g, uint8_t b)
         majora.setPixelColor(idx, majora.Color(r, g, b));
 }
 
-// Bar colour: deep blue at the bottom rising to white at the top, so the level
-// reads at a glance. Written at full scale deliberately — the brightness ceiling
-// applied via majora.setBrightness() scales it down at output, so these values do
-// not need to know about the strip length or the current budget.
+// Bar colour: a VU ramp, deep blue at the bottom through cyan and green to amber
+// and red at the top. Colour is a function of POSITION along the bar, like a
+// hardware VU meter, so a given LED always means the same level and the mask reads
+// as a level scale rather than a blob. (It used to run blue -> white, which made
+// the top of the bar indistinguishable from the peak marker: the marker is amber,
+// so a busy passage looked like a permanently yellow tip.)
+//
+// Written at full scale deliberately — the brightness ceiling applied via
+// majora.setBrightness() scales it down at output, so these values do not need to
+// know about the strip length or the current budget.
+static uint8_t _lerp_u8(uint8_t a, uint8_t b, float f)
+{
+    return (uint8_t)((float)a + ((float)b - (float)a) * f);
+}
+
 static void _anim_level_colour(float t, uint8_t *r, uint8_t *g, uint8_t *b)
 {
+    static const uint8_t stop[5][3] = {
+        {0, 40, 255},  // 0.00 blue
+        {0, 190, 255}, // 0.25 cyan
+        {0, 220, 40},  // 0.50 green
+        {255, 190, 0}, // 0.75 amber
+        {255, 16, 0},  // 1.00 red
+    };
     if (t < 0.0f)
         t = 0.0f;
     if (t > 1.0f)
         t = 1.0f;
-    *r = (uint8_t)(20.0f + 235.0f * t * t);
-    *g = (uint8_t)(60.0f + 195.0f * t);
-    *b = (uint8_t)(140.0f + 115.0f * t);
+    float x = t * 4.0f; // 0..4 across the four segments
+    uint8_t i = (uint8_t)x;
+    if (i > 3)
+        i = 3;
+    float f = x - (float)i;
+    *r = _lerp_u8(stop[i][0], stop[i + 1][0], f);
+    *g = _lerp_u8(stop[i][1], stop[i + 1][1], f);
+    *b = _lerp_u8(stop[i][2], stop[i + 1][2], f);
 }
 
 // Fills from the centre outward, mirrored, so the bar grows symmetrically about
@@ -360,7 +401,9 @@ static void led_anim_render_envelope()
         _anim_set(half, (uint8_t)(r * frac), (uint8_t)(g * frac), (uint8_t)(b * frac));
     }
 
-    // Peak marker: a warm dot at the highest level seen recently, on both sides.
+    // Peak marker: a WHITE dot at the highest level seen recently, on both sides.
+    // White because the top of the bar is red now — the old amber dot sat right next
+    // to it in hue and read as "the tip is yellow".
     float peak_f = led_env_peak * (float)half;
     if (peak_f >= 1.0f && half > 0)
     {
@@ -369,15 +412,15 @@ static void led_anim_render_envelope()
             k = (uint16_t)(half - 1);
         if (env != nullptr)
         {
-            _anim_set((uint16_t)(env[k] - 1), 255, 140, 0);
-            _anim_set((uint16_t)(env[27 - k] - 1), 255, 140, 0);
+            _anim_set((uint16_t)(env[k] - 1), 255, 255, 255);
+            _anim_set((uint16_t)(env[27 - k] - 1), 255, 255, 255);
         }
         else
         {
             uint16_t left = (uint16_t)(half - 1 - k);
             uint16_t right = (total & 1) ? (uint16_t)(half + 1 + k) : (uint16_t)(half + k);
-            _anim_set(left, 255, 140, 0);
-            _anim_set(right, 255, 140, 0);
+            _anim_set(left, 255, 255, 255);
+            _anim_set(right, 255, 255, 255);
         }
     }
 }
