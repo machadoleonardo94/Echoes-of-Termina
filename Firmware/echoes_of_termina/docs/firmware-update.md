@@ -209,7 +209,7 @@ The flags live in [`platformio.ini`](../platformio.ini):
 
 ```ini
 -DECHOES_FW_VERSION=\"0.9.1-pre\"
--DECHOES_BUILD_ID=52
+-DECHOES_BUILD_ID=64
 -DECHOES_BOARD_ID=\"echoes-v1-n8\"
 -DECHOES_FLASH_MB=8
 -DECHOES_HAS_PSRAM=0
