@@ -898,19 +898,51 @@ bool audio_last_source_is_radio()
     return strcmp(audio_last_source_kind(), "radio") == 0;
 }
 
-// Queues a stream open behind the loop. Never connects from here: _radio_open()
-// talks to the host for seconds, and this is reached from a button handler.
-static int8_t _radio_queue_favorite(int8_t slot)
+// True when the remembered SD file (or a playable file inside the remembered
+// folder) is still on the card. Used by the console before it promises a start.
+bool audio_last_sd_available()
 {
-    if (slot < 0 || slot >= RADIO_FAVORITE_COUNT)
-        return -1;
-    if (!_radio_url_valid(radio_favorites[(uint8_t)slot]))
+    _last_source_kind_load();
+    if (!sdcard || _last_sd_path.length() == 0)
+        return false;
+
+    File f = SD_MMC.open(_last_sd_path.c_str());
+    if (!f)
+    {
+        // The file was renamed or removed: the folder it lived in is the last
+        // surviving trace of the source, so try that before giving up.
+        const String dir = _parent_path(_last_sd_path);
+        return dir.length() > 0 && _first_playable_in(dir).length() > 0;
+    }
+    const bool is_dir = f.isDirectory();
+    f.close();
+
+    if (!is_dir)
+        return _is_playable(_base_name(_last_sd_path));
+    return _first_playable_in(_last_sd_path).length() > 0;
+}
+
+// Queues any valid URL. Never connects from here: _radio_open() talks to the host
+// for seconds, and this is reached from a button handler.
+static int8_t _radio_queue_url(const String &url)
+{
+    if (!_radio_url_valid(url))
         return -1;
     // A person asking for a station is a fresh start: the stall budget resets.
     radio_stall_retries = 0;
     radio_pending = true;
-    radio_pending_url = radio_favorites[(uint8_t)slot];
+    radio_pending_url = url;
     radio_pending_at_ms = millis() + RADIO_PENDING_DELAY_MS;
+    LOG("[CTRL] radio queued: %s\n", url.c_str());
+    return 0;
+}
+
+static int8_t _radio_queue_favorite(int8_t slot)
+{
+    if (slot < 0 || slot >= RADIO_FAVORITE_COUNT)
+        return -1;
+    if (_radio_queue_url(radio_favorites[(uint8_t)slot]) < 0)
+        return -1;
     LOG("[CTRL] radio favourite %u queued: %s\n",
         (unsigned)(slot + 1), radio_favorites[(uint8_t)slot].c_str());
     return slot;
@@ -1564,6 +1596,9 @@ details[open] summary{margin-bottom:10px}
   <label style="margin-top:10px">Brightness: <span id="bright-val">100</span>%</label>
   <input type="range" id="bright" min="0" max="100" value="100">
   <div class="note" id="led-cap">&nbsp;</div>
+  <label style="margin-top:10px" for="budget">Max current (300&ndash;2000 mA, LEDs at white)</label>
+  <input type="number" id="budget" min="300" max="2000" step="50" value="1000" inputmode="numeric" style="width:110px">
+  <div class="note" id="budget-note">&nbsp;</div>
   <div class="ctl" style="margin-top:8px">
     <button class="btn" id="led-test">Test light</button>
     <span class="note" style="margin:0;align-self:center">Steady white at this brightness for 1.5 s.</span>
@@ -2020,14 +2055,24 @@ function refreshStatus(){
       var effPct=Math.round(((eff+1)/256)*100);
       var capNote;
       if(bright>=100){
-        capNote='Brightness <b>100%</b>: the '+d.leds+'-LED safety cap is <b>'+
+        capNote='Brightness <b>100%</b>: the '+d.leds+'-LED cap at this budget is <b>'+
           d.cap+'/255</b> (~'+capPct+'%), roughly <b>'+d.ma+' mA</b> worst case.';
       } else {
-        capNote='Brightness <b>'+bright+'%</b> of the '+d.leds+'-LED safety cap (<b>'+
+        capNote='Brightness <b>'+bright+'%</b> of the '+d.leds+'-LED cap at this budget (<b>'+
           d.cap+'/255</b>): output <b>'+eff+'/255</b> (~'+effPct+'%), roughly <b>'+
           d.ma+' mA</b> worst case.';
       }
       document.getElementById('led-cap').innerHTML=capNote;
+
+      // Current budget: the strip's worst-case white current, and what the last
+      // rail measurement implies.
+      var bd=(d.budget===undefined?1000:Number(d.budget));
+      var bi=document.getElementById('budget');
+      if(bi && document.activeElement!==bi) bi.value=bd;
+      var bnote='Max current <b>'+bd+' mA</b> for the LEDs (60 mA/LED at white).';
+      if(d.suggest && d.suggest!==bd)
+        bnote+=' The last rail measurement suggests <b>'+d.suggest+' mA</b>.';
+      document.getElementById('budget-note').innerHTML=bnote;
     }
     if(d.anim!==undefined) document.getElementById('anim').value=d.anim;
 
@@ -2291,6 +2336,20 @@ document.getElementById('leds').addEventListener('change',function(){
   this.value=v;
   clearTimeout(ledTimer);
   ledTimer=setTimeout(function(){post('/api/leds','count='+v).then(function(r){
+    if(r.ok)refreshStatus(); else r.text().then(function(t){alert('Error: '+t);});
+  });},250);
+});
+
+// Current budget: a device figure in mA. Same debounce as the count because it can
+// change the ceiling, and the ceiling is what the very next frame renders at.
+var budgetTimer;
+document.getElementById('budget').addEventListener('change',function(){
+  var v=parseInt(this.value,10);
+  if(isNaN(v)) v=1000;
+  v=Math.max(300,Math.min(2000,v));
+  this.value=v;
+  clearTimeout(budgetTimer);
+  budgetTimer=setTimeout(function(){post('/api/leds','budget='+v).then(function(r){
     if(r.ok)refreshStatus(); else r.text().then(function(t){alert('Error: '+t);});
   });},250);
 });
@@ -3870,6 +3929,12 @@ static void _portal_status()
                   ",\"cap\":" + String((unsigned)led_brightness_ceiling()) +
                   ",\"eff\":" + String((unsigned)led_effective_brightness()) +
                   ",\"ma\":" + String((unsigned)led_worst_case_ma()) +
+                  // Current budget (strip white current, 60 mA/LED) and what the
+                  // last rail measurement implies. See services/led_config.h.
+                  ",\"budget\":" + String((unsigned)led_budget_milliamps()) +
+                  ",\"budget_min\":" + String((unsigned)LED_BUDGET_MIN_MA) +
+                  ",\"budget_max\":" + String((unsigned)LED_BUDGET_MAX_MA) +
+                  ",\"suggest\":" + String((unsigned)led_suggested_budget_ma()) +
                   // Diagnostics flag only. The card's numbers (files, KB, free
                   // space) come from /api/logs on demand: walking the directory
                   // on every one-second status poll would be silly.
@@ -4579,34 +4644,33 @@ static void _portal_volume()
     portal_server.send(200, "text/plain", "OK");
 }
 
-// POST /api/leds — body: count=<1-200>, anim=<0|1|2>, layout=<0|1|2> and/or
-// bright=<0-100>
+// POST /api/leds — body: count=<1-200>, anim=<0|1|2>, layout=<0|1|2>,
+// bright=<0-100> and/or budget=<300-2000> (mA, device current).
 //
 // All values are validated, persisted to NVS and applied immediately (the strip is
 // resized and the ceiling recomputed on the spot; the layout only changes which
-// physical zone the FFT paints). The one caveat worth knowing: pressing Play tears
-// Wi-Fi down so the decoder can claim the RAM (see _play_standalone), so the portal
-// is unreachable while a song is playing. A change made here therefore takes effect
-// from the NEXT Play.
+// physical zone the FFT paints). Wi-Fi usually stays up during playback (see
+// SD_KEEP_WIFI_* in wifi_portal.h), so a change here normally lands without
+// interrupting the song; when the heap forces the radio down it takes effect from
+// the NEXT Play.
 static void _portal_leds()
 {
     power_saving_note_http();
+    // Numeric settings CLAMP rather than reject: each setter already clamps to its
+    // own range, and a stale page or a hand-typed request should end up on the
+    // nearest allowed value, not on an error the user cannot act on. The two enums
+    // below are still rejected, because "nearest" is meaningless for a mode index
+    // and silently applying a different animation would be worse than refusing.
     bool changed = false;
 
     if (portal_server.hasArg("count"))
     {
-        int n = portal_server.arg("count").toInt();
-        if (n < 1 || n > (int)MAJORA_MAX_LEDS)
-        {
-            portal_server.send(400, "text/plain", "count must be 1..200");
-            return;
-        }
         // The show buffer is sized by the LED count now, so a running show has to
         // end before the strip is resized; it would otherwise draw into a buffer
         // sized for the old count.
         if (is_lightshow_playing())
             lightshow_stop();
-        set_led_count((uint16_t)n);
+        set_led_count((uint16_t)portal_server.arg("count").toInt());
         changed = true;
     }
 
@@ -4639,27 +4703,29 @@ static void _portal_leds()
 
     if (portal_server.hasArg("bright"))
     {
-        int b = portal_server.arg("bright").toInt();
-        if (b < 0 || b > 100)
-        {
-            portal_server.send(400, "text/plain", "bright must be 0..100");
-            return;
-        }
-        // Safe mid-show: the level only changes the value setBrightness holds, it
-        // does not touch the show buffer or the strip geometry.
-        set_led_brightness((uint8_t)b);
+        // set_led_brightness() clamps to 0..100.
+        set_led_brightness((uint8_t)portal_server.arg("bright").toInt());
+        changed = true;
+    }
+
+    if (portal_server.hasArg("budget"))
+    {
+        // Safe mid-show, same as brightness: it re-derives the ceiling behind
+        // setBrightness() and touches neither the geometry nor any buffer.
+        // set_led_budget() clamps to LED_BUDGET_MIN_MA..LED_BUDGET_MAX_MA.
+        set_led_budget((uint16_t)portal_server.arg("budget").toInt());
         changed = true;
     }
 
     if (!changed)
     {
-        portal_server.send(400, "text/plain", "Missing count, anim, layout or bright");
+        portal_server.send(400, "text/plain", "Missing count, anim, layout, bright or budget");
         return;
     }
 
-    LOG("[PORTAL] LEDs: count=%u anim=%s layout=%s bright=%u%% (eff %u/255, ceiling %u/255, ~%u mA)\n",
+    LOG("[PORTAL] LEDs: count=%u anim=%s layout=%s bright=%u%% budget=%u mA (eff %u/255, ceiling %u/255, ~%u mA)\n",
         (unsigned)majora_led_count, led_anim_mode_name(), led_layout_name(),
-        (unsigned)led_brightness_percent(),
+        (unsigned)led_brightness_percent(), (unsigned)led_budget_milliamps(),
         (unsigned)led_effective_brightness(),
         (unsigned)led_brightness_ceiling(),
         (unsigned)led_worst_case_ma());

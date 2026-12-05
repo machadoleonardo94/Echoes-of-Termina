@@ -57,26 +57,58 @@
 // counter widened first.
 static_assert(MAJORA_MAX_LEDS <= 255, "MAJORA_MAX_LEDS must fit the uint8_t wildcard index");
 
-//*  THE TWO LIMITS, AND WHICH ONE BINDS
-//*  The load-enabler PMOS cannot sustain more than 4 A of battery drain (owner,
-//*  2026-11-27; the Lightpack-C3 document says the same of the same part). That is
-//*  a DEVICE limit: strip plus ESP32, amplifier and card must stay under it, so the
-//*  strip's share is 4 A minus a reserve for the rest of the board.
+//*  THE CURRENT BUDGET, AND WHAT IT MEANS
+//*  The number the console sets is the STRIP's worst-case white current — the same
+//*  model as Lightpack-C3 (`power_budget_ma`, 60 mA per LED at full white). It is
+//*  deliberately not a device total: the board's own draw (ESP32, amplifier, card)
+//*  is a separate quantity, and folding it in here would make the same number mean
+//*  different strip currents on different boards.
 //*
-//*  It is not, however, the limit that decides brightness. The rail browns out long
-//*  before 4 A: measured source resistance is ~220 mOhm (see
-//*  docs/power-characterisation-v1-plan.md 9.2), so 4 A would sag 880 mV and put a
-//*  full cell below 3.3 V. The step table below therefore stays conservative — it
-//*  holds the strip at 1.3-1.7 A, which is where a ~3.8 V rail floor lands once the
-//*  radio's TX peaks are accounted for. Raise the table only together with a
-//*  rail-feedback guard (Lightpack-C3 services/power_guard.h is the reference).
+//*  What that reserves, per product:
+//*      V1     the LEDs hang off Q1 and could take 3 A sustained. The SS14 caps the
+//*             USB path at ~1 A for the speakers, independently.
+//*      V2/V3  one LM66200 feeds LEDs AND speakers, 2 A total. The 1000 mA default
+//*             is what leaves ~1 A for the speakers; 2000 is the part's limit and
+//*             therefore the top of the range, at the user's risk.
 //*
-//*  Worth repeating: budget is the DEVICE ceiling, the step table is the RAIL
-//*  ceiling. They answer different questions and must not be merged.
+//*  This replaced a step table keyed on the LED count (<=28 : 255, <=56 : 127,
+//*  <=96 : 63, <=144 : 38, else 31), which answered "how bright may this strip be"
+//*  with a curve nobody could defend once the budget became a number on the console
+//*  — and which quietly ran a 28-LED mask unscaled at a 1.7 A worst case while a
+//*  144-LED strip was pinned to 15%. The ceiling is now derived:
+//*
+//*      ceiling = budget / (60 mA * LEDs)   in 0..255, then -1
+//*
+//*  so at the 1000 mA default: 12 LEDs ~255/255, 28 ~151/255, 144 ~28/255. The
+//*  144-LED strip is dimmer than the old 38/255 at the same default, which is the
+//*  honest consequence of one budget instead of five hand-tuned rows; 1700 mA puts
+//*  it back at 38 and 2000 takes the 28-LED mask to full.
+//*
+//*  NOT YET IMPLEMENTED HERE: Lightpack-C3 pairs the budget with a 10 Hz rail-feedback
+//*  guard (services/power_guard.h) that trims the frame when V_REG sags and never
+//*  writes the stored brightness. The old comment in this file said a raised budget
+//*  needs exactly that. The 2000 mA top of this range is where it matters, so the
+//*  guard is the next step, not an optional one.
 #define POWER_DRAIN_MAX_MA 4000UL // PMOS: hard device limit, battery side
-#define LED_BOARD_RESERVE_MA 300UL // ESP32 with WiFi TX peaks, amp, SD
-#define LED_STRIP_BUDGET_MA (POWER_DRAIN_MAX_MA - LED_BOARD_RESERVE_MA)
 #define LED_PER_LED_MA 60 // WS2812 worst case at full white, all three channels
+
+// Persisted strip current budget, 300..2000 mA (owner's range, 2026-12-02).
+// `led_suggested_budget_ma()` suggests a value from the measured rail; nothing
+// applies a suggestion silently.
+#define LED_NVS_KEY_BUDGET "budget"
+#define LED_BUDGET_DEFAULT_MA 1000
+#define LED_BUDGET_MIN_MA 300
+#define LED_BUDGET_MAX_MA 2000
+static uint16_t led_budget_ma = LED_BUDGET_DEFAULT_MA;
+
+static uint16_t _led_budget_clamp(int ma)
+{
+    if (ma < (int)LED_BUDGET_MIN_MA)
+        ma = (int)LED_BUDGET_MIN_MA;
+    if (ma > (int)LED_BUDGET_MAX_MA)
+        ma = (int)LED_BUDGET_MAX_MA;
+    return (uint16_t)ma;
+}
 
 // Last measured open-circuit rail and source resistance, persisted by the stress
 // test so the console can suggest a safe budget without re-running anything. 0 =
@@ -120,49 +152,45 @@ uint16_t led_rail_resistance_mohm()
     return led_rail_mohm;
 }
 
-// The strip budget that the measured rail implies, clamped to the device limit.
-// Advisory only — the console shows it, nothing applies it silently, because a
-// measurement taken on USB or on a warm cell can overstate what the pack can do.
+// The strip current budget that the measured rail implies, clamped to the console's
+// range. Advisory only — the console shows it, nothing applies it silently, because
+// a measurement taken on USB or on a warm cell can overstate what the pack can do.
 //
-// The floor here is the BROWNOUT rail (~3800 mV, gesture map 10.11), not the
-// 3100 mV battery warning: those answer different questions, and using the warning
-// threshold would suggest a budget three times what the rail can carry.
-#define LED_RAIL_FLOOR_MV 3800
+// The floor is 3500 mV on a recovered cell (owner, 2026-12-02): the sag allowance is
+// measured from the open-circuit rail down to 3500, which is above the 3300 mV
+// cut-off and just above the 3.39-3.46 V where this board has actually browned out
+// — 3800 was too high and made every low cell suggest "nothing allowed". Not the
+// 3100 mV battery warning: that answers a different question and would suggest a
+// budget three times what the rail can carry. Same formula and same reasoning as
+// Lightpack-C3's power_suggestion_ma(), with this board's floor.
+#define LED_RAIL_FLOOR_MV 3500
 uint16_t led_suggested_budget_ma()
 {
     _led_rail_load();
-    if (led_rail_off_mv <= LED_RAIL_FLOOR_MV || led_rail_mohm == 0)
-        return LED_STRIP_BUDGET_MA;
+    if (led_rail_mohm == 0)
+        return LED_BUDGET_DEFAULT_MA; // never measured: the safe default
+    // A rail already at or under the floor has no sag allowance left: suggest the
+    // minimum rather than the default, which would be advice to brown out.
+    if (led_rail_off_mv <= LED_RAIL_FLOOR_MV)
+        return LED_BUDGET_MIN_MA;
     uint32_t ma = ((uint32_t)(led_rail_off_mv - LED_RAIL_FLOOR_MV) * 1000UL) / led_rail_mohm;
-    if (ma > LED_STRIP_BUDGET_MA)
-        ma = LED_STRIP_BUDGET_MA;
-    return (uint16_t)ma;
+    return _led_budget_clamp((int)ma);
 }
 
 static uint8_t led_brightness_pct = LED_BRIGHTNESS_DEFAULT;
 
-// Step table (the intended ceiling for a given strip length).
-static uint8_t _led_ceiling_step(uint16_t n)
-{
-    if (n <= 28)
-        return 255; // unscaled: preserves every existing mask show byte-for-byte
-    if (n <= 56)
-        return 127; // 50%
-    if (n <= 96)
-        return 63;  // 25%
-    if (n <= 144)
-        return 38;  // 15.2%
-    return 31;      // 12.5% for 145..200
-}
-
-// Derived clamp: the largest setBrightness value that still keeps the strip inside
-// the current budget. setBrightness(b) scales by (b+1)/256, so the constraint is
-// n * 60 mA * (b+1)/256 <= budget.
+// The largest setBrightness value that keeps the strip inside its share of the
+// budget. setBrightness(b) scales by (b+1)/256, so the constraint is
+// n * 60 mA * (b+1)/256 <= allowance. Returns 0 when the budget leaves the strip
+// nothing, which setBrightness(0) renders as "off" rather than as a dim guess.
 static uint8_t _led_ceiling_clamp(uint16_t n)
 {
     if (n == 0)
         return 0;
-    uint32_t stored = (uint32_t)LED_STRIP_BUDGET_MA * 256UL / ((uint32_t)LED_PER_LED_MA * n);
+    uint32_t allowance = led_budget_ma;
+    if (allowance == 0)
+        return 0;
+    uint32_t stored = allowance * 256UL / ((uint32_t)LED_PER_LED_MA * n);
     if (stored > 256)
         stored = 256;
     if (stored == 0)
@@ -172,9 +200,7 @@ static uint8_t _led_ceiling_clamp(uint16_t n)
 
 static uint8_t _led_ceiling_for(uint16_t n)
 {
-    uint8_t step = _led_ceiling_step(n);
-    uint8_t clamp = _led_ceiling_clamp(n);
-    return step < clamp ? step : clamp;
+    return _led_ceiling_clamp(n);
 }
 
 // The value actually handed to setBrightness(): the user's level scaled into the
@@ -273,9 +299,27 @@ void save_led_brightness(uint8_t p)
     LOG("[LED] Saved brightness: %u%%\n", (unsigned)p);
 }
 
+// Device current budget, 300..2000 mA. Read-write open for the same NOT_FOUND
+// reason as the count above.
+uint16_t load_led_budget()
+{
+    internal_storage.begin(LED_NVS_NAMESPACE, false);
+    led_budget_ma = _led_budget_clamp(
+        internal_storage.getUShort(LED_NVS_KEY_BUDGET, (uint16_t)LED_BUDGET_DEFAULT_MA));
+    internal_storage.end();
+    return led_budget_ma;
+}
+
 // ---------------------------------------------------------------------------
 // Applying the configuration
 // ---------------------------------------------------------------------------
+
+// Defined in services/led_animations.h: it reports the strip's frame rate and duty,
+// which needs the frame-period function from services/lightshow.h — included later
+// in this translation unit, hence the forward declaration. Called from here so a
+// RUNTIME count change reports the rate it just selected, not only the boot path
+// (a 28 -> 144 change left no record of the new rate in the 2026-12-02 log).
+void led_log_frame_plan();
 
 // Resizes the strip and applies the ceiling scaled by the saved brightness. Safe
 // to call at runtime (the web UI does): updateLength() reallocates the pixel
@@ -290,20 +334,26 @@ static void _led_apply(uint16_t count)
     uint8_t eff = led_off_override ? 0 : _led_effective_brightness();
     majora.setBrightness(eff);
 
-    LOG("[LED] count=%u (max %u) ceiling=%u/255 bright=%u%% eff=%u/255 (~%u mA worst case)%s\n",
+    LOG("[LED] count=%u (max %u) budget=%u mA ceiling=%u/255 bright=%u%% eff=%u/255 (~%u mA worst case)%s\n",
         (unsigned)majora_led_count, (unsigned)MAJORA_MAX_LEDS,
+        (unsigned)led_budget_ma,
         (unsigned)ceiling, (unsigned)led_brightness_pct, (unsigned)eff,
         (unsigned)_led_estimate_ma(majora_led_count, eff),
         led_off_override ? " [session off]" : "");
+
+    // The rate follows the count, so it belongs in the same log block.
+    led_log_frame_plan();
 }
 
-// Boot path: read the persisted count and brightness, then apply them. MUST run
-// before the first show() — Adafruit's ESP32 driver grows its RMT encoding buffer
-// to fit the largest frame ever transmitted and never shrinks it (esp.c:54-61,
-// ~96 bytes per LED), so showing 200 LEDs once permanently commits 18.8 KB.
+// Boot path: read the persisted count, brightness and budget, then apply them.
+// MUST run before the first show() — Adafruit's ESP32 driver grows its RMT encoding
+// buffer to fit the largest frame ever transmitted and never shrinks it
+// (esp.c:54-61, ~96 bytes per LED), so showing 200 LEDs once permanently commits
+// 18.8 KB. The budget has to be loaded first: the ceiling is derived from it.
 void apply_led_config()
 {
     load_led_brightness();
+    load_led_budget();
     _led_apply(load_led_count());
 }
 
@@ -321,6 +371,28 @@ void set_led_count(uint16_t n)
         return;
     save_led_count(n);
     _led_apply(n);
+}
+
+// Runtime budget setter for the web UI: persist, then re-derive the ceiling.
+// Safe mid-show for the same reason as brightness — it only changes the value
+// setBrightness holds and the ceiling behind it, not the strip geometry or any
+// buffer. The console reads the new ceiling back on its next status poll.
+void set_led_budget(uint16_t ma)
+{
+    ma = _led_budget_clamp((int)ma);
+    if (ma == led_budget_ma)
+        return;
+    led_budget_ma = ma;
+    internal_storage.begin(LED_NVS_NAMESPACE, false);
+    internal_storage.putUShort(LED_NVS_KEY_BUDGET, ma);
+    internal_storage.end();
+
+    uint8_t eff = led_off_override ? 0 : _led_effective_brightness();
+    majora.setBrightness(eff);
+    LOG("[LED] budget=%u mA -> ceiling %u/255, eff %u/255, ~%u mA worst case\n",
+        (unsigned)led_budget_ma,
+        (unsigned)_led_ceiling_for(majora_led_count), (unsigned)eff,
+        (unsigned)_led_estimate_ma(majora_led_count, eff));
 }
 
 // Runtime brightness setter for the web UI. Unlike a count change this neither
@@ -361,6 +433,12 @@ uint8_t led_brightness_ceiling()
 uint8_t led_brightness_percent()
 {
     return led_brightness_pct;
+}
+
+// The strip current budget, for the console.
+uint16_t led_budget_milliamps()
+{
+    return led_budget_ma;
 }
 
 uint8_t led_effective_brightness()
