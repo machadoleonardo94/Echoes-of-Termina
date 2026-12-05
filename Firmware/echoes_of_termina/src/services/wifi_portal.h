@@ -7230,25 +7230,53 @@ void run_audio_lightshow()
             // t = the decoder's own position in whole seconds; file = bytes read.
             // Both freeze if the decode/I2S pipeline stalls, whereas the lightshow
             // playhead keeps moving either way because it interpolates with millis().
-            // buf is the input-ring fill/total: a stream should normally sit well
-            // below total, and a value pinned near total is the choppiness signal.
+            //
+            // buf is the input-ring fill/total. For a NETWORK stream it is a jitter
+            // buffer, so a value well below total is healthy and a value pinned at
+            // total is the choppiness signal. For a LOCAL FILE it is the opposite:
+            // processLocalFile() reads greedily, so a full ring only means the
+            // reader is ahead and says nothing about playback. Do not read this
+            // field as a symptom on the SD path — use drop= for that.
             const uint32_t in_filled = player->inBufferFilled();
             const uint32_t in_total = in_filled + player->inBufferFree() + 1;
+            // kbps = the decoder's average bitrate, which is what the CPU has to
+            // decode. A 320 kbps file costs several times a 128 kbps one, so this
+            // is the first thing to check when only SOME tracks glitch. Falls back
+            // to the current frame's bitrate before the average exists (the first
+            // probe of a fresh track can land at 0).
+            //
+            // drop = sample frames the I2S port refused, cumulative for the current
+            // player (it restarts at 0 when the player is rebuilt: stop, radio,
+            // alarm). Read it as a DELTA between two lines: 0 over a 10 s window
+            // means the wire never starved, so a glitch that is still audible came
+            // from somewhere else. A burst (a few hundred) is one click — 48 frames
+            // is 1 ms at 48 kHz.
+            const uint32_t kbps = (player->getBitRate(true) ? player->getBitRate(true)
+                                                           : player->getBitRate(false)) /
+                                  1000;
+            const uint32_t dropped = player->getDroppedFrames();
             // The rail belongs in this line. It is the only periodic sample that
             // keeps running while audio loads the board, and a brownout is read from
             // the last line printed: [ADC] is every 60 s and gated by a 40 mV
             // deadband, so on its own it can be minutes stale. Same single ADC path
             // the status card uses (readings.h).
+            // defer = ordinary flushes the busy check swallowed, cumulative since
+            // boot. It has to climb while a local track plays, or the deferral is
+            // not engaging and every 5 s tick is writing to the card mid-decode.
             adc_sample_battery();
-            LOG("[AUDIO] rate=%u ch=%u bits=%u running=%d t=%u s file=%u heap=%u KB buf=%u/%u rail=%u mV\n",
+            LOG("[AUDIO] rate=%u ch=%u bits=%u running=%d t=%u s file=%u kbps=%u heap=%u KB buf=%u/%u drop=%u defer=%u rail=%u mV\n",
                 player->getSampleRate(),
                 player->getChannels(),
                 player->getBitsPerSample(),
                 player->isRunning() ? 1 : 0,
                 (unsigned)player->getAudioCurrentTime(),
                 (unsigned)player->getFilePos(),
+                (unsigned)kbps,
                 (unsigned)(ESP.getFreeHeap() / 1024),
-                (unsigned)in_filled, (unsigned)in_total, (unsigned)adcVoltage);
+                (unsigned)in_filled, (unsigned)in_total,
+                (unsigned)dropped,
+                (unsigned)telemetry_deferred_count(),
+                (unsigned)adcVoltage);
         }
     }
     // After player->loop(): detects a stream that never produced audio, or one

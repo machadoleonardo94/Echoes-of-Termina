@@ -4471,6 +4471,10 @@ uint32_t Audio::getBitRate(bool avg){
     return m_bitRate;
 }
 //---------------------------------------------------------------------------------------------------------------------
+uint32_t Audio::getDroppedFrames(){ // PATCH (Echoes): see Audio.h
+    return m_droppedFrames;
+}
+//---------------------------------------------------------------------------------------------------------------------
 void Audio::setI2SCommFMT_LSB(bool commFMT) {
     // false: I2S communication format is by default I2S_COMM_FORMAT_I2S_MSB, right->left (AC101, PCM5102A)
     // true:  changed to I2S_COMM_FORMAT_I2S_LSB for some DACs (PT8211)
@@ -4534,11 +4538,19 @@ bool Audio::playSample(int16_t sample[2]) {
     m_i2s_bytesWritten = 0;
     esp_err_t err = i2s_write((i2s_port_t) m_i2s_num, (const char*) &s32, sizeof(uint32_t), &m_i2s_bytesWritten, 100);
     if(err != ESP_OK) {
-        log_e("ESP32 Errorcode %i", err);
+        // PATCH (Echoes): count the lost frame and say it once per 1000, not per
+        // frame. A stalled port used to write one log_e line per frame at 48 kHz,
+        // which both buries the log and slows the loop further; the counter on the
+        // [AUDIO] line is the instrument, this is the pointer to it.
+        m_droppedFrames++;
+        if(m_droppedFrames == 1 || (m_droppedFrames % 1000) == 0)
+            log_e("I2S refused a frame (error %i, %u dropped)", (int)err, (unsigned)m_droppedFrames);
         return false;
     }
     if(m_i2s_bytesWritten < 4) {
-        log_e("Can't stuff any more in I2S..."); // increase waitingtime or outputbuffer
+        m_droppedFrames++;
+        if(m_droppedFrames == 1 || (m_droppedFrames % 1000) == 0)
+            log_e("Can't stuff any more in I2S... (%u dropped)", (unsigned)m_droppedFrames);
         return false;
     }
     return true;

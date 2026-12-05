@@ -202,6 +202,13 @@ public:
     uint8_t  getBitsPerSample();
     uint8_t  getChannels();
     uint32_t getBitRate(bool avg = false);
+    // PATCH (Echoes): frames the I2S port refused, i.e. audio that was decoded and
+    // then lost because i2s_write() could not place it (timeout or driver error).
+    // The 16-bit stereo path ignores playSample()'s return, so without this counter
+    // a dropped frame is silent — the only trace was the library's own log_e, one
+    // line per frame. Read it as a DELTA between two [AUDIO] lines; each frame is
+    // one sample frame (~21 us at 48 kHz).
+    uint32_t getDroppedFrames();
     uint32_t getAudioFileDuration();
     uint32_t getAudioCurrentTime();
     uint32_t getTotalPlayingTime();
@@ -570,6 +577,7 @@ private:
     size_t          m_audioDataSize = 0;            //
     float           m_filterBuff[3][2][2][2];       // IIR filters memory for Audio DSP
     size_t          m_i2s_bytesWritten = 0;         // set in i2s_write() but not used
+    uint32_t        m_droppedFrames = 0;            // PATCH (Echoes): see getDroppedFrames()
     size_t          m_file_size = 0;                // size of the file
     uint16_t        m_filterFrequency[2];
     int8_t          m_gain0 = 0;                    // cut or boost filters (EQ)
