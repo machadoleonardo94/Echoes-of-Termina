@@ -386,7 +386,7 @@ change that pulls an IRAM-resident library object breaks the 8 MB link. If that 
 | `src/services/wifi_portal.h` | radio state, NVS favorites, play/stop/pause/poll, handlers, console card; clock/alarm; `send_P()`; `audio_info()` weak callback; `strftime` → `snprintf` |
 | `src/shared/dependencies.h` | `FIRMWARE_BUILD` 9 → 19 |
 | `src/shared/constants.h` | `ECHOES_TZ` / `ECHOES_TZ_NAME` defaults |
-| `lib/ESP32-audioI2S` | DMA 8×512 and the `~Audio()` flush clamp |
+| `lib/ESP32-audioI2S` | DMA 8×512, the `~Audio()` flush clamp, and the dropped-frame counter behind `drop=` |
 | `tools/check_iram.py` | post-link IRAM guard |
 | `docs/web-radio.md` | this note |
 | `docs/webradio-memory-review.md` | measurements and patch rationale |

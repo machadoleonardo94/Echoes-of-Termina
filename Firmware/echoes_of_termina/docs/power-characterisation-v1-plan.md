@@ -1,7 +1,18 @@
 # Power characterisation — Echoes V1 sag and brownout (test plan)
 
-**Status:** implemented in the `echoes-v1-bench` (N8R2) and `echoes-v1-n4` (the 12-LED
-dev/bench unit) builds; nothing measured yet. The results doc this feeds is
+**Status:** implemented in the `echoes-v1-n4` build (the 12-LED dev/bench unit, which
+sets `-DSTRESS_TEST=1`). The same card can go on an 8 MB N8 for one build **without
+adding an environment** — the board matrix in `platformio.ini` forbids spin-off envs
+for the same board:
+
+```powershell
+$env:PLATFORMIO_BUILD_FLAGS = "-DSTRESS_TEST=1"
+python -m platformio run -e echoes-v1 -t upload
+Remove-Item Env:PLATFORMIO_BUILD_FLAGS   # rebuild echoes-v1 for the product image
+```
+
+`PLATFORMIO_BUILD_FLAGS` is appended to that env's `build_flags`, so it is a temporary
+one-off, not a second env. Nothing measured yet. The results doc this feeds is
 `docs/power-characterisation-v1.md`, written after the runs.
 **Rig:** Echoes V1 (N8R2/N16) and the N4 low-budget unit.
 **Fitted load:** the device's LED setting is authoritative — **28** on a full mask, **12**
@@ -643,7 +654,7 @@ a constant.
 | Artefact | State |
 |---|---|
 | This plan | done |
-| `src/services/stress_test.h` + `stress_test_api.h`; `[env:echoes-v1-bench]` (N8R2) and `[env:echoes-v1-n4]` (dev/bench N4) both with `-DSTRESS_TEST=1` | done, builds clean (IRAM 5.1 KB free in all three envs; the N4 has no OTA, so it is UART-flashed) |
+| `src/services/stress_test.h` + `stress_test_api.h`; `[env:echoes-v1-n4]` with `-DSTRESS_TEST=1`, and `echoes-v1` built once with `PLATFORMIO_BUILD_FLAGS=-DSTRESS_TEST=1` (no extra env, per the board matrix) | done, builds clean (IRAM 4.9 KB free; the N4 has no OTA, so it is UART-flashed) |
 | Console card: Lights / Audio / Both radio, tone, size (5/25), cadence, floor + No floor, supply, Run; result + status | done |
 | `/api/stress` GET (status/result) + POST (queue a run, 202) | done |
 | WiFi drop + restore around the run (reuse `wifi_disable_for_show()` / `wifi_enable()`) | done |

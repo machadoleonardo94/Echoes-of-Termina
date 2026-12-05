@@ -325,8 +325,11 @@ if (m_validSamples > flushMax) m_validSamples = flushMax;
 and, in the constructor, `dma_buf_count = 8` (8 × 512 = 16 KB instead of 32 KB) —
 the same patch that gives the stream the 16 KB it is missing. The library is now
 **vendored** at `lib/ESP32-audioI2S/` (2.3.0, ~0.96 MB of source; the registry
-package is removed from `lib_deps` so LDF cannot pick two copies). Both patches
-are marked `PATCH (Echoes)` in `lib/ESP32-audioI2S/src/Audio.cpp`.
+package is removed from `lib_deps` so LDF cannot pick two copies). Patches are
+marked `PATCH (Echoes)` in `lib/ESP32-audioI2S/src/Audio.{h,cpp}`: the two above,
+plus (build 53) a dropped-frame counter in `playSample()` that the `[AUDIO]` probe
+reports as `drop=`, with its `log_e` rate-limited to one line per 1000 frames so a
+stalled port cannot bury the log at 48 kHz.
 
 ### 5.9 AAC streams crashed on a null weak callback (build 16 → 17)
 

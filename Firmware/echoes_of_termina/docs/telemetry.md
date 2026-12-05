@@ -47,9 +47,9 @@ Implemented now:
 | `DROP` | `n` | Queue overflowed while a flush was deferred |
 | `HEAP` | `free, min, max, psram` (KB) | Hourly, plus one early sample |
 | `ENV` | `temp_c, cpu` | Hourly with `HEAP` |
-| `AUDIO` | `ev=start\|stop\|eof\|error`, `file` | SD playback lifecycle; basename only |
+| `AUDIO` | `ev=start\|stop\|eof\|pause\|resume\|error`, `file` | SD playback lifecycle; basename only |
 | `ALARM` | `ev=armed\|disarmed\|ring\|dismiss\|finished`, `hour`, `minute`, `file` | Alarm configuration and ring lifecycle |
-| `RADIO` | `ev=start\|connected\|eof\|fail`, `host`, `err` | Web radio lifecycle; host only, no path |
+| `RADIO` | `ev=start\|connected\|eof\|stop\|fail`, `host`, `err` | Web radio lifecycle; host only, no path. `stop` is the only end event a stream ever gets |
 | `PANIC` | `reason`, `boot`, `min_heap` | First boot after a PANIC/WDT reset |
 | `WDT` | `stall_ms`, `heap` | A loop pass took more than 5 s |
 | `CRASHLOOP` | `boots`, `window_s` | Three or more boots inside 60 s |
@@ -57,7 +57,7 @@ Implemented now:
 | `IDLE` | `after_s`, `heap` | Radios off after five idle minutes |
 | `SLEEP` | `after_s`, `heap` | Once per standby session, immediately before the first light sleep; flushed by force |
 | `WAKE` | `cause`, `slept_s`, `cycles`, `heap`, `sd` | After light sleep: `cause=gpio\|timer\|other`, `cycles` counts the 10 s sleep cycles aggregated (a button wake reports the whole session), `sd=1` when the folder probed cleanly |
-| `VOLT` | `mv`, `pct` | Every 120 s, plus one early sample so a fresh file has a baseline |
+| `VOLT` | `mv`, `pct` | Every 120 s, plus one early sample so a fresh file has a baseline, plus one at every track boundary |
 | `WIFI` | `ev=up`, `rssi`, `ch`, `ip` | Once per association (portal start or a reconnect detected in `clock_poll`) |
 | `FW` | `ev=start\|applied\|failed\|refused\|rejected\|ota_start\|ota_end\|ota_error`, `from`, `bytes`, `step`, `err`, `why`, `code` | Staged image, SD apply, and OTA, each flushed before the reboot it precedes |
 | `STRESS` | `mode, supply, leds, tone, v_off, v_min, sag, r, last, result, end` | One line per power-bench run (`-DSTRESS_TEST=1` only); flushed after the result and before WiFi is restored |
@@ -93,9 +93,17 @@ Reserved tokens (declared, not emitted): `PREV_BOOT` (folded into `BOOT`),
 - **Off by default.** The flag is `logs`/`enabled` in NVS; nothing is written,
   measured or queued until it is on. The queue is malloc'd on enable and freed on
   disable.
-- **Writes are batched.** One open/append/close per flush. Flushes wait while
-  audio or a lightshow is running (the SD bus is shared), except for the boot
-  record, which is written at once.
+- **Writes are batched.** One open/append/close per flush. Flushes wait while a
+  local file is playing or a lightshow is running (the SD bus is shared), except
+  for the boot record, which is written at once. A **web stream does not hold the
+  card**, so a radio session flushes normally.
+- **A track boundary is a free window.** The decoder has read the file to its end
+  and the next `connecttoFS()` has not run, so `AUDIO eof` is the one moment a
+  local playback session can reach the card. The logger takes a `VOLT` sample and
+  flushes right there, before the track advances; the same happens on
+  `AUDIO stop`, and on `pause`/`resume`, where `pauseResume()` has already
+  stopped the reads. Without it a session longer than the queue (`48` records)
+  loses its history — the 4 h 25 m hole in `battery-24h-2026-12-02.md`.
 - **A restored clock is not a verified clock.** Before the first live NTP fix,
   timestamps carry the last known epoch and are stale by the powered-off
   interval. `BOOT` says `synced=0`; the serial log says

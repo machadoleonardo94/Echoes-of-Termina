@@ -238,8 +238,11 @@ for the cutoff, where nothing is coming back without external help.
 ### 4.3 Semantics
 
 - **Click = resume / play / next.** If paused, resume. If nothing is loaded,
-  play the last source (persisted), defaulting to a standalone show. If
-  playing, advance: next track, next radio favourite, or AVRCP next.
+  play the exact last source (persisted): the remembered stream URL, or the
+  remembered SD file/folder. A cold boot therefore returns to the same station or
+  song without the console. If the remembered source is unavailable, fall back to
+  the card and finally to a random standalone show. If playing, advance: next
+  track, next radio favourite, or AVRCP next.
 - **Hold = pause, at 600 ms, never resume.** `HOLD` pauses once, there and then;
   `REPEAT` is ignored. **Changed in build 40:** it used to pause on `RELEASE`, so that
   a hold which continued into the 4 s gesture would not pause on its way. That was
@@ -1162,6 +1165,108 @@ log line that proves it is quoted next to the relevant section.
     because it is a calibration instrument rather than a status line.
     The lesson: a sleep loop logs per *event*, never per *cycle*. Any per-cycle line
     becomes a flood the moment something sleeps more often than it used to.
+22. **A resume mid-song put the lightshow into a re-sync loop and the SD playback
+    never recovered (fixed build 53).** Field log 2026-12-02, V1/N4, 12 LEDs: the
+    board was paused during a stress run, left idle, and resumed hours later; the
+    track then stuttered for the rest of its length, `[LOOP] audio blocked 3472 ms`
+    at `t=133 s` growing to `4511 ms` at `t=180 s`, with `[AUDIO]` showing the
+    playhead advancing ~1 s per 4.7 s of wall clock and the input ring pinned at
+    `buf=4415/4800`. Changing track cleared it, and the new track's `.echoes`
+    parses as 0 commands — i.e. no show was attached.
+    Cause: `lightshow_set_playhead_ms()` called any playhead move beyond 150 ms a
+    seek, in *both* directions, and a seek runs `_lightshow_resync()`, which walks
+    the `.echoes` file from byte 0. Two things compound. (a) The resume moves the
+    playhead by a whole second, because `getAudioCurrentTime()` has 1 s granularity
+    and `_audio_position_ms()` stops interpolating once a pass is slower than 1 s.
+    (b) That re-sync costs seconds by two minutes into a show — and the reason is
+    the reader: `_lightshow_read_line()` called `show_file.available()` and
+    `show_file.read()` once per **byte**, and in this core both are whole-stack
+    calls (`available()` is `size() - position()`, and `position()` is an lseek
+    through the VFS into FATFS; `read()` takes the same path for one byte). The
+    MP3 never has this problem because the library reads it in 16 KB chunks.
+    Measured cost: 1.7 s to walk a show at load, 4.5 s at `t=180 s`.
+    Starving the decoder for 3.5 s makes the next pass advance the
+    playhead by >150 ms again, so every pass re-syncs, the cost grows with the
+    playhead, and nothing can break the loop until the show is torn down.
+    Fix: only a BACKWARD move is a seek (`LIGHTSHOW_SEEK_BACK_MS`); a forward move
+    is caught up by the engine's normal loop, which fires the commands in between
+    in order. The reader now reads 256-byte chunks, so a real seek re-sync is a
+    couple of milliseconds instead of seconds (and show load drops from ~1.7 s to
+    ~ms). The heap was never involved: it sat flat at 58 KB throughout, and the
+    `(heap 58 KB)` in the `[LOOP]` line is context, not a diagnosis — the closest
+    number to a cause here is the *stage* name and the growth of the duration.
+    Lesson: a re-sync whose cost is proportional to the playhead must never be
+    reachable from a routine per-pass event. Distinguish "the playhead moved" from
+    "the playhead moved backward", which is the only case the stream cursor cannot
+    follow by reading forward.
+23. **The LED animation was taking 4.3% of the audio pipeline (fixed build 54).**
+    Field log 2026-12-02, V1/N4, 12 LEDs, `/Echoes/Music/_ElectroSwing … .mp3` at
+    256 kbps: `drop=0` and the playhead real-time, yet the track "stuttered a
+    little". The meter that showed it was `file` bytes against the wall clock —
+    bytes are exact, so `file` per 10 s versus the 32 000 B/s the bitrate implies
+    is the throughput of the whole pipeline. It read 5 826 816 B in 190.2 s =
+    **95.7%**, and 4.3% of the audio was silence inserted by DMA underrun, which no
+    write-failure counter can see (`tx_desc_auto_clear` makes the port play zeros,
+    not fail). Turning the generated animation off in the console and replaying the
+    same file gave 3 843 072 B in 120.1 s = **100.0%**. The animation was the whole
+    deficit; the console's polling cost nothing measurable in either run (a page
+    reload still costs one gap, which is accepted).
+    Cause: `lightshow_frame_period_ms()` budgeted the *duration* of one frame
+    (2.5x the RMT transfer) but had no ceiling on how often a frame may happen. At
+    12 LEDs that is 5 ms — **200 fps** of a blocking `show()`, 15-20% of the loop
+    driving the strip while the decoder needed it.
+    Interim fix (build 54): `LIGHTSHOW_MIN_FRAME_MS` floored the period at 33 ms,
+    and the same file replayed at **100.0%** (4 803 840 B in 150.1 s) with the FFT
+    animation on — so the cap was the whole answer, not a partial one.
+    Fix (build 55): the floor was replaced by a duty BUDGET, because a fixed rate
+    cannot suit both a 12-LED bench and a 200-LED mask: the strip may hold
+    `LIGHTSHOW_STRIP_DUTY_PCT` (8%) of the loop, with `LIGHTSHOW_MAX_FPS` (60) as
+    the ceiling, and the period is the slower of the two. The rate now follows the
+    strip length — 12/28 LEDs run at the ceiling (~59 fps, 4-7%), 96 at ~26 fps,
+    144 at ~18 fps, 200 at ~13 fps — which is the deliberate trade: audio is the
+    product, the strip is the decoration, and the rate falls before the sound does.
+    Both knobs are build flags, so a bench strip can be walked up until the
+    `[AUDIO]` `file` rate stops reading 100%. It covers the authored show, the
+    generated animations and the gesture overlay, because all three pace from that
+    one function, and it costs smoothness only: FADEs decay by real elapsed time,
+    RAMPs interpolate off the playhead, the envelope uses dt. `apply_led_anim_config()`
+    prints `[LED] frame plan: N LEDs -> R fps (P ms/frame, D% of the loop, budget B%)`
+    so a long-strip test says which rate it chose and why.
+    Lesson: for a periodic cost, budget the RATE, not only the duration of one
+    iteration — "2.5x margin on 5 ms" still spends a fifth of the CPU. And when the
+    budget has to depend on the load, make the *share of the loop* the constant and
+    let the frequency fall out of it; a fixed fps is only right at one strip length.
+24. **The strip length took the console away (fixed build 57).** Field log
+    2026-12-02, 144 LEDs: `[PLAY] Wi-Fi off: free 123 KB (need 70, audio only),
+    144 LEDs` — the heap gate *passed* at 123 KB against 70, and the only reason the
+    radio went down was `SD_KEEP_WIFI_MAX_LEDS 56`, a leftover from when a long strip
+    meant a 200 fps RMT frame. It had become a pure console killer, and it does not
+    come back afterwards: `net_restore()` is called by the alarm finish path, the 4 s
+    network gesture and the standby wake, not by the end of a show (a standalone show
+    loops its playlist), so the page is dead until a gesture or a reboot.
+    Owner's rule the same day: keep Wi-Fi, keep smooth audio, accept a lower frame
+    rate on a long strip — the rate already falls with the strip (item 23). The gate
+    is now the heap alone; the RMT encoding buffer (~96 B per LED) is committed by the
+    time Play is pressed, so the free figure already excludes it.
+    **Open:** on 144 LEDs the speaker is silent and the loop stops 40-45 s into the
+    track, on both silent runs, while 12/28/56 LEDs play at 100.0% throughput. The
+    correlation with the removed Wi-Fi-off branch is exact (4 runs, 4/4) but the
+    mechanism is not proven — the counters say the I2S port is fed at exactly 48 kHz
+    with `drop=0`, which puts the fault downstream of the buffer (pads or amp). The
+    task WDT is armed at 60 s with panic, so the next silent run's panic backtrace is
+    the datum to read before touching anything else.
+25. **A strip left lit by the previous boot browned the rail out (fixed build 61).**
+    Field log 2026-12-02: a 144-LED strip at the 38/255 ceiling, `cell 3360 mV` at
+    `[NET] radio start` and four brownout resets in a row before one boot got through
+    at 3572 mV. A WS2812 latches its last frame and keeps showing it while the MCU
+    resets — the LEDs are powered independently — so a board that reset with a lit
+    strip starts the next boot with that load on the rail, and the radio start is the
+    heaviest thing this board does. The strip is now darkened on the way up, but it
+    has to be `clear()` **and `show()`**, after `_led_apply()` has set the persisted
+    count: a bare `clear()` only zeroes the RAM buffer, and a `show()` before
+    `updateLength()` transmits the constructor's default length and leaves the rest of
+    a longer strip lit. This does not remove the underlying sag — at 3360 mV the
+    radio start alone is marginal — it removes one avoidable contributor.
 
 ---
 
