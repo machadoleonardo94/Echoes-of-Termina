@@ -160,7 +160,7 @@ uint16_t led_rail_resistance_mohm()
 // measured from the open-circuit rail down to 3500, which is above the 3300 mV
 // cut-off and just above the 3.39-3.46 V where this board has actually browned out
 // — 3800 was too high and made every low cell suggest "nothing allowed". Not the
-// 3100 mV battery warning: that answers a different question and would suggest a
+// awake-floor guard: that answers a different question and would suggest a
 // budget three times what the rail can carry. Same formula and same reasoning as
 // Lightpack-C3's power_suggestion_ma(), with this board's floor.
 #define LED_RAIL_FLOOR_MV 3500

@@ -280,7 +280,8 @@ static void ctrl_click()
     LOG("%s\n", "[CTRL] next track");
 }
 
-// "Play" for this device: the exact last source, defaulting to a standalone show.
+// "Play" for this device: the exact last source; a standalone show only when no
+// card source is remembered at all.
 //
 // The branch is chosen by the remembered KIND, not by Wi-Fi. If the last thing
 // played was SD, the radio is never tried, even when Wi-Fi happens to be up. The
@@ -337,7 +338,7 @@ static void ctrl_play_from_idle()
         return;
     }
 
-    if (audio_last_sd_available())
+    if (audio_last_sd_path()[0] != '\0')
     {
         LOG("[CTRL] idle click — resuming the last SD source: %s\n",
             audio_last_sd_path());
@@ -345,10 +346,13 @@ static void ctrl_play_from_idle()
         ui_flash(1, CTRL_BLUE);
         if (audio_play_last_sd())
             return;
-        LOG("%s\n", "[CTRL] last SD source failed to start — falling back to a show");
+        // A remembered card source that failed is not replaced by a random
+        // lightshow: that loses the folder the user was in. Deny and stay put.
+        ctrl_deny("play: the last SD source could not start");
+        return;
     }
 
-    LOG("%s\n", "[CTRL] idle click — starting a standalone show");
+    LOG("%s\n", "[CTRL] idle click — no last SD source, starting a standalone show");
     cue_play(CUE_PLAY);
     trigger_standalone_show();
 }
@@ -660,7 +664,7 @@ void controls_poll()
         ctrl_standby_at_ms = 0;
         LOG("%s\n", "[CTRL] standby — audio off, radios off, sleep");
         audio_stop_all();
-        power_saving_enter_standby(); // radios off + the cue, then light sleep
+        power_saving_enter_standby("gesture"); // radios off + the cue, then light sleep
     }
 }
 

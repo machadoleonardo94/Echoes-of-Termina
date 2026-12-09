@@ -46,11 +46,14 @@
 //*!                           reboot; updatefromSD() flashes it before WiFi starts.
 //*!                           (N4: 501, no inactive slot.)
 //*!    POST /api/reboot    → restart the board; does NOT apply a staged image
+//*!    POST /api/power/sleep → quiet light sleep, touch to wake
+//*!    POST /api/power/off → drive the 3V3 latch LOW (true off; external power to return)
 //*!    GET  /api/clock     → JSON { epoch, local, source, synced, alarm:{...}, next_alarm }
 //*!    POST /api/clock/sync → ask NTP for a fix (409 when Wi-Fi is down)
 //*!    POST /api/clock/set  → manual time: year, month, day, hour, minute[, second]
 //*!    GET  /api/alarm/sources → playable files under /Echoes for the alarm picker
 //*!    POST /api/alarm      → enabled, hour, minute, source (one daily alarm)
+//*!    POST /api/alarm/volume → body: v=<0-100>  (alarm-only level, persisted)
 //*!    GET  /api/radio     → JSON { active, paused, url, station, title, error,
 //*!                           heap, psram, favorites[3] }
 //*!    POST /api/radio/play → body: url=http(s)://…  Queued, then connected
@@ -107,10 +110,28 @@ static bool portal_running = false; // portal server started (avoid double start
 
 static uint8_t player_volume = 21;          // 0..21 (ESP32-audioI2S volume steps)
 static uint8_t player_volume_percent = 100; // authoritative 0..100 level (see _set_volume_percent)
+
+// The alarm has its own persisted level, independent of the music volume: a
+// silent queue with a loud wake-up is the point (music at 0%, alarm at 100%).
+// Declared here because _play_path() picks it before the alarm block below.
+static uint8_t alarm_volume_percent = 100;
+
+// A low cell: the alarm keeps the amplifier and I2S alive, but the strip and the
+// radio are dead weight. The owner's threshold (2026-12-08) is 3700 mV.
+#ifndef POWER_ALARM_ONLY_MV
+#define POWER_ALARM_ONLY_MV 3700
+#endif
+static bool alarm_audio_only = false; // current ring: speakers only
 static std::vector<String> playlist;        // MP3 paths in the current folder
 static size_t playlist_index = 0;
 static String current_track = ""; // full SD path currently selected
 static volatile bool player_eof = false;
+// One `AUDIO ev=state` per track. The 10 s probe is serial-only, so a ring that
+// decoded to eof and was never audible used to leave nothing on the card about
+// the level the amplifier actually got.
+static bool player_state_logged = false;
+// The sample rate the I2S pins were last applied for; 0 = not applied yet.
+static uint32_t pins_applied_rate = 0;
 
 // ---------------------------------------------------------------------------
 // Web radio state (experimental)
@@ -226,12 +247,16 @@ void trigger_standalone_show();
 bool audio_play_last_sd();
 bool audio_last_sd_available();
 // Declared here because services/power_saving.h is included AFTER this file: the
-// console's Power off button reaches a function the portal cannot otherwise see.
+// console's Sleep and Power off buttons reach functions the portal cannot otherwise see.
 void power_saving_power_off();
+void power_saving_power_off_latch();
+void power_saving_enter_standby(const char *why);
 bool clock_request_ntp(bool force);
 void clock_set_manual_epoch(time_t epoch);
-static void _alarm_start_playback(const String &source);
+static void _alarm_start_playback(const String &source, bool repeat = true);
 bool alarm_is_ringing();
+bool alarm_is_enabled();
+void alarm_armed_time(uint8_t &hour, uint8_t &minute);
 
 // Called by ESP32-audioI2S when an MP3 finishes. Only set a flag here — the
 // actual track advance happens after loop() returns, to avoid re-entrancy.
@@ -756,11 +781,17 @@ static void _ensure_player(bool for_stream = false)
         return;
     }
     player->setBufsize(for_stream ? RADIO_STREAM_RING_BYTES : (1600 * 4), -1);
-    player->setPinout(I2S_BCLK, I2S_LRC, I2S_DOUT);
-    // Seeds player_volume_percent and player_volume from NVS, then hands the
-    // derived step to the freshly built decoder.
-    _load_volume_percent();
-    player->setVolume(player_volume);
+    if (!player->setPinout(I2S_BCLK, I2S_LRC, I2S_DOUT))
+        LOG("%s\n", "[AUDIO] I2S pinout refused — nothing can reach the amplifier");
+    // An alarm has its own level, and _play_path() applies it before connecttoFS.
+    // Seeding the music level here would print "Volume loaded from NVS: 33%" in the
+    // middle of a ring (2026-12-09), hand the decoder the wrong level for a beat,
+    // and rewrite the music level in NVS just as the flash gets busy.
+    if (!alarm_is_ringing())
+    {
+        _load_volume_percent();
+        player->setVolume(player_volume);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1366,6 +1397,8 @@ static void _play_index(int idx)
     playlist_index = (size_t)idx;
     current_track = playlist[playlist_index];
     portal_paused = false;
+    player_state_logged = false;
+    pins_applied_rate = 0;
     // Keep the remembered source in step with auto-advance and next/previous, not
     // just with an explicit play: after a playlist has moved on, "the last played
     // path" is this track, and a cold boot should resume it rather than track 1.
@@ -1401,10 +1434,10 @@ static void _play_prev()
     _play_index((int)playlist_index - 1);
 }
 
-static void _play_path(const String &path)
+static bool _play_path(const String &path)
 {
     if (player == nullptr)
-        return;
+        return false;
     _build_playlist(_parent_path(path));
     playlist_index = 0;
     for (size_t i = 0; i < playlist.size(); i++)
@@ -1417,15 +1450,33 @@ static void _play_path(const String &path)
     }
     current_track = path;
     portal_paused = false;
+    player_state_logged = false;
+    pins_applied_rate = 0;
     _log_sd_file(path.c_str());
+    // Track-start memory watermark (work order §3.1): one serial line per start.
+    // Deliberately not a key on the AUDIO telemetry record — the bench tools
+    // parse that line by position.
+    LOG("[AUDIO] start free=%u KB max=%u KB\n",
+        (unsigned)(ESP.getFreeHeap() / 1024),
+        (unsigned)(ESP.getMaxAllocHeap() / 1024));
+    // Before connecttoFS so the first sample is already at the right level: an
+    // alarm must not begin at the music level (possibly 0%) for a few ms.
+    // The alarm has its own level; music keeps the Volume card's setting.
+    player->setVolume(alarm_is_ringing() ? _volume_step(alarm_volume_percent)
+                                         : player_volume);
     if (!player->connecttoFS(SD_MMC, path.c_str()))
+    {
         LOG("[AUDIO] connecttoFS FAILED for %s\n", path.c_str());
+        _telem_media(TELEM_AUDIO, "error", path);
+        _log_player_state("play_path");
+        return false;
+    }
     _telem_media(TELEM_AUDIO, player->isRunning() ? "start" : "error", path);
-    player->setVolume(player_volume);
     LOG("[PORTAL] Playing: %s  (track %u/%u)\n", path.c_str(),
         (unsigned)(playlist_index + 1), (unsigned)playlist.size());
     _log_player_state("play_path");
     _sync_lightshow(path);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1518,6 +1569,12 @@ static String _find_lightshow_for(const String &audio_path)
 // audio file, and only /Echoes/Lightshows/<project>/ has that shape.
 static void _sync_lightshow(const String &audio_path)
 {
+    // A low-cell alarm is speakers only: no authored show, no generated frames.
+    if (alarm_audio_only)
+    {
+        lightshow_stop();
+        return;
+    }
     if (!audio_path.startsWith("/Echoes/Lightshows/"))
     {
         lightshow_stop();
@@ -3978,17 +4035,31 @@ static void _portal_status()
                   ",\"pos\":" + String(pos) +
                   ",\"dur\":" + String(dur) +
                   ",\"heap\":" + String(ESP.getFreeHeap()) +
+                  // Largest allocatable block, for the playback heap watermark
+                  // (work order §3.1). Bytes, like heap.
+                  ",\"max_block\":" + String(ESP.getMaxAllocHeap()) +
                   // Device-status telemetry. uptime_s is millis()/1000 (it stops
                   // across light sleep, like the serial log's uptime stamp);
-                  // rail_mv is the battery/rail node after the board's ×4 divider.
+                  // rail_mv is the rail node after the board's divider.
                   ",\"uptime_s\":" + String(now_ms / 1000UL) +
                   ",\"rail_mv\":" + String((unsigned long)adcVoltage) +
+                  // Held state of charge and its state. `batt_mv` is the cell:
+                  // V_REG on V1, the cell divider on V2/V3. -1 until sampled.
+                  // See services/battery_gauge.h.
+                  ",\"batt_mv\":" + String(battery_gauge_cell_mv()) +
+                  ",\"batt_pct\":" + String(battery_gauge_percent()) +
+                  ",\"batt_state\":\"" + String(battery_gauge_state()) + "\"" +
                   ",\"rssi\":" + String(rssi) +
                   ",\"track\":\"" + _json_escape(current_track) + "\"" +
                   // What the deck's Play button starts from idle. Empty until
                   // the device has played something at least once.
                   ",\"last_source\":\"" + _json_escape(audio_last_source_kind()) + "\"" +
                   ",\"volume\":" + String(_volume_percent()) +
+                  // The alarm level is separate by design (a silent queue must still
+                  // wake the room), so `volume` above stays the music control; these
+                  // two say what a ring is actually using.
+                  ",\"alarm_ringing\":" + String(alarm_is_ringing() ? "true" : "false") +
+                  ",\"alarm_volume\":" + String((unsigned)alarm_volume_percent) +
                   // LED strip state. `cap` is the per-count safety ceiling and
                   // `bright` the user level (percent of that ceiling); `eff` is the
                   // value actually handed to setBrightness. `ma` is the worst-case
@@ -5082,16 +5153,61 @@ static void _portal_mode()
     mode_request_switch(true); // does not return
 }
 
-// Power off from the console. Same state as PROG 4 s: audio, radios and lights stop
-// and a touch on the mask brings it back (docs/gesture-map-v3.md §4.2). It does NOT
-// drop the latch — that is the battery cutoff's job, not a user action.
-static void _portal_power_off()
+// Sleep from the console: the alarm-aware standby state (the TOUCH1 4 s
+// gesture), not the 1 h off state. Audio, radios and lights stop; touch wakes;
+// an armed alarm still rings from the 10 s timer wake.
+static void _portal_power_sleep()
 {
     power_saving_note_http();
-    LOG("%s\n", "[PORTAL] Power off requested from the console");
-    portal_server.send(200, "text/plain", "Powering off — touch the mask to wake it");
-    delay(250);               // let the reply drain before the radio goes
-    power_saving_power_off(); // does not return
+    if (alarm_is_ringing())
+    {
+        portal_server.send(409, "text/plain",
+                           "The alarm is ringing — press a button to stop it first");
+        return;
+    }
+    LOG("%s\n", "[PORTAL] Sleep requested from the console");
+    portal_server.send(200, "text/plain",
+                       "Sleeping — touch the mask to wake it; an armed alarm will still ring");
+    delay(250);       // let the reply drain before the radio goes
+    audio_stop_all(); // the 4 s gesture's contract: no player across the sleep
+    power_saving_enter_standby("console"); // returns after a wake cycle; the loop resumes
+}
+
+// Power off from the console: a real power cut, not the off-state light sleep.
+// The latch is the 3V3 enable; on battery the rail goes away, so the answer to
+// "how do I turn it back on" is "external power", not "touch the mask".
+static void _portal_power_off_latch()
+{
+    power_saving_note_http();
+
+    // A latched-off board cannot wake itself, so an armed alarm is lost. Refuse
+    // once and let the console ask again with force=1.
+    if (alarm_is_enabled() && portal_server.arg("force") != "1")
+    {
+        char msg[192];
+        if (alarm_is_ringing())
+            snprintf(msg, sizeof(msg),
+                     "The alarm is ringing. Power off drops the latch and it will not "
+                     "ring again.");
+        else
+        {
+            uint8_t hour = 0, minute = 0;
+            alarm_armed_time(hour, minute);
+            snprintf(msg, sizeof(msg),
+                     "An alarm is armed for %02u:%02u. Power off drops the latch and "
+                     "the alarm will not ring.",
+                     (unsigned)hour, (unsigned)minute);
+        }
+        LOG("%s\n", "[PORTAL] Power off (latch) refused — an alarm is armed");
+        portal_server.send(409, "text/plain", msg);
+        return;
+    }
+
+    LOG("%s\n", "[PORTAL] Power off (latch) requested from the console");
+    portal_server.send(200, "text/plain",
+                       "Powering off — the latch drops in 5 s; press the button to power it back on");
+    delay(250);
+    power_saving_power_off_latch(); // does not return
 }
 
 // POST /api/cue — play one cue now.
@@ -6223,7 +6339,8 @@ enum ClockSource : uint8_t
 static ClockSource clock_source = CLOCK_NONE;
 static bool clock_synced = false;          // true only after a live NTP fix
 static long clock_last_jump_s = 0;         // correction the last fix applied
-static uint32_t clock_last_sync_epoch = 0; // wall-clock epoch of the last fix
+static uint32_t clock_last_sync_epoch = 0;  // wall-clock epoch of the last fix
+static uint32_t clock_last_store_epoch = 0; // wall-clock epoch of the last NVS write
 static bool clock_ntp_pending = false;
 static uint32_t clock_ntp_requested_ms = 0;
 static uint32_t clock_last_attempt_ms = 0;
@@ -6237,8 +6354,13 @@ static String alarm_source = "";
 static uint32_t alarm_last_minute = 0; // epoch/60 of the last trigger
 static bool alarm_ringing = false;
 static uint32_t alarm_guard_until_ms = 0; // suppress events after exit
-static uint8_t alarm_saved_volume = 0;
-static bool alarm_volume_boosted = false;
+
+// An ignored alarm (the file ended, nobody pressed a button) rings again after
+// this long, and keeps doing so until a button dismisses it.
+#define ALARM_REPEAT_S (10UL * 60UL)
+static uint32_t alarm_repeat_epoch = 0; // 0 = no re-ring pending
+static bool alarm_repeat_enabled = true; // false for the console's Test button
+static bool alarm_recover_ring = false; // persisted ring survived a reset
 
 static bool _clock_epoch_valid(time_t t)
 {
@@ -6274,6 +6396,7 @@ static const char *_clock_source_name()
 static void _clock_store()
 {
     time_t now = time(nullptr);
+    clock_last_store_epoch = _clock_epoch_valid(now) ? (uint32_t)now : 0;
     internal_storage.begin("clock", false);
     internal_storage.putULong("epoch", _clock_epoch_valid(now) ? (uint32_t)now : 0);
     internal_storage.putUChar("source", (uint8_t)clock_source);
@@ -6322,6 +6445,13 @@ static bool _clock_load()
     return true;
 }
 
+// Force the epoch into NVS. The power-off gesture stops the loop and can leave
+// the RTC unpowered for days, so the hourly write cannot run there.
+void clock_store_now()
+{
+    _clock_store();
+}
+
 void clock_begin()
 {
     _clock_set_tz();
@@ -6354,7 +6484,21 @@ static void _alarm_store()
     internal_storage.putUChar("hour", alarm_hour);
     internal_storage.putUChar("minute", alarm_minute);
     internal_storage.putString("source", alarm_source);
+    internal_storage.putUChar("volume", alarm_volume_percent);
     internal_storage.putULong("last", alarm_last_minute);
+    internal_storage.putULong("repeat", alarm_repeat_epoch);
+    internal_storage.putUChar("ringing", alarm_ringing ? 1 : 0);
+    internal_storage.end();
+}
+
+// Start-of-ring write only: the handled minute must NOT go to NVS here, or a
+// brownout would look like a clean finish and skip the re-trigger. The ringing
+// flag is the recovery marker; the old repeat is cleared because this ring owns it.
+static void _alarm_store_ringing()
+{
+    internal_storage.begin("alarm", false);
+    internal_storage.putUChar("ringing", 1);
+    internal_storage.putULong("repeat", 0);
     internal_storage.end();
 }
 
@@ -6367,13 +6511,30 @@ void alarm_begin()
     alarm_hour = internal_storage.getUChar("hour", 7);
     alarm_minute = internal_storage.getUChar("minute", 0);
     alarm_source = internal_storage.getString("source", "");
+    alarm_volume_percent = internal_storage.getUChar("volume", 100);
     alarm_last_minute = internal_storage.getULong("last", 0);
+    alarm_repeat_epoch = internal_storage.getULong("repeat", 0);
+    alarm_recover_ring = internal_storage.getUChar("ringing", 0) != 0;
     internal_storage.end();
 
     if (alarm_hour > 23)
         alarm_hour = 7;
     if (alarm_minute > 59)
         alarm_minute = 0;
+    if (alarm_volume_percent > 100)
+        alarm_volume_percent = 100;
+    // A pending re-ring survives a reboot, but only inside the recovery window:
+    // a repeat from a previous day must not ring on a cold boot.
+    time_t now = time(nullptr);
+    if (alarm_repeat_epoch != 0 &&
+        (!_clock_epoch_valid(now) || (uint32_t)now > alarm_repeat_epoch + 3600UL))
+        alarm_repeat_epoch = 0;
+    // A ring that was disabled before the reset is not recovered.
+    if (!alarm_enabled && alarm_recover_ring)
+    {
+        alarm_recover_ring = false;
+        _alarm_store();
+    }
     LOG("[ALARM] %s at %02u:%02u, source=%s\n",
         alarm_enabled ? "enabled" : "disabled",
         (unsigned)alarm_hour, (unsigned)alarm_minute,
@@ -6502,11 +6663,17 @@ static String _clock_json()
     json += ",\"last_sync\":" + String(clock_last_sync_epoch);
     json += ",\"tz\":\"" + _json_escape(String(ECHOES_TZ)) + "\"";
     json += ",\"tz_name\":\"" + _json_escape(String(ECHOES_TZ_NAME)) + "\"";
-    json += ",\"next_alarm\":" + String(_clock_next_alarm_epoch());
+    // A pending re-ring is the real next alarm even though the daily clock has
+    // not come round again; the card would otherwise say "tomorrow" mid-snooze.
+    uint32_t next_alarm = _clock_next_alarm_epoch();
+    if (alarm_repeat_epoch != 0 && (next_alarm == 0 || alarm_repeat_epoch < next_alarm))
+        next_alarm = alarm_repeat_epoch;
+    json += ",\"next_alarm\":" + String(next_alarm);
     json += ",\"alarm\":{\"enabled\":" + String(alarm_enabled ? "true" : "false");
     json += ",\"hour\":" + String((unsigned)alarm_hour);
     json += ",\"minute\":" + String((unsigned)alarm_minute);
     json += ",\"source\":\"" + _json_escape(alarm_source) + "\"";
+    json += ",\"volume\":" + String((unsigned)alarm_volume_percent);
     json += ",\"ringing\":" + String(alarm_ringing ? "true" : "false");
     json += ",\"last\":" + String(alarm_last_minute) + "}}";
     return json;
@@ -6598,6 +6765,9 @@ static void _portal_alarm()
     alarm_hour = (uint8_t)hour;
     alarm_minute = (uint8_t)minute;
     alarm_source = source;
+    alarm_repeat_epoch = 0; // a new schedule supersedes any pending re-ring
+    if (!enabled)
+        alarm_recover_ring = false; // a disabled ring must not recover on boot
     _alarm_store();
 
     {
@@ -6613,6 +6783,29 @@ static void _portal_alarm()
         (unsigned)alarm_hour, (unsigned)alarm_minute,
         alarm_source.length() ? alarm_source.c_str() : "(none)");
     portal_server.send(200, "application/json", _clock_json());
+}
+
+// POST /api/alarm/volume — body: v=<0-100>. Applies live while an alarm rings;
+// the music level in the Volume card is never touched.
+static void _portal_alarm_volume()
+{
+    power_saving_note_http();
+    if (!portal_server.hasArg("v"))
+    {
+        portal_server.send(400, "text/plain", "Missing v");
+        return;
+    }
+    int v = portal_server.arg("v").toInt();
+    if (v < 0)
+        v = 0;
+    if (v > 100)
+        v = 100;
+    alarm_volume_percent = (uint8_t)v;
+    _alarm_store();
+    if (alarm_ringing && player != nullptr)
+        player->setVolume(_volume_step(alarm_volume_percent));
+    LOG("[ALARM] Volume set to %d%%\n", v);
+    portal_server.send(200, "text/plain", "OK");
 }
 
 // Plays the current alarm source immediately, without waiting for HH:MM. This
@@ -6642,7 +6835,7 @@ static void _portal_alarm_test()
         return;
     }
 
-    _alarm_start_playback(source);
+    _alarm_start_playback(source, false); // a test must not re-ring in 10 min
     portal_server.send(200, "text/plain",
                        "Alarm test starting - press a button to stop");
 }
@@ -6733,10 +6926,13 @@ bool clock_request_ntp(bool force)
 // and address. Called from clock_on_network_connected() (portal start) and from
 // clock_poll()'s reconnect path, which is why it must stay idempotent per
 // association rather than per loop pass.
+static uint32_t wifi_up_ms = 0; // association time, for WIFI ev=down's up_s
+
 static void _telemetry_wifi_up()
 {
     if (WiFi.status() != WL_CONNECTED)
         return;
+    wifi_up_ms = millis();
     char kv[96];
     snprintf(kv, sizeof(kv), "ev=up,rssi=%d,ch=%u,ip=%s",
              (int)WiFi.RSSI(), (unsigned)WiFi.channel(),
@@ -6869,6 +7065,14 @@ void clock_poll(bool force = false)
         clock_request_ntp(false);
     }
 
+    // Bounded persistence: a brownout that takes the RTC otherwise re-bases the
+    // clock to the last NTP fix (2026-12-08: 2 h 37 m stale). One write an hour
+    // while awake bounds that; NTP/manual sets still write immediately.
+    if (_clock_epoch_valid(now) &&
+        ((uint32_t)now < clock_last_store_epoch ||
+         (uint32_t)now - clock_last_store_epoch >= 3600UL))
+        _clock_store();
+
     clock_last_seen = now;
 }
 
@@ -6876,6 +7080,7 @@ void clock_poll(bool force = false)
 // included after this file). The clock internals stay static; only what a log
 // line needs is exposed.
 bool clock_synced_now() { return clock_synced; }
+bool clock_time_valid() { return _clock_epoch_valid(time(nullptr)); }
 const char *clock_source_name() { return _clock_source_name(); }
 // Seconds the last live fix moved the clock. The telemetry boot record may have
 // been written before that fix, against the stale restored epoch; the sync line
@@ -6887,40 +7092,76 @@ bool alarm_is_ringing()
     return alarm_ringing;
 }
 
+bool alarm_is_enabled()
+{
+    return alarm_enabled;
+}
+
+void alarm_armed_time(uint8_t &hour, uint8_t &minute)
+{
+    hour = alarm_hour;
+    minute = alarm_minute;
+}
+
+// The previous run died with the alarm ringing (a brownout or a power cut).
+bool alarm_recovery_pending()
+{
+    return alarm_recover_ring;
+}
+
 bool alarm_guard_active()
 {
     return (int32_t)(millis() - alarm_guard_until_ms) < 0;
 }
 
-static void _alarm_start_playback(const String &source)
+// A low cell: keep the amplifier and I2S, drop the strip and the radio. The
+// radio teardown itself is done by power_saving(), which can call the same
+// keep_audio path without stopping the ring.
+static void _alarm_audio_only_begin()
+{
+    if (alarm_audio_only)
+        return;
+    alarm_audio_only = true;
+    lightshow_stop();
+    majora.clear();
+    majora.show();
+    LOG("%s\n", "[ALARM] low cell — speakers only (LEDs and radio off)");
+}
+
+static void _alarm_start_playback(const String &source, bool repeat)
 {
     // Standby may have dropped the CPU to 80 MHz. The decoder and I2S path run
     // at normal speed.
     setCpuFrequencyMhz(240);
 
-    // An alarm at 0% is not an alarm. Raise a silent level for the duration
-    // without persisting it, and put it back when the button dismisses it.
-    alarm_saved_volume = _volume_percent();
-    alarm_volume_boosted = alarm_saved_volume < 50;
-    if (alarm_volume_boosted)
-    {
-        // Persisted on purpose: _ensure_player() reloads the level from NVS
-        // when the standalone player is rebuilt, so an in-RAM boost would be
-        // undone a second later. alarm_exit() writes the original back.
-        _set_volume_percent(50, true);
-        LOG("[ALARM] Volume boosted %u%% -> 50%% for the alarm\n",
-            (unsigned)alarm_saved_volume);
-    }
-
+    alarm_repeat_epoch = 0;    // this ring supersedes a pending one
+    alarm_repeat_enabled = repeat; // Test finishes for good
+    alarm_audio_only = false;
+    adc_sample_battery();
+    if (adcVoltage > 0 && adcVoltage < POWER_ALARM_ONLY_MV)
+        _alarm_audio_only_begin();
     alarm_ringing = true;
+    // Persist the ring for a reset recovery; Test is deliberately not durable.
+    if (repeat)
+        _alarm_store_ringing();
     pending_play_path = source;
     pending_play_at_ms = millis() + PENDING_PLAY_DELAY_MS;
 
-    LOG("[ALARM] Ringing: %s\n", source.c_str());
+    // _play_path() applies the alarm level when it builds the player; the music
+    // level is never touched, so a silent queue still wakes the room.
+    LOG("[ALARM] Ringing (volume %u%%%s): %s\n",
+        (unsigned)alarm_volume_percent,
+        alarm_audio_only ? ", speakers only" : "", source.c_str());
     {
-        char kv[128];
-        snprintf(kv, sizeof(kv), "ev=ring,hour=%u,minute=%u,file=%s",
+        // vol/step/mv make a silent ring readable from the card alone: step 0 is
+        // absolute silence (the library's Gain() multiplies by m_vol >> 6), and
+        // _volume_step() also lands a 4% level on step 0. Numerics come before
+        // `file` so a long basename cannot truncate a value out of the record.
+        char kv[140];
+        snprintf(kv, sizeof(kv), "ev=ring,hour=%u,minute=%u,vol=%u,step=%u,mv=%lu,audio_only=%d,file=%s",
                  (unsigned)alarm_hour, (unsigned)alarm_minute,
+                 (unsigned)alarm_volume_percent, (unsigned)_volume_step(alarm_volume_percent),
+                 (unsigned long)adcVoltage, alarm_audio_only ? 1 : 0,
                  _base_name(source).c_str());
         telemetry_event(TELEM_ALARM, kv);
     }
@@ -6939,23 +7180,54 @@ void alarm_poll(bool wifi_mode, bool force = false)
         return;
     last_poll_ms = now_ms;
 
+    if (alarm_ringing)
+        return;
+
+    // The previous run died mid-ring. Re-ring before any clock test: a brownout
+    // may have re-based the RTC, and the wake-up must not wait for NTP.
+    if (alarm_recover_ring)
+    {
+        if (!wifi_mode)
+            return; // keep the flag for the next WiFi run
+        alarm_recover_ring = false;
+        String source;
+        if (!_alarm_pick_source(source))
+        {
+            _alarm_store(); // clears the persisted ringing flag
+            LOG("%s\n", "[ALARM] recovery ring skipped — no playable source");
+            return;
+        }
+        LOG("[ALARM] recovery ring after reset: %s\n", source.c_str());
+        _alarm_start_playback(source);
+        return;
+    }
+
     time_t now = time(nullptr);
     if (!_clock_epoch_valid(now))
         return;
 
-    struct tm t;
-    localtime_r(&now, &t);
-    if (t.tm_hour != alarm_hour || t.tm_min != alarm_minute)
-        return;
-
-    uint32_t minute = (uint32_t)(now / 60);
-    if (minute == alarm_last_minute || alarm_ringing)
-        return;
+    bool repeat = false;
+    if (alarm_repeat_epoch != 0)
+    {
+        if ((uint32_t)now < alarm_repeat_epoch)
+            return;
+        repeat = true;
+    }
+    else
+    {
+        struct tm t;
+        localtime_r(&now, &t);
+        if (t.tm_hour != alarm_hour || t.tm_min != alarm_minute)
+            return;
+        if ((uint32_t)(now / 60) == alarm_last_minute)
+            return;
+    }
 
     if (!wifi_mode)
     {
         // The SD player cannot share I2S with the A2DP sink, so an alarm in
         // Bluetooth mode has no local audio path. Say it once per hour.
+        alarm_repeat_epoch = 0; // a re-ring cannot wait for days in BT mode
         static uint32_t warned_hour = 0;
         uint32_t hour = (uint32_t)(now / 3600);
         if (warned_hour != hour)
@@ -6970,14 +7242,30 @@ void alarm_poll(bool wifi_mode, bool force = false)
     String source;
     if (!_alarm_pick_source(source))
     {
-        alarm_last_minute = minute;
-        _alarm_store();
+        // Mark the daily minute as handled so a missing card does not retry
+        // once a second; a repeat has no minute to mark.
+        if (!repeat)
+        {
+            alarm_last_minute = (uint32_t)(now / 60);
+            _alarm_store();
+        }
+        alarm_repeat_epoch = 0;
         LOG("%s\n", "[ALARM] No playable file under /Echoes — alarm skipped");
         return;
     }
 
-    alarm_last_minute = minute;
-    _alarm_store();
+    if (!repeat)
+    {
+        // Keep the handled minute in RAM only. If the ring browns out before it
+        // is dismissed/finished, NVS still holds the previous value and the boot
+        // re-triggers the alarm instead of silently skipping it.
+        alarm_last_minute = (uint32_t)(now / 60);
+    }
+    else
+    {
+        alarm_repeat_epoch = 0;
+        LOG("%s\n", "[ALARM] Ignored alarm — ringing again");
+    }
     _alarm_start_playback(source);
 }
 
@@ -6986,30 +7274,47 @@ static void _alarm_finish(bool by_button, bool wifi_mode)
     if (!alarm_ringing && pending_play_path.length() == 0)
         return;
 
+    const bool audio_only = alarm_audio_only;
     alarm_ringing = false;
+    alarm_audio_only = false;
+    alarm_recover_ring = false;
     pending_play_path = "";
-    telemetry_event(TELEM_ALARM, by_button ? "ev=dismiss" : "ev=finished");
     audio_stop_all();
-    if (alarm_volume_boosted)
-    {
-        _set_volume_percent(alarm_saved_volume, true);
-        alarm_volume_boosted = false;
-        LOG("[ALARM] Volume restored to %u%%\n",
-            (unsigned)alarm_saved_volume);
-    }
 
     if (by_button)
     {
+        alarm_repeat_epoch = 0;
+        telemetry_event(TELEM_ALARM, "ev=dismiss");
         alarm_guard_until_ms = millis() + 2000;
         LOG("%s\n", "[ALARM] Stopped by button — ignoring events for 2 s");
     }
     else
     {
-        LOG("%s\n", "[ALARM] Finished — one song, re-enabling WiFi");
+        // Nobody stopped it. Ring again in ten minutes instead of going quiet;
+        // a 0 timeout means the clock went invalid or the alarm is off (Test).
+        time_t now = time(nullptr);
+        alarm_repeat_epoch = (alarm_enabled && alarm_repeat_enabled &&
+                              _clock_epoch_valid(now))
+                                 ? (uint32_t)now + ALARM_REPEAT_S
+                                 : 0;
+        char kv[64];
+        snprintf(kv, sizeof(kv), "ev=finished,repeat_s=%lu",
+                 alarm_repeat_epoch ? (unsigned long)ALARM_REPEAT_S : 0UL);
+        telemetry_event(TELEM_ALARM, kv);
+        LOG("[ALARM] Finished — %s\n",
+            alarm_repeat_epoch ? "ignored, ringing again in 10 min"
+                               : "re-enabling WiFi");
     }
 
-    if (wifi_mode)
+    // The handled minute is persisted only after a clean end. A brownout before
+    // this point leaves the previous value in NVS, so the next boot re-triggers
+    // the alarm — the recovery the low-cell ring exists for.
+    _alarm_store();
+
+    if (wifi_mode && !audio_only)
         net_restore();
+    else if (wifi_mode)
+        LOG("%s\n", "[ALARM] radio stays off — low cell");
 }
 
 void alarm_exit(bool wifi_mode)
@@ -7128,7 +7433,8 @@ void start_wifi_portal()
         portal_server.on("/api/net/scan", HTTP_POST, _portal_net_scan);
         // Mode and power: the console's half of the two service actions.
         portal_server.on("/api/mode", HTTP_POST, _portal_mode);
-        portal_server.on("/api/power/off", HTTP_POST, _portal_power_off);
+        portal_server.on("/api/power/sleep", HTTP_POST, _portal_power_sleep);
+        portal_server.on("/api/power/off", HTTP_POST, _portal_power_off_latch);
         portal_server.on("/api/cue", HTTP_POST, _portal_cue);
         portal_server.on("/api/sounds", HTTP_GET, _portal_sounds);
         portal_server.on("/api/sounds", HTTP_POST, _portal_sounds_set);
@@ -7152,6 +7458,7 @@ void start_wifi_portal()
         portal_server.on("/api/clock/sync", HTTP_POST, _portal_clock_sync);
         portal_server.on("/api/clock/set", HTTP_POST, _portal_clock_set);
         portal_server.on("/api/alarm", HTTP_POST, _portal_alarm);
+        portal_server.on("/api/alarm/volume", HTTP_POST, _portal_alarm_volume);
         portal_server.on("/api/alarm/test", HTTP_POST, _portal_alarm_test);
         portal_server.on("/api/alarm/sources", HTTP_GET, _portal_alarm_sources);
         portal_server.on("/api/radio", HTTP_GET, _portal_radio);
@@ -7196,6 +7503,10 @@ void start_wifi_portal()
 
 void handle_wifi_portal()
 {
+    // A brownout recovery with an alarm armed boots WiFi mode with the radio
+    // never started; there is no listening socket to service.
+    if (!portal_running)
+        return;
     portal_server.handleClient();
 #if PORTAL_ENABLE_FTP
     if (sdcard)
@@ -7229,6 +7540,20 @@ void run_audio_lightshow()
         led_pcm_set_format(player->getChannels(), player->getBitsPerSample(),
                            player->getSampleRate());
         player->loop();
+        // The decoder re-clocks I2S from the constructor's 16 kHz to the file's rate on
+        // the first frame, and that happens AFTER _ensure_player() set the pins. Re-apply
+        // the pins as soon as the real rate lands, and say whether the driver took it.
+        // 2026-12-09: added for the silent post-sleep ring and it did not fix it — the
+        // pins and the driver rate are both correct while that ring is silent. Kept as
+        // one line of evidence, because a FAILED here would silence everything.
+        if (player->getSampleRate() != pins_applied_rate)
+        {
+            pins_applied_rate = player->getSampleRate();
+            const bool pins_ok = player->setPinout(I2S_BCLK, I2S_LRC, I2S_DOUT);
+            LOG("[AUDIO] pinout re-applied for %u Hz: %s, driver rate %u Hz\n",
+                (unsigned)pins_applied_rate, pins_ok ? "ok" : "FAILED",
+                (unsigned)i2s_get_clk(I2S_NUM_0));
+        }
         if (player_eof)
         {
             player_eof = false;
@@ -7291,7 +7616,14 @@ void run_audio_lightshow()
             // boot. It has to climb while a local track plays, or the deferral is
             // not engaging and every 5 s tick is writing to the card mid-decode.
             adc_sample_battery();
-            LOG("[AUDIO] rate=%u ch=%u bits=%u running=%d t=%u s file=%u kbps=%u heap=%u KB buf=%u/%u drop=%u defer=%u rail=%u mV\n",
+            // peak = written/decoded, both cleared by this read. `written` is the word
+            // handed to i2s_write(), `decoded` the codec's own output (led_animations.h):
+            // 0/0 no audio was decoded, 0/x the gain or the write path lost it, x/0 the
+            // wire carried it and nobody heard it. `frames` says the write path ran and
+            // `drop` says I2S took every frame — neither can answer "was it silent".
+            uint16_t peak_out = 0, peak_dec = 0;
+            led_pcm_peak_take(peak_out, peak_dec);
+            LOG("[AUDIO] rate=%u ch=%u bits=%u running=%d t=%u s file=%u kbps=%u heap=%u KB buf=%u/%u vol=%u drop=%u frames=%u peak=%u/%u cpu=%u drv=%u defer=%u rail=%u mV\n",
                 player->getSampleRate(),
                 player->getChannels(),
                 player->getBitsPerSample(),
@@ -7301,28 +7633,68 @@ void run_audio_lightshow()
                 (unsigned)kbps,
                 (unsigned)(ESP.getFreeHeap() / 1024),
                 (unsigned)in_filled, (unsigned)in_total,
+                // The live level, not the one play_path() set a second earlier: a
+                // ring that writes frames it never hears is a zeroed m_vol until
+                // this line says otherwise.
+                (unsigned)player->getVolume(),
                 (unsigned)dropped,
+                (unsigned)player->getFramesWritten(),
+                (unsigned)peak_out, (unsigned)peak_dec,
+                (unsigned)getCpuFrequencyMhz(),
+                // The driver's own idea of the rate. i2s_get_clk() is declared `float`
+                // and returns the configured sample rate in Hz — not a clock — so it
+                // can only disagree with `rate=` (a set_clk that did not take), never
+                // judge the bit clock. The `frames` delta is what judges that.
+                (unsigned)i2s_get_clk(I2S_NUM_0),
                 (unsigned)telemetry_deferred_count(),
                 (unsigned)adcVoltage);
+
+            // The same figures on the card, once per track: the line above is
+            // serial-only, so "played to eof and was never audible" left nothing
+            // behind to compare. `vol` is the step the amplifier is really getting
+            // (0 = silence), `drop` the frames I2S refused, `t` the decoder's own
+            // playhead. Flushed at the next free window, since the busy check
+            // defers writes while the decoder owns the card.
+            if (!player_state_logged)
+            {
+                player_state_logged = true;
+                char kv[140];
+                snprintf(kv, sizeof(kv),
+                         "ev=state,running=%d,rate=%u,ch=%u,bits=%u,vol=%u,drop=%u,frames=%u,t=%u,rail=%u,file=%s",
+                         player->isRunning() ? 1 : 0,
+                         (unsigned)player->getSampleRate(),
+                         (unsigned)player->getChannels(),
+                         (unsigned)player->getBitsPerSample(),
+                         (unsigned)player->getVolume(),
+                         (unsigned)dropped,
+                         (unsigned)player->getFramesWritten(),
+                         (unsigned)player->getAudioCurrentTime(),
+                         (unsigned)adcVoltage,
+                         current_track.length() ? _base_name(current_track).c_str() : "-");
+                telemetry_event(TELEM_AUDIO, kv);
+            }
         }
     }
     // After player->loop(): detects a stream that never produced audio, or one
     // that ended, and releases the decoder so the portal gets its heap back.
     _radio_poll();
-    run_lightshow();
+    // A low-cell alarm is speakers only: the strip stays dark for the whole ring.
+    if (!alarm_audio_only)
+        run_lightshow();
 
     // Generated animations. They yield to an authored show (checked inside) and
     // detect audio from the PCM tap rather than from the player object, so this
     // needs no SD/Bluetooth split — in Bluetooth mode the A2DP stream reader is
     // filling the same ring buffer.
-    run_led_animation();
+    if (!alarm_audio_only)
+        run_led_animation();
 }
 
 // Frees the WiFi stack's heap so the audio path can allocate what it needs.
 // This is the single radio teardown: standby, the off state, the low-rail guard and
 // a standalone show all come through here. The network state machine has to be told,
 // or it would still believe its AP is running and never start another attempt.
-void wifi_disable_for_show()
+void wifi_disable_for_show(bool keep_audio = false)
 {
     LOG("[MEM] Free heap before WiFi off: %u KB\n",
         (unsigned)(ESP.getFreeHeap() / 1024));
@@ -7333,10 +7705,36 @@ void wifi_disable_for_show()
     portal_server.close();
     portal_running = false;
     portal_mdns_stop();
+
+    // The console going away is a real event; without it the log only ever shows
+    // WIFI ev=up. Sample RSSI before the stack goes; skip a radio already down.
+    if (WiFi.status() == WL_CONNECTED || net_ap_up())
+    {
+        char kv[64];
+        unsigned long up_s = wifi_up_ms ? (millis() - wifi_up_ms) / 1000UL : 0;
+        snprintf(kv, sizeof(kv), "ev=down,rssi_last=%d,up_s=%lu",
+                 (int)WiFi.RSSI(), up_s);
+        telemetry_event(TELEM_WIFI, kv);
+    }
+
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
     net_note_down();
-    delay(300);
+
+    // The 300 ms settle would underrun the 85 ms I2S DMA. When a local track is
+    // running, keep calling the decoder instead; the radio is already gone.
+    if (keep_audio && player != nullptr)
+    {
+        for (uint8_t i = 0; i < 15; i++)
+        {
+            player->loop();
+            delay(20);
+        }
+    }
+    else
+    {
+        delay(300);
+    }
     LOG("[MEM] Free heap after WiFi off: %u KB\n",
         (unsigned)(ESP.getFreeHeap() / 1024));
 }
@@ -7644,6 +8042,12 @@ static bool _play_standalone(const String &path, const char *show_path)
         wifi_disable_for_show();
     }
 
+    // A ring that starts on a timer wake has been silent on this board while every
+    // other path plays (2026-12-09). Priming the output stage with
+    // cue_play_now(CUE_CONFIRM) here was tried and logged `4 224 frames on the wire`
+    // with the ring still silent, so the amplifier is not waiting for a peripheral it
+    // never got; see docs/power-saving.md §5 before adding a second workaround of that
+    // shape. What the log does show is the wire carrying audio: peak, frames, drop.
     _ensure_player();
     if (player == nullptr)
     {
@@ -7660,7 +8064,8 @@ static bool _play_standalone(const String &path, const char *show_path)
     if (!alarm_is_ringing() && SD_MMC.exists(path.c_str()))
         _save_last_source("show", path);
 
-    _play_path(path);
+    if (!_play_path(path))
+        return false;
 
     if (explicit_show && !is_lightshow_playing())
     {
@@ -7669,7 +8074,10 @@ static bool _play_standalone(const String &path, const char *show_path)
         else
             LOG("%s\n", "[SHOW] Lightshow load failed");
     }
-    return player != nullptr && player->isRunning();
+    // Accepted, not necessarily decoding yet: connecttoFS() succeeds before the
+    // decoder reports isRunning(). Callers use this to decide a fallback, and a
+    // one-second lag must not make them replace the user's track with a show.
+    return true;
 }
 
 // Starts the remembered SD source — the exact file last played, or the first
@@ -7678,7 +8086,11 @@ static bool _play_standalone(const String &path, const char *show_path)
 // default instead of pretending something started.
 bool audio_play_last_sd()
 {
-    if (!audio_last_sd_available())
+    // Do not gate on audio_last_sd_available(): it opens the card, and a
+    // transient busy SD (a flush, a track change) would look like "gone" and
+    // replace the remembered source with the show fallback. Try the path; the
+    // open/folder fallback below is the real availability test.
+    if (!sdcard || _last_sd_path.length() == 0)
         return false;
 
     String path = _last_sd_path;

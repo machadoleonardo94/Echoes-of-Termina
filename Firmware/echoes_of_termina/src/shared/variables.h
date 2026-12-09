@@ -14,6 +14,10 @@ long loopCounter = 0;
 
 uint32_t adcReading = 0;
 uint32_t adcVoltage = 0;      // rail/VCC, used by the under-load guard
+
+//* Brownout recovery with an alarm armed: setup_wifi_mode() leaves the radio off
+//* so the boot does not spend its last milliamps starting WiFi before the alarm.
+bool power_boot_radio_off = false;
 uint32_t adcCellReading = 0;
 uint32_t adcCellVoltage = 0; // V2/V3 cell channel; 0 on V1
 #define MAX_ADC_SAMPLES 8

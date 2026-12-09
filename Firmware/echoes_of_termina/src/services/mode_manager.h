@@ -194,6 +194,15 @@ void setup_wifi_mode()
 
     _release_bt_memory_for_wifi();
 
+    // A brownout recovery with an alarm armed: the radio is the load that would
+    // brown out again before the alarm. Stay off; the alarm rings on the speakers
+    // and any button press can restore the console later.
+    if (power_boot_radio_off)
+    {
+        LOG("%s\n", "[WIFI] radio held off — brownout recovery with an alarm armed");
+        return;
+    }
+
     // The AP first, and it never waits for a network: a fresh device has no station
     // to join, and its console is the only way to give it one. net_begin() starts
     // the AP and arms the first attempt; nothing here blocks (docs/gesture-map-v3.md

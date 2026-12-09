@@ -61,6 +61,7 @@ void adc_sample_battery();
 #define TELEM_KV_MAX 140
 #define TELEM_LINE_MAX 224
 #define TELEM_FLUSH_MS 5000UL
+#define TELEM_PLAYBACK_FLUSH_MS 600000UL // bound the ring while local audio holds the card
 #define TELEM_VOLT_MS 120000UL       // battery event cadence, awake
 #define TELEM_VOLT_MS_SLEEP 1800000UL // ... and while the radios are down (30 min)
 #define TELEM_UNDATED_AFTER_MS 60000UL
@@ -103,6 +104,8 @@ static uint32_t telem_last_pass_ms = 0;       // loop-stall detector; 0 = reset
 static bool telem_boot_extras_done = false;   // PANIC / CRASHLOOP once per boot
 static time_t telem_prev_epoch = 0; // last line of the previous run, once parsed
 static esp_reset_reason_t telem_reset_reason = ESP_RST_UNKNOWN;
+// "latch_off" when the previous run ended with the console's true Power off.
+static char telem_boot_why[16] = "";
 
 // ---------------------------------------------------------------------------
 // Formatting
@@ -544,6 +547,13 @@ static bool _telem_write_all()
         if (f.write((const uint8_t *)line, (size_t)n) != (size_t)n)
             break;
 
+        // The card is the record, the serial is the live view. `log_raw` because
+        // the line already carries its own HH:MM:SS. Skip when the TX buffer
+        // cannot take the whole line: a burst must never stall the loop, and the
+        // card already has it.
+        if (Serial.availableForWrite() >= n)
+            log_raw("%s", line);
+
         telem_bytes_written += (uint32_t)n;
         written++;
     }
@@ -656,12 +666,13 @@ static void _telem_queue_boot(time_t now)
 
     char kv[TELEM_KV_MAX];
     snprintf(kv, sizeof(kv),
-             "reason=%s,build=%d,boot=%lu,src=%s,synced=%d,heap=%u,sd=%d,prev=%s,downtime=%ld",
+             "reason=%s,build=%d,boot=%lu,src=%s,synced=%d,heap=%u,sd=%d,prev=%s,downtime=%ld,why=%s",
              _telem_reason_name(telem_reset_reason), FIRMWARE_BUILD,
              (unsigned long)telem_boot_count, clock_source_name(),
              clock_synced_now() ? 1 : 0,
              (unsigned)(ESP.getFreeHeap() / 1024), sdcard ? 1 : 0,
-             prev_iso[0] ? prev_iso : "-", down_s);
+             prev_iso[0] ? prev_iso : "-", down_s,
+             telem_boot_why[0] ? telem_boot_why : "-");
     _telem_push(TELEM_BOOT, kv, now);
 }
 
@@ -670,10 +681,11 @@ static void _telem_queue_boot_undated()
     telem_prev_epoch = 0; // no date to compare against yet
     char kv[TELEM_KV_MAX];
     snprintf(kv, sizeof(kv),
-             "reason=%s,build=%d,boot=%lu,src=none,synced=0,heap=%u,sd=%d,prev=-,downtime=-1",
+             "reason=%s,build=%d,boot=%lu,src=none,synced=0,heap=%u,sd=%d,prev=-,downtime=-1,why=%s",
              _telem_reason_name(telem_reset_reason), FIRMWARE_BUILD,
              (unsigned long)telem_boot_count,
-             (unsigned)(ESP.getFreeHeap() / 1024), sdcard ? 1 : 0);
+             (unsigned)(ESP.getFreeHeap() / 1024), sdcard ? 1 : 0,
+             telem_boot_why[0] ? telem_boot_why : "-");
     _telem_push(TELEM_BOOT, kv, 0);
 }
 
@@ -691,6 +703,16 @@ void telemetry_boot_capture()
     telem_enabled = internal_storage.getBool("enabled", false);
     internal_storage.end();
 
+    // A console Power off writes this marker just before the latch drops. It
+    // survives the USB backfeed reboot and labels that reset as intentional.
+    internal_storage.begin("power", false);
+    if (internal_storage.getBool("latch_off", false))
+    {
+        internal_storage.putBool("latch_off", false);
+        snprintf(telem_boot_why, sizeof(telem_boot_why), "latch_off");
+    }
+    internal_storage.end();
+
     // Serial is the only place this is visible for a boot that dies before the SD
     // mount: a brownout at 0.9 s never reaches the log file, so the gap in the
     // counter (boot 7 -> boot 11 in the 2026-11-25 capture) is the only record of
@@ -699,6 +721,8 @@ void telemetry_boot_capture()
     LOG("[TELEM] boot #%lu, reason=%s, logging %s\n",
         (unsigned long)telem_boot_count, _telem_reason_name(telem_reset_reason),
         telem_enabled ? "on" : "off");
+    if (telem_boot_why[0])
+        LOG("%s\n", "[TELEM] previous run ended by console Power off (latch) — intentional, not a fault");
 }
 
 void telemetry_begin()
@@ -933,6 +957,14 @@ void telemetry_poll()
 
     if (telem_count >= 4 || (telem_count > 0 && now_ms - telem_last_flush_ms >= TELEM_FLUSH_MS))
         _telem_flush(false);
+
+    // A track longer than the queue (48 x 2 min = 96 min) never reaches a track
+    // boundary, so force a small batch every 10 min: one short append while the
+    // decoder reads is cheaper than losing the head of a 2 h track to the ring.
+    if (telem_count > 0 && _telem_busy() &&
+        (int32_t)(now_ms - telem_backoff_until) >= 0 &&
+        now_ms - telem_last_flush_ms >= TELEM_PLAYBACK_FLUSH_MS)
+        _telem_flush(true);
 
     _telem_budget_check();
 }

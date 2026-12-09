@@ -12,9 +12,9 @@
 //? ------------------------------------------------------------------------------------------
 //*! Power saving / standby.
 //*!
-//*  The board is idle when no SD player, lightshow, alarm, HTTP request or
-//*  Bluetooth client is active. Two stages:
-//*    5 min  : radios off, CPU 80 MHz, strip cleared
+//*  The board goes quiet when no HTTP request or Bluetooth client is active.
+//*  A local track still allows the 5-minute radio teardown; it only holds sleep:
+//*    5 min  : radios off (CPU 80 MHz and strip cleared when nothing plays)
 //*    30 min : light sleep, wake on either button or a 10 s timer
 //*!
 //*  Light sleep (not deep sleep) is deliberate: it preserves RAM and the
@@ -55,6 +55,9 @@
 // request, and arming a high-level wake against it makes the sleep return
 // immediately (measured 2026-11-27 14:00).
 #define POWER_OFF_RELEASE_WAIT_MS 3000UL
+// Console Power off: let the final log/telemetry reach the card and the HTTP
+// reply drain before the rail goes. The cue plays after this window.
+#define POWER_OFF_LATCH_DELAY_MS 5000UL
 // The off state is also the battery monitor: one light sleep per hour, one VOLT
 // record per wake, and the gate dropped below the floor.
 #define POWER_OFF_MONITOR_US (3600ULL * 1000ULL * 1000ULL)
@@ -63,11 +66,10 @@
 // 2026-11-27, raised from 3100 to 3500 for long-term cell life; 3300 since
 // 2026-12-01, with the brownout boot gate below as the flat-cell backstop).
 //
-// Deliberately separate from the under-load warning below: 3300 mV is where a 1S
-// cell is genuinely near empty, while 3100 mV is only where a *loaded* rail sags.
-// Conflating the two meant a healthy cell that sagged under the decoder was cut at
-// 3100 and a tired cell could sit at 3400 for days. Now the warning acts first, the
-// load drops, and the resting sample here decides whether the cell is really empty.
+// Deliberately separate from the awake/loaded floor below: 3300 mV is where a 1S
+// cell is genuinely near empty, while 3550 mV is only where a *loaded* rail sags.
+// Now the guard acts first, the load drops, and the resting sample here decides
+// whether the cell is really empty.
 //
 // Overridable so the cutoff path can be exercised on a healthy bench cell:
 // `pio run -e echoes-v1-n4 -t upload -DPOWER_OFF_CUTOFF_MV=4250` makes the first
@@ -76,19 +78,19 @@
 #define POWER_OFF_CUTOFF_MV 3300
 #endif
 
-// Under-load rail floor (owner's spec, 2026-11-27): the *warning* threshold, and it
-// is deliberately BELOW the cutoff. A rail sagging this far while something plays is
-// the signal to drop the load; the resting sample that follows decides whether the
-// cell is genuinely low (cut) or the sag was the load itself (sleep).
+// Awake/loaded floor: above the resting cutoff on purpose. The 2026-12-03 run
+// browned out at 3516 mV under audio and 2026-12-08 at 3452 mV on a wake, while
+// the cell still rested near 3.6 V; with the load off it gave 49 h below 3.6 V
+// (2026-12-05), so POWER_OFF_CUTOFF_MV stays 3300. This floor is a loaded one.
 //
 // Overridable like the cutoff, so the guard can be exercised on a healthy bench
-// rail: `-DPOWER_LOW_RAIL_MV=4200` suspends the next track that starts.
-#ifndef POWER_LOW_RAIL_MV
-#define POWER_LOW_RAIL_MV 3100
+// rail: `-DPOWER_AWAKE_FLOOR_MV=4200` suspends the next track that starts.
+#ifndef POWER_AWAKE_FLOOR_MV
+#define POWER_AWAKE_FLOOR_MV 3550
 #endif
 // Consecutive 1 s samples under the floor before acting: one low sample can be a
 // load transient, two is a rail that is not recovering.
-#define POWER_LOW_RAIL_SAMPLES 2
+#define POWER_AWAKE_FLOOR_SAMPLES 2
 
 // Defined in services/readings.h, which is included after this file: the off-state
 // monitor samples the cell without the main loop running.
@@ -105,7 +107,12 @@ void power_saving_note_page(); // page served: counts as activity
 void power_saving_note_poll(); // background poll: marks the page, not activity
 void power_saving_note_network_up();
 bool power_saving_handle_button();
-void power_saving_power_off(); // PROG 4 s / console: latch LOW, terminal
+// Console "Sleep" / PROG 4 s: quiet light sleep, hourly cell check, touch to wake.
+void power_saving_power_off();
+// Console "Power off": drive the latch LOW and stop. On battery the 3V3 rail goes
+// away, so returning needs external power; on USB the rail may brown out/reset
+// instead. There is no wake source.
+void power_saving_power_off_latch();
 // Enter standby now: radios off, CPU 80 MHz, strip dark, and the light sleep five
 // minutes later (docs/gesture-map-v3.md §7). Used by the 4 s gesture after its
 // cancelable grace.
@@ -113,7 +120,7 @@ void power_saving_power_off(); // PROG 4 s / console: latch LOW, terminal
 // It does NOT sleep. The two events are separate messages because they are separate
 // states: "standing by" now, "entering light sleep" five minutes later. The old version
 // jumped straight to sleep, which made the second cue meaningless.
-void power_saving_enter_standby();
+void power_saving_enter_standby(const char *why);
 void power_saving();
 
 #if POWER_SAVING_ENABLE
@@ -205,36 +212,59 @@ static void _power_clear_strip()
     majora.show();
 }
 
-static void _power_networks_off()
+// `keep_audio` is the local-playback path: the console goes after the same idle
+// window, but the decoder, the 240 MHz clock and the strip keep running. Only the
+// radio teardown is shared with the quiet standby.
+//
+// `why` is nullptr when the idle timeout is the reason. A requested standby (the
+// console button, the 4 s gesture) passes its own word, because the idle window it
+// inherits is a scheduling fiction: nothing idled, and the record must not say it
+// did (owner, 2026-12-09).
+static void _power_networks_off(bool keep_audio = false, const char *why = nullptr)
 {
     uint32_t idle_s = (millis() - power_idle_since_ms) / 1000UL;
-    LOG("[POWER] idle %u s — radios off, CPU 80 MHz\n", (unsigned)idle_s);
-    char kv[48];
-    snprintf(kv, sizeof(kv), "after_s=%lu,heap=%u", (unsigned long)idle_s,
-             (unsigned)(ESP.getFreeHeap() / 1024));
-    telemetry_event(TELEM_IDLE, kv);
-    // A stopped-but-still-allocated player would keep the I2S DMA buffers and
-    // the decoder heap for nothing. Paused players never reach this path.
-    if (player != nullptr)
-        audio_stop_all();
-
-    // The one message for this transition — "radios off, going quiet" — while the output
-    // stage and the 240 MHz clock are still there to say it. Owner, 2026-11-27: the
-    // standby and the light sleep are one event to a person, so one cue covers both, and
-    // the gateway used to be reachable only from the gesture path: a device that timed
-    // out by itself went silent without a word.
-    if (!power_standby_announced)
+    if (why == nullptr)
+        LOG("[POWER] idle %u s — radios off%s\n", (unsigned)idle_s,
+            keep_audio ? ", playback continues" : ", CPU 80 MHz");
+    else
+        LOG("[POWER] %s — radios off%s\n", why,
+            keep_audio ? ", playback continues" : ", CPU 80 MHz");
+    if (why == nullptr)
     {
-        power_standby_announced = true;
-        if (!cue_play_now(CUE_STANDBY))
-            cue_play(CUE_STANDBY);
+        char kv[48];
+        snprintf(kv, sizeof(kv), "after_s=%lu,heap=%u", (unsigned long)idle_s,
+                 (unsigned)(ESP.getFreeHeap() / 1024));
+        telemetry_event(TELEM_IDLE, kv);
+    }
+
+    if (!keep_audio)
+    {
+        // A stopped-but-still-allocated player would keep the I2S DMA buffers and
+        // the decoder heap for nothing. Paused players never reach this path.
+        if (player != nullptr)
+            audio_stop_all();
+
+        // The one message for this transition — "radios off, going quiet" — while the
+        // output stage and the 240 MHz clock are still there to say it. Owner,
+        // 2026-11-27: the standby and the light sleep are one event to a person, so
+        // one cue covers both, and the gateway used to be reachable only from the
+        // gesture path: a device that timed out by itself went silent without a word.
+        if (!power_standby_announced)
+        {
+            power_standby_announced = true;
+            if (!cue_play_now(CUE_STANDBY))
+                cue_play(CUE_STANDBY);
+        }
     }
 
     // This also stops OTA, the portal and mDNS. It is the same teardown the
     // standalone player uses, so the heap path is already exercised.
-    wifi_disable_for_show();
-    _power_cpu(80);
-    _power_clear_strip();
+    wifi_disable_for_show(keep_audio);
+    if (!keep_audio)
+    {
+        _power_cpu(80);
+        _power_clear_strip();
+    }
     power_networks_off = true;
 }
 
@@ -245,6 +275,24 @@ static void _power_restore()
 
     if (power_networks_off)
     {
+        // Do not bring the radio up on a cell already at the awake floor. The
+        // 2026-12-08 run browned out 36 s after exactly this wake, at 3452 mV.
+        // Staying off leaves the next sleep decision to re-sample and cut or
+        // sleep; the touch is swallowed rather than answered by a reset.
+        adc_sample_battery();
+        if (adcVoltage > 0 && adcVoltage < POWER_AWAKE_FLOOR_MV)
+        {
+            LOG("[POWER] wake rail %u mV below the %u mV awake floor — staying off\n",
+                (unsigned)adcVoltage, (unsigned)POWER_AWAKE_FLOOR_MV);
+            char kv[40];
+            snprintf(kv, sizeof(kv), "ev=wake_block,rail=%lu",
+                     (unsigned long)adcVoltage);
+            telemetry_event(TELEM_VOLT, kv);
+            telemetry_flush_now();
+            power_idle_since_ms = millis() - POWER_SAVING_RADIO_IDLE_MS;
+            return;
+        }
+
         LOG("[POWER] button wake — restoring radios\n");
         power_networks_off = false;
         power_idle_since_ms = 0;
@@ -300,7 +348,7 @@ uint32_t power_saving_last_sleep_ms()
     return power_last_sleep_ms;
 }
 
-static void _power_sleep()
+static void _power_sleep(const char *why = nullptr)
 {
     uint32_t idle_s = (millis() - power_idle_since_ms) / 1000UL;
     uint32_t heap_kb = (uint32_t)(ESP.getFreeHeap() / 1024);
@@ -309,8 +357,13 @@ static void _power_sleep()
     // re-enters every 10 s wrote this line 6 times a minute, all day; the bench log
     // from 2026-11-27 20:03 is a column of them.
     if (!power_sleep_logged)
-        LOG("[POWER] light sleep (idle %lu s), heap %u KB\n",
-            (unsigned long)idle_s, (unsigned)heap_kb);
+    {
+        if (why == nullptr)
+            LOG("[POWER] light sleep (idle %lu s), heap %u KB\n",
+                (unsigned long)idle_s, (unsigned)heap_kb);
+        else
+            LOG("[POWER] light sleep (%s), heap %u KB\n", why, (unsigned)heap_kb);
+    }
 
     // Silent on purpose. The message for this transition was played five minutes ago,
     // when the radios went off: to a person that was the moment the device went quiet,
@@ -319,8 +372,11 @@ static void _power_sleep()
     // Must reach the card before the CPU stops: nothing runs until the wake. One
     // line per standby session, not per 10 s sleep cycle.
     char kv[48];
-    snprintf(kv, sizeof(kv), "after_s=%lu,heap=%u",
-             (unsigned long)idle_s, heap_kb);
+    if (why == nullptr)
+        snprintf(kv, sizeof(kv), "after_s=%lu,heap=%u",
+                 (unsigned long)idle_s, heap_kb);
+    else
+        snprintf(kv, sizeof(kv), "reason=%s,heap=%u", why, heap_kb);
     if (!power_sleep_logged)
     {
         power_sleep_logged = true;
@@ -386,6 +442,7 @@ static void _power_sleep()
 
     // A timer wake must check the clock even if millis() stopped during sleep
     // and the normal 1 s throttles would otherwise skip this pass.
+    bool alarm_wake = false;
     if (cause == ESP_SLEEP_WAKEUP_TIMER)
     {
         // Housekeeping wakes are silent by construction: close the cue path for the
@@ -394,7 +451,14 @@ static void _power_sleep()
         // — it plays a file through the player, not a state cue.
         power_saving_note_quiet(POWER_SAVING_TIMER_WAKE_QUIET_MS);
         clock_poll(true);
+        const bool was_ringing = alarm_is_ringing();
         alarm_poll(active_mode == MODE_WIFI, true);
+        // The wake that matters is one the user would name: the alarm, not the
+        // timer that happened to check for it. Log it as such (telemetry too).
+        alarm_wake = !was_ringing && alarm_is_ringing();
+        if (alarm_wake)
+            LOG("[POWER] wake cause=alarm, time=%ld, heap=%u KB\n",
+                (long)time(nullptr), (unsigned)(ESP.getFreeHeap() / 1024));
     }
 
     // A 10 s timer wake is housekeeping, not news: the board goes straight back to
@@ -406,21 +470,24 @@ static void _power_sleep()
     // already asserted when it was armed, which on this product means a finger
     // still on the touch. The 2026-11-28 17:20 log shows that state logging once
     // per ~30 ms for as long as the button was held. It is neither a wake nor news.
-    if (cause != ESP_SLEEP_WAKEUP_TIMER && (int)cause != 0)
+    if (!alarm_wake && cause != ESP_SLEEP_WAKEUP_TIMER && (int)cause != 0)
         LOG("[POWER] wake cause=%d, time=%ld, heap=%u KB\n",
             (int)cause, (long)time(nullptr),
             (unsigned)(ESP.getFreeHeap() / 1024));
 
     // Record the wake for the file. telemetry_note_wake() re-probes the card
     // first: light sleep is documented as a risk for the SD state on this board.
-    // Timer wakes are aggregated into the accumulator; a button wake reports the
-    // whole session immediately.
-    const char *wake_name = (cause == ESP_SLEEP_WAKEUP_GPIO)    ? "gpio"
+    // Timer wakes are aggregated into the accumulator; a button wake and an alarm
+    // ring report the whole session immediately, because both are events a reader
+    // looks for by name.
+    const char *wake_name = alarm_wake                          ? "alarm"
+                            : (cause == ESP_SLEEP_WAKEUP_GPIO)  ? "gpio"
                             : (cause == ESP_SLEEP_WAKEUP_TIMER) ? "timer"
                                                                 : "other";
     power_sleep_accum_s += slept_s;
     power_sleep_cycles++;
-    if (cause == ESP_SLEEP_WAKEUP_GPIO || power_sleep_cycles >= POWER_WAKE_LOG_CYCLES)
+    if (alarm_wake || cause == ESP_SLEEP_WAKEUP_GPIO ||
+        power_sleep_cycles >= POWER_WAKE_LOG_CYCLES)
     {
         telemetry_note_wake(power_sleep_accum_s, wake_name, power_sleep_cycles);
         power_sleep_accum_s = 0;
@@ -450,22 +517,27 @@ void power_saving_begin()
     LOG("%s\n", "[POWER] standby monitor armed (radios off and light sleep after 5 min quiet)");
 }
 
-// Standby on demand — the 4 s gesture, after its cancelable grace
-// (docs/gesture-map-v3.md §7). This is the same state the 30-minute inactivity
-// timeout reaches; the only difference is who asked.
+// Standby on demand — the console's Sleep and the 4 s gesture. This is the same
+// state the 30-minute inactivity timeout reaches; the only difference is who asked,
+// which is `why`.
 //
 // The idle anchor is moved into the past instead of being reset: `power_saving()`
 // re-enters `_power_sleep()` only while the idle window is already full, so a 10 s
 // timer wake would otherwise leave the board awake for another 30 minutes.
-void power_saving_enter_standby()
+void power_saving_enter_standby(const char *why)
 {
     // Anchor first: _power_networks_off() logs the idle window and would otherwise
     // report "idle 240 s" on a board that has just booted.
     power_idle_since_ms = millis() - POWER_SAVING_RADIO_IDLE_MS;
+    // A request is not activity. The HTTP call that asked for sleep has already
+    // stamped power_last_activity_ms, and that stamp is what the quiet test reads:
+    // left alone, the console's Sleep slept exactly one 10 s cycle and then kept the
+    // board awake with the radio off for five minutes (2026-12-09 11:12:30).
+    power_last_activity_ms = millis() - POWER_SAVING_RADIO_IDLE_MS;
     if (!power_networks_off)
-        _power_networks_off(); // radios off, the one cue, CPU 80 MHz, strip dark
-    LOG("%s\n", "[POWER] standby — light sleep until a touch or the alarm");
-    _power_sleep(); // one pass; returns after the wake cycle
+        _power_networks_off(false, why); // radios off, the one cue, CPU 80 MHz, strip dark
+    LOG("[POWER] standby (%s) — light sleep until a touch or the alarm\n", why);
+    _power_sleep(why); // one pass; returns after the wake cycle
 }
 
 // ---------------------------------------------------------------------------
@@ -481,6 +553,21 @@ void power_saving_enter_standby()
 // domain, so it stays low only while the rail survives. On battery the rail goes
 // away with it, which is the protection itself. If USB keeps the board alive, it
 // sits in deep sleep at the lowest current the chip can draw while holding the pad.
+// The physical power cut: gate low, held through deep sleep. Shared by the
+// low-cell cutoff and the console's Power off. Does not return.
+static void _power_latch_drop()
+{
+    _power_clear_strip();
+    digitalWrite(latch, LOW);
+    delay(50); // let the gate settle before the CPU stops
+#if PINOUT_LATCH_RTC
+    rtc_gpio_hold_en((gpio_num_t)latch);
+#endif
+
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    esp_deep_sleep_start(); // does not return
+}
+
 static void _power_off_cutoff(uint32_t mv)
 {
     LOG("[POWER] cell at %u mV (floor %u) — latch off, deep-discharge protection\n",
@@ -503,15 +590,48 @@ static void _power_off_cutoff(uint32_t mv)
             cue_play(CUE_POWER_OFF);
     }
 
-    _power_clear_strip();
-    digitalWrite(latch, LOW);
-    delay(50); // let the gate settle before the CPU stops
-#if PINOUT_LATCH_RTC
-    rtc_gpio_hold_en((gpio_num_t)latch);
-#endif
+    _power_latch_drop();
+}
 
-    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
-    esp_deep_sleep_start(); // does not return
+// Console "Power off": the same physical drop, on purpose. No wake source is
+// armed. Cutting Q1 starves U2 on USB as well as battery; the brownout-detector
+// message is expected, the rail stays down, and the board stays off. Pressing the
+// button re-powers Q1 in its active region, which is the way back.
+void power_saving_power_off_latch()
+{
+    // Log and persist BEFORE the cue and the latch, so a capture starts with the
+    // intent and the next boot can label itself instead of leaving "Brownout
+    // detector was triggered" as the only story.
+    LOG("%s\n", "[POWER] power off — intentional latch drop, not a fault; press the button to return");
+    telemetry_event(TELEM_SLEEP, "reason=latch_off");
+    clock_store_now(); // the hourly writer stops with the loop
+
+    // The next boot reads this and labels the run. It survives an off that lasts
+    // days, which is exactly the case where the marker is needed.
+    internal_storage.begin("power", false);
+    internal_storage.putBool("latch_off", true);
+    internal_storage.end();
+
+    telemetry_flush_now();
+
+    // 5 s of quiet before the rail goes: the card gets its last writes, the page
+    // gets its reply, and the cue is the last thing heard rather than a race.
+    audio_stop_all();
+    _power_clear_strip(); // dark at the request, not five seconds later
+    LOG("[POWER] latch drops in %u s\n", (unsigned)(POWER_OFF_LATCH_DELAY_MS / 1000UL));
+    delay(POWER_OFF_LATCH_DELAY_MS);
+
+    if (!power_off_announced)
+    {
+        power_off_announced = true;
+        if (!cue_play_now(CUE_POWER_OFF))
+            cue_play(CUE_POWER_OFF);
+    }
+
+    // The rail is about to collapse; let the cue's log line leave the UART
+    // instead of being cut mid-character by the brownout.
+    Serial.flush();
+    _power_latch_drop();
 }
 
 // ---------------------------------------------------------------------------
@@ -538,27 +658,39 @@ void power_boot_guard()
     adc_sample_battery();
     if (adcVoltage == 0)
         return; // no usable reading: never act on a zero
-    if (adcVoltage >= POWER_OFF_CUTOFF_MV)
+    if (adcVoltage < POWER_OFF_CUTOFF_MV)
     {
-        LOG("[POWER] brownout boot at %u mV — above the %u mV floor, continuing\n",
-            (unsigned)adcVoltage, (unsigned)POWER_OFF_CUTOFF_MV);
+        // _power_off_cutoff() announces itself with the power-off cue. That is right
+        // from the gesture path, where someone is standing there; here the amplifier
+        // is the last thing a cell that just refused to carry the radio should spend
+        // energy on. The BOOT record, the serial line and the reason=cutoff VOLT
+        // entry are the announcement.
+        power_off_announced = true;
+        _power_off_cutoff(adcVoltage); // does not return
+    }
+
+    // A brownout during an alarm is recoverable: keep the radio off and let the
+    // alarm ring on the speakers. Starting WiFi here is the load that would
+    // brown out again before the user is woken.
+    if (adcVoltage < POWER_ALARM_ONLY_MV &&
+        (alarm_recovery_pending() || (alarm_is_enabled() && clock_time_valid())))
+    {
+        power_boot_radio_off = true;
+        power_networks_off = true;
+        LOG("[POWER] brownout boot at %u mV — alarm recovery: radio held off\n",
+            (unsigned)adcVoltage);
         return;
     }
 
-    // _power_off_cutoff() announces itself with the power-off cue. That is right
-    // from the gesture path, where someone is standing there; here the amplifier is
-    // the last thing a cell that just refused to carry the radio should spend
-    // energy on. The BOOT record, the serial line and the reason=cutoff VOLT entry
-    // are the announcement.
-    power_off_announced = true;
-    _power_off_cutoff(adcVoltage); // does not return
+    LOG("[POWER] brownout boot at %u mV — above the %u mV floor, continuing\n",
+        (unsigned)adcVoltage, (unsigned)POWER_OFF_CUTOFF_MV);
 }
 
 // ---------------------------------------------------------------------------
-// Low-rail guard — POWER_LOW_RAIL_MV under load
+// Awake-floor guard — POWER_AWAKE_FLOOR_MV under load
 // ---------------------------------------------------------------------------
 //
-// The rail sags under the decoder, the lightshow and the radio. At POWER_LOW_RAIL_MV
+// The rail sags under the decoder, the lightshow and the radio. At POWER_AWAKE_FLOOR_MV
 // the firmware stops being clever and suspends the load: audio and the show go, the
 // user gets the low-battery cue and three red blinks, and the board drops into
 // standby. That is also what protects the boot: without it a sag deepens until the
@@ -643,8 +775,9 @@ void power_saving_power_off()
             cue_play(CUE_POWER_OFF);
     }
 
-    LOG("%s\n", "[POWER] power off — quiet light sleep, hourly cell check, touch to wake");
+    LOG("%s\n", "[POWER] sleep (off state) — quiet light sleep, hourly cell check, touch to wake");
     telemetry_event(TELEM_SLEEP, "reason=power_off");
+    clock_store_now(); // the hourly writer stops with the loop
     telemetry_flush_now();
 
     // Silence first: audio, the lightshow and the radio all go, so the state is
@@ -714,8 +847,9 @@ void power_saving_power_off()
 
         // Timer wake: exactly one battery record, then straight back down. This is
         // the discharge curve the owner wants to plot across cycles — 24 points a
-        // day, one flash write each, nothing else running.
-        telemetry_note_volt();
+        // day, one flash write each, nothing else running. It is also the gauge's
+        // best sample class: radios down, player released.
+        telemetry_note_volt(true);
         telemetry_flush_now();
         LOG("[POWER] off monitor: %u mV\n", (unsigned)adcVoltage);
 
@@ -830,17 +964,30 @@ void power_saving()
     // Do not let a stale member call reach the released stack.
     bool bt_client = bt_memory_released ? false : a2dp_sink.is_connected();
 
+    // One quiet window, five minutes (§6.5). Background polls are not activity, so
+    // this is measured from the last POST / page load and nothing else.
+    const uint32_t quiet_ms = POWER_SAVING_RADIO_IDLE_MS;
+    bool quiet = (now - power_last_activity_ms) >= quiet_ms;
+
     // ── Under-load rail guard ───────────────────────────────────────────────
     // Only while something is drawing: with the load off, the ADC reads the cell's
-    // resting voltage and the 3100 mV floor at the sleep decision owns that case.
+    // resting voltage and the awake-floor at the sleep decision owns that case.
     // One sample a second costs ~100 µs; a sag that matters lasts longer than that.
     if (active)
     {
         static uint8_t low_streak = 0;
         adc_sample_battery();
-        if (adcVoltage > 0 && adcVoltage < POWER_LOW_RAIL_MV)
+        if (alarm_is_ringing())
         {
-            if (++low_streak >= POWER_LOW_RAIL_SAMPLES)
+            // The wake-up is the point: never cut it with the floor guard. Under
+            // 3700 mV it drops to speakers only instead, and accepts a brownout.
+            if (!alarm_audio_only && adcVoltage > 0 && adcVoltage < POWER_ALARM_ONLY_MV)
+                _alarm_audio_only_begin();
+            low_streak = 0;
+        }
+        else if (adcVoltage > 0 && adcVoltage < POWER_AWAKE_FLOOR_MV)
+        {
+            if (++low_streak >= POWER_AWAKE_FLOOR_SAMPLES)
             {
                 low_streak = 0;
                 _power_low_battery();
@@ -852,11 +999,6 @@ void power_saving()
             low_streak = 0;
         }
     }
-
-    // One quiet window, five minutes (§6.5). Background polls are not activity, so
-    // this is measured from the last POST / page load and nothing else.
-    const uint32_t quiet_ms = POWER_SAVING_RADIO_IDLE_MS;
-    bool quiet = (now - power_last_activity_ms) >= quiet_ms;
 
     // Say out loud what is holding the board awake. Without this, the only
     // symptom of a forgotten browser tab polling /api/status is "it never
@@ -881,6 +1023,31 @@ void power_saving()
         // its 240 MHz back; net_restore() happens from the alarm finish path.
         if (power_networks_off)
             _power_cpu(240);
+
+        // A low-cell alarm sheds the radio immediately, even with user activity
+        // in the window: the amplifier alone is the load worth keeping.
+        if (alarm_audio_only && !power_networks_off)
+        {
+            power_idle_since_ms = power_last_activity_ms;
+            _power_networks_off(true);
+        }
+
+        // A local track no longer holds the radio up after the same five idle
+        // minutes: the decoder and the strip keep running, only the console goes.
+        // A web stream cannot do this — the radio is the source.
+        if (audio_is_playing() && !audio_is_radio() && !alarm_is_ringing() &&
+            quiet && !bt_client)
+        {
+            if (!power_networks_off)
+            {
+                // IDLE's after_s is the user idle window, not a stale anchor.
+                power_idle_since_ms = power_last_activity_ms;
+                _power_networks_off(true);
+            }
+            power_idle_since_ms = 0;
+            return;
+        }
+
         power_idle_since_ms = 0;
         return;
     }
@@ -936,7 +1103,8 @@ void power_saving_note_poll() {}
 void power_saving_note_network_up() {}
 bool power_saving_handle_button() { return false; }
 void power_saving_power_off() {}
-void power_saving_enter_standby() {}
+void power_saving_power_off_latch() {}
+void power_saving_enter_standby(const char *) {}
 void power_saving() {}
 
 #endif // POWER_SAVING_ENABLE
