@@ -64,6 +64,25 @@ static int16_t led_pcm_ring[LED_PCM_RING];
 static volatile uint16_t led_pcm_head = 0; // next write index
 static volatile uint32_t led_pcm_total = 0; // cumulative mono samples, for activity detection
 
+// Largest |sample| the decoder handed over since the last take, and largest |sample|
+// that was handed to i2s_write(). Peak rather than RMS because the question is "is
+// anything at all in there", and one loud frame is enough.
+//
+// They are read together because only the pair separates the three cases a silent
+// ring can be: 0/0 nothing was decoded, 0/x the gain or the write path dropped it,
+// x/0 the wire carried audio that was never heard (2026-12-09).
+static volatile uint16_t led_pcm_peak_dec = 0;
+static volatile uint16_t led_pcm_peak_out = 0;
+
+// One 10 s window, both sides. Clears as it reads, so the caller owns one window.
+static void led_pcm_peak_take(uint16_t &written, uint16_t &decoded)
+{
+    written = led_pcm_peak_out;
+    decoded = led_pcm_peak_dec;
+    led_pcm_peak_out = 0;
+    led_pcm_peak_dec = 0;
+}
+
 // Drops the analysis history when audio stops. Without it the ring keeps the last
 // block forever, so the [ENV] line reports a stale mean ("silent mean|s|=6868,
 // -13.6 dBFS") long after the decoder was released.
@@ -148,12 +167,57 @@ void audio_process_extern(int16_t *buff, uint16_t len, bool *continueI2S)
 {
     *continueI2S = true;
 
+    // Decoder-side half of the pair. This buffer is what the CODEC produced: it has
+    // not been through the >>1, the IIR chain or Gain() yet (Audio.cpp:4512-4528), so
+    // a healthy figure here is not evidence that anything reached the wire. The
+    // I2S-side tap below is what answers that.
+    if (buff != nullptr)
+    {
+        for (uint16_t i = 0; i < len; i += 8)
+        {
+            int16_t v = buff[i];
+            if (v < 0)
+                v = (int16_t)-v;
+            if ((uint16_t)v > led_pcm_peak_dec)
+                led_pcm_peak_dec = (uint16_t)v;
+        }
+    }
+
     if (!led_anim_enabled() || buff == nullptr || len == 0)
         return;
     if (led_pcm_bits != 16)
         return; // 8-bit WAV packs two frames per word; see the note in the log below
 
     led_pcm_push_interleaved(buff, len, led_pcm_channels);
+}
+
+// ── I2S tap ────────────────────────────────────────────────────────────────
+// The word this hook receives is the exact one handed to i2s_write() one line later
+// (Audio.cpp:4543): left sample in the high half, right in the low half, already
+// through Gain(). That makes it the only place that can tell "we wrote silence" from
+// "we wrote audio nobody heard" — the question the 2026-12-09 ring hunt is stuck on.
+//
+// One frame per call, no copy: this runs at the sample rate on the playback path.
+//
+// *continueI2S MUST be set true, same rule as the other tap: the library returns
+// early and skips the write when it comes back false.
+void audio_process_i2s(uint32_t *sample, bool *continueI2S)
+{
+    *continueI2S = true;
+    if (sample == nullptr)
+        return;
+
+    int16_t v = (int16_t)(*sample >> 16); // left
+    if (v < 0)
+        v = (int16_t)-v;
+    if ((uint16_t)v > led_pcm_peak_out)
+        led_pcm_peak_out = (uint16_t)v;
+
+    v = (int16_t)(*sample & 0xFFFF); // right
+    if (v < 0)
+        v = (int16_t)-v;
+    if ((uint16_t)v > led_pcm_peak_out)
+        led_pcm_peak_out = (uint16_t)v;
 }
 
 // ── Bluetooth tap ──────────────────────────────────────────────────────────
@@ -219,9 +283,10 @@ static void led_pcm_analyze(uint16_t window, uint32_t *mean_abs_out, uint32_t *p
 #define LED_ENV_WINDOW 512 // ~12 ms at 44.1 kHz: responsive without chasing transients
 
 // Activity window. Judged over a WINDOW, not per frame: A2DP delivers ~43 blocks/s
-// (1024 frames each, measured) while the pump runs at ~30 fps (LIGHTSHOW_MIN_FRAME_MS),
-// so most frames see no new block — that is normal, not silence. A real pause or stop
-// stops blocks entirely, so this still reaches zero within the timeout.
+// (1024 frames each, measured) while the pump runs at 13-60 fps
+// (lightshow_frame_period_ms()), so some frames see no new block — that is normal,
+// not silence. A real pause or stop stops blocks entirely, so this still reaches
+// zero within the timeout.
 // 150 ms also has to stay above the block interval (~23 ms) with room for a few
 // dropped frames, which is what makes it work at any frame rate.
 #define LED_PCM_ACTIVE_TIMEOUT_MS 150
@@ -265,8 +330,8 @@ static void led_pcm_analyze(uint16_t window, uint32_t *mean_abs_out, uint32_t *p
 //     481 -> 11   1106 -> 18  2767 -> 30   4478 -> 41   (peaks may still pin)
 //     594 -> 12   2349 -> 28  3180 -> 33   6662 -> 52
 //
-// LED_ENV_TELEMETRY is still ON in this build so the numbers can confirm the model;
-// it comes off in the next one.
+// The numbers above come from LED_ENV_TELEMETRY=1; it is off by default and stays
+// off in a product build.
 //
 // CAVEAT worth knowing: the tap is pre-ESP32-volume but NOT pre-source-volume — a
 // phone applies its own volume before the A2DP stream is encoded — so a much louder
@@ -967,12 +1032,12 @@ void run_led_animation()
     // decoder does not even exist.
     //
     // Measured on the Echoes V1 board: A2DP delivers 215 blocks per 5000 ms = 43
-    // blocks/s, so a block arrives every ~23 ms while this pump runs at ~30 fps
-    // (33 ms, LIGHTSHOW_MIN_FRAME_MS). Judging activity per frame — "did a block
-    // arrive since the last frame?" — is therefore false on roughly a third of
-    // frames, and the old code read that as silence: the bar sagged and the FFT
-    // bands dipped, once per frame, at the frame rate. Activity is a WINDOW
-    // question, not a frame one.
+    // blocks/s, so a block arrives every ~23 ms while this pump may run from ~13 to
+    // 60 fps (lightshow_frame_period_ms()). Judging activity per frame — "did a
+    // block arrive since the last frame?" — is therefore false on some frames, and
+    // the old code read that as silence: the bar sagged and the FFT bands dipped,
+    // once per frame, at the frame rate. Activity is a WINDOW question, not a frame
+    // one.
     uint32_t total = led_pcm_total;
     if (total != last_pcm_total)
     {

@@ -4475,6 +4475,10 @@ uint32_t Audio::getDroppedFrames(){ // PATCH (Echoes): see Audio.h
     return m_droppedFrames;
 }
 //---------------------------------------------------------------------------------------------------------------------
+uint32_t Audio::getFramesWritten(){ // PATCH (Echoes): see Audio.h
+    return m_framesWritten;
+}
+//---------------------------------------------------------------------------------------------------------------------
 void Audio::setI2SCommFMT_LSB(bool commFMT) {
     // false: I2S communication format is by default I2S_COMM_FORMAT_I2S_MSB, right->left (AC101, PCM5102A)
     // true:  changed to I2S_COMM_FORMAT_I2S_LSB for some DACs (PT8211)
@@ -4553,6 +4557,7 @@ bool Audio::playSample(int16_t sample[2]) {
             log_e("Can't stuff any more in I2S... (%u dropped)", (unsigned)m_droppedFrames);
         return false;
     }
+    m_framesWritten++; // PATCH (Echoes): a frame i2s_write() really took
     return true;
 }
 //---------------------------------------------------------------------------------------------------------------------

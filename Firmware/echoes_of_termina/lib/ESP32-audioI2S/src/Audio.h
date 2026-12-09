@@ -209,6 +209,11 @@ public:
     // line per frame. Read it as a DELTA between two [AUDIO] lines; each frame is
     // one sample frame (~21 us at 48 kHz).
     uint32_t getDroppedFrames();
+    // Frames actually accepted by i2s_write(), cumulative for this player. The
+    // silent-ring hunt (2026-12-09) needs to tell "no frames were written" from
+    // "frames were written and never heard"; getAudioCurrentTime() only says how
+    // far the DECODER got, and getDroppedFrames() only counts failures.
+    uint32_t getFramesWritten();
     uint32_t getAudioFileDuration();
     uint32_t getAudioCurrentTime();
     uint32_t getTotalPlayingTime();
@@ -575,9 +580,19 @@ private:
     float           m_audioCurrentTime = 0;
     uint32_t        m_audioDataStart = 0;           // in bytes
     size_t          m_audioDataSize = 0;            //
-    float           m_filterBuff[3][2][2][2];       // IIR filters memory for Audio DSP
+    // PATCH (Echoes): zero-initialized, so the chain starts at silence.
+    // IIR_calculateCoefficients() only fills the coefficients; this history was left
+    // indeterminate, and a player allocated over a heap block whose stale bytes read
+    // as a NaN float is a NaN fixed point — out = a0*x + NaN - b1*NaN stays NaN, and
+    // (int16_t)NaN is -1, so every sample the decoder produces comes out as one LSB
+    // of DC: silence at a perfect sample rate, drop=0, healthy decoder peak. That is
+    // the silent ring after a light sleep (2026-12-09): peak=1/14731 on the ring
+    // against 920/14731 for the same file played while awake. A constructor that ran
+    // IIR_filterChain*(..., clear=true) would do the same job.
+    float           m_filterBuff[3][2][2][2] = {};  // IIR filters memory for Audio DSP
     size_t          m_i2s_bytesWritten = 0;         // set in i2s_write() but not used
     uint32_t        m_droppedFrames = 0;            // PATCH (Echoes): see getDroppedFrames()
+    uint32_t        m_framesWritten = 0;            // PATCH (Echoes): see getFramesWritten()
     size_t          m_file_size = 0;                // size of the file
     uint16_t        m_filterFrequency[2];
     int8_t          m_gain0 = 0;                    // cut or boost filters (EQ)
