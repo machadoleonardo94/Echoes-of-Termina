@@ -41,6 +41,12 @@ void read_adc()
         return;
     lastUpdate = millis();
     adc_sample_battery();
+    // The 60 s line is the gauge's awake heartbeat: it runs with logging off too.
+    // Standby samples are resting (radios down, player released); everything else
+    // is loaded and only feeds the charge-direction slope.
+    battery_gauge_note(battery_gauge_cell_mv(),
+                       power_saving_standby_active() ? BATT_SAMPLE_RESTING
+                                                     : BATT_SAMPLE_LOADED);
 
     // Silent while the radios are down. `millis()` keeps counting through light sleep
     // (the core advances the esp_timer by the sleep duration), so this line used to

@@ -85,13 +85,15 @@ void telemetry_flush_now();
 
 // Post-light-sleep: re-probes the card, records WAKE with cause/slept_s/cycles/sd
 // and flushes. `slept_s` is 0 when the duration could not be measured; `cycles`
-// is how many 10 s sleep cycles the record aggregates (1 for a button wake).
+// is how many 10 s sleep cycles the record aggregates (1 for a button or alarm
+// wake, which is reported at once, with cause=alarm when it started a ring).
 void telemetry_note_wake(uint32_t slept_s, const char *cause, uint32_t cycles);
 
-// One battery sample recorded NOW, as a VOLT event (mv + pct). Shared by the
+// One battery sample recorded NOW, as a VOLT event (mv + pct + soc). Shared by the
 // 2-minute poll and by the off-state monitor, which wakes once an hour while the
-// main loop is not running and has to make its own record.
-void telemetry_note_volt();
+// main loop is not running and has to make its own record. `resting` marks the
+// sample the gauge can trust: radios down and the player released.
+void telemetry_note_volt(bool resting = false);
 
 // One battery sample plus a forced flush, at a track boundary. The only moment in
 // a playback session where the SD bus is free, and therefore the only way a long
@@ -125,7 +127,7 @@ inline void telemetry_set_enabled(bool) {}
 inline void telemetry_event(uint8_t, const char *) {}
 inline void telemetry_flush_now() {}
 inline void telemetry_note_wake(uint32_t, const char *, uint32_t) {}
-inline void telemetry_note_volt() {}
+inline void telemetry_note_volt(bool = false) {}
 inline void telemetry_note_track_end() {}
 inline void telemetry_note_sleep_gap() {}
 inline uint32_t telemetry_deferred_count() { return 0; }

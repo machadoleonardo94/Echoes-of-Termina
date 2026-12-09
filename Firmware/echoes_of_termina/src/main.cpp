@@ -81,6 +81,12 @@ void setup()
   alarm_begin();        //* Persisted alarm
   power_saving_begin(); //* Standby monitor
 
+  //* First battery sample while the radio and the strip are still quiet, so the
+  //* console has a gauge value before the 60 s poll and the gauge starts from a
+  //* resting sample instead of the first loaded one. See services/battery_gauge.h.
+  adc_sample_battery();
+  battery_gauge_note(battery_gauge_cell_mv(), BATT_SAMPLE_RESTING);
+
   majora.begin();
   //* The strip is darkened in _led_apply(), once the count is known: a latched
   //* frame from before the reset browns the rail out at radio start.

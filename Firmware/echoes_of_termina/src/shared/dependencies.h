@@ -102,6 +102,11 @@
 //* and lightshow state to decide when a flush is safe. See services/telemetry.h.
 #include "services/telemetry_api.h"
 
+//* Battery gauge — the held state of charge shown on the console. Early here
+//* because wifi_portal.h, power_saving.h and telemetry.h all feed or read it.
+//* See services/battery_gauge.h and docs/battery-run-2026-12-08-findings.md §3.5.
+#include "services/battery_gauge.h"
+
 //* ---------------------- PROJECT FIRMWARE IMPLEMENTATIONS --------------------------
 //* Utilities:
 // If any

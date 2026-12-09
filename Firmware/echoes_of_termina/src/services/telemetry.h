@@ -169,15 +169,34 @@ static int _telem_battery_pct(uint32_t mv)
     return (int)(((mv - 3300) * 100U) / 900U);
 }
 
+// The VOLT record. `pct` stays the linear field the existing tools and
+// docs/battery-24h-2026-12-02.md quote; `soc` is the gauge curve's instant value
+// from the same sample, and `at=eof` marks the track-boundary sample class.
+// `mv` is the rail (V_REG on V1, where rail and cell are the same node); `soc`
+// always comes from the cell reading.
+static void _telem_volt_event(uint32_t mv, bool at_eof)
+{
+    int soc = battery_gauge_soc(battery_gauge_cell_mv());
+    char kv[48];
+    if (at_eof)
+        snprintf(kv, sizeof(kv), "mv=%lu,pct=%d,soc=%d,st=%s,win=%u,at=eof",
+                 (unsigned long)mv, _telem_battery_pct(mv), soc,
+                 battery_gauge_state_code(), (unsigned)battery_gauge_window_mv());
+    else
+        snprintf(kv, sizeof(kv), "mv=%lu,pct=%d,soc=%d,st=%s,win=%u",
+                 (unsigned long)mv, _telem_battery_pct(mv), soc,
+                 battery_gauge_state_code(), (unsigned)battery_gauge_window_mv());
+    telemetry_event(TELEM_VOLT, kv);
+}
+
 // One battery record, now. Shared by the 2-minute poll below and by the off-state
 // monitor in power_saving.h, which wakes hourly with the main loop stopped.
-void telemetry_note_volt()
+void telemetry_note_volt(bool resting)
 {
     adc_sample_battery();
-    char kv[48];
-    snprintf(kv, sizeof(kv), "mv=%lu,pct=%d",
-             (unsigned long)adcVoltage, _telem_battery_pct(adcVoltage));
-    telemetry_event(TELEM_VOLT, kv);
+    battery_gauge_note(battery_gauge_cell_mv(),
+                       resting ? BATT_SAMPLE_RESTING : BATT_SAMPLE_LOADED);
+    _telem_volt_event(adcVoltage, false);
 }
 
 static void _telem_hhmmss(time_t t, char *out, size_t n)
@@ -890,7 +909,7 @@ void telemetry_poll()
     {
         telem_volt_primed = true;
         telem_last_volt_ms = now_ms;
-        telemetry_note_volt();
+        telemetry_note_volt(power_saving_standby_active());
     }
 
     // Hourly memory and thermal state: the board's most common failure mode is
@@ -939,9 +958,14 @@ void telemetry_flush_now()
 // defers every ordinary flush while the decoder runs.
 void telemetry_note_track_end()
 {
+    // The gauge wants the boundary sample even when logging is off: it is the
+    // best frequent class in a playback session.
+    adc_sample_battery();
+    battery_gauge_note(battery_gauge_cell_mv(), BATT_SAMPLE_BOUNDARY);
+
     if (!telem_ready || !telem_enabled || telem_queue == nullptr)
         return;
-    telemetry_note_volt();
+    _telem_volt_event(adcVoltage, true);
     _telem_flush(true);
 }
 
