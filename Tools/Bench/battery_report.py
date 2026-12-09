@@ -7,9 +7,10 @@ Why this does not just plot `HH:MM:SS`:
 * The wall clock is only trustworthy after a run's first live NTP fix.  A cold
   boot restores the last persisted epoch, writes BOOT (and one early VOLT) with
   that stale clock, then jumps forward at TIME.
-* Records are queued (8 deep) and flushed in batches, and the flush is deferred
-  while audio or a lightshow holds the SD bus.  So file order is flush order,
-  and a boot record can land *before* queued lines of the previous run.
+* Records are queued (8 deep in this run; 48 since 2026-12-02) and flushed in
+  batches, and the flush is deferred while local audio or a lightshow holds the
+  SD bus.  So file order is flush order, and a boot record can land *before*
+  queued lines of the previous run.
 
 Both are solved by rebuilding time from the monotonic `up=` counter:
 
@@ -19,8 +20,8 @@ Both are solved by rebuilding time from the monotonic `up=` counter:
 Checked against the log: after the sync the residual `ts - (true_boot + up)` is
 <= 6 s (integer-second truncation), so this is a reconstruction, not a fit.
 
-    python tools/Bench/battery_report.py 2026-12-01.txt 2026-12-02.txt \
-        --png docs/diagrams/battery-24h.png
+    python Tools/Bench/battery_report.py 2026-12-01.txt 2026-12-02.txt \
+        --png Firmware/echoes_of_termina/docs/diagrams/battery-24h.png
 """
 from __future__ import annotations
 
