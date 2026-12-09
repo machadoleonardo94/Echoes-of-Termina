@@ -154,7 +154,7 @@ argued about (and changed) without touching the state machine.
 
 | Gesture | When it fires | `PROG` (GPIO0) | `EXT` (GPIO4) |
 |---|---|---|---|
-| **click** | released before 600 ms — and, on `EXT`, no further press within 400 ms | play / pause — with nothing loaded in Wi-Fi mode, starts a standalone show | next song — with nothing loaded in Wi-Fi mode, starts a standalone show |
+| **click** | released before 600 ms — and, on `EXT`, no further press within 400 ms | play / pause — with nothing loaded in Wi-Fi mode, resumes the last source (stream or SD file), falling back to a standalone show | next song — with nothing loaded in Wi-Fi mode, resumes the last source |
 | **double** | two presses in one burst | — | cycle the LED animation: none → envelope → FFT |
 | **triple** | three presses in one burst | — | switch mode (reboots the board) |
 | **hold / repeat** | still down at 600 ms, then one repeat every 150 ms | volume down, 5 % per tick | volume up, 5 % per tick |
@@ -217,10 +217,10 @@ design decisions behind the map, is in
 |---|---|
 | `GET /api/status`, `/api/files`, `/api/info`, `/api/firmware` | state, directory listing, identity, staged image |
 | `POST /api/play`, `/api/play-last`, `/api/stop`, `/api/pause`, `/api/next`, `/api/prev` | transport; from idle, Play repeats the remembered source |
-| `POST /api/volume`, `/api/leds`, `/api/leds/test`, `/api/leds/layout-test` | volume (NVS), strip count/brightness/animation/layout, the two test overlays |
+| `POST /api/volume`, `/api/leds`, `/api/leds/test`, `/api/leds/layout-test` | volume (NVS), strip count/brightness/current budget/animation/layout, the two test overlays |
 | `GET /api/radio`, `POST /api/radio/play`, `/api/radio/pause`, `/api/radio/stop`, `/api/radio/favorite` | web radio |
 | `GET /api/net`, `POST /api/net/slot`, `/api/net/forget`, `/api/net/connect`, `/api/net/ap`, `/api/net/scan` | network card: saved networks, scan, hotspot |
-| `POST /api/mode`, `/api/power/off`, `/api/reboot` | mode switch (restarts), power off, reboot |
+| `POST /api/mode`, `/api/power/sleep`, `/api/power/off`, `/api/reboot` | mode switch (restarts), quiet sleep, latch off (409 while an alarm is armed; `force=1` overrides), reboot |
 | `GET /api/clock`, `POST /api/clock/sync`, `/api/clock/set`, `GET /api/alarm/sources`, `POST /api/alarm`, `/api/alarm/test` | clock (NTP or manual) and alarm |
 | `GET/POST /api/logs`, `POST /api/logs/erase` | telemetry log state/toggle, erase |
 | `POST /api/upload`, `/api/download`, `/api/delete`, `/api/rmdir`, `/api/mkdir`, `/api/rename` | file management |
@@ -415,7 +415,10 @@ from the tree; these photos are what is left.
   once the PCB is respun. HTTPS needs ~60 KB after the player and is effectively
   PSRAM-only. The firmware refuses below the gates with the numbers instead of spending
   the heap and reporting "not a playable stream" six seconds later.
-- If driving a large LED strip, the board cannot handle the FFT animation and audio gets choppy.
+- **A long strip runs the generated animations slower by design.** The strip may hold
+  8 % of the loop (`LIGHTSHOW_STRIP_DUTY_PCT`), so 28 LEDs run at the 60 fps ceiling and
+  144 LEDs at ~18 fps; a longer strip or a heavier file gives up frame rate before the
+  audio does.
 - The MAX98357A channel-select resistors decide which amplifier carries which channel;
   verify them per board before trusting a stereo test. The default value is 1M for (L+R)/2. Swap for 10k for Left channel, and 220k for Right Channel
 - Marajoara V3 is routed and DRC-clean (155 footprints, 758 tracks, 185 vias, 0 unconnected). It adds a second LED channel and the PSRAM-safe pin remap, and its charger has no `CHRG#`/`STDBY#` taps to the MCU — charge state is inferred from the rail and cell ADC channels instead. The pin map, the deltas against `pinout.h`, and the pre-ship checklist are in `Hardware/PCBs/Marajoara_V3/Docs/Production review.md`; the two-button UI rules are in `Firmware/echoes_of_termina/docs/two-button-ui.md` §13.

@@ -15,18 +15,18 @@ The 2026-12-01/02 run shows the gap: 4 h 25 m of playback with no records,
 
 ---
 
-## 1. Why the current log loses playback
+## 1. Why the log was losing playback
 
 Four mechanisms, all in `src/services/telemetry.h`:
 
 1. **The flush is deferred by design.** `_telem_busy()` used to return true
    whenever `audio_is_playing() || is_lightshow_playing()`, and `_telem_flush()`
-   returns early. Nothing is written for the whole of a playback session. It also
+   returns early. Nothing was written for the whole of a playback session. It also
    swept up web radio, which never touches the card — fixed, see §5.
-2. **The queue is 8 records deep** (`TELEM_QUEUE_LEN`, ~152 B each). `_telem_push()`
-   silently drops the oldest on overflow. At the 120 s `VOLT` cadence that is
-   16 minutes of history — a 3.5-minute track is safe, a 20-minute one is not,
-   and a 4-hour session keeps only its last 8 records.
+2. **The queue was 8 records deep** (`TELEM_QUEUE_LEN`, ~152 B each; 48 since
+   2026-12-02, see §5). `_telem_push()` silently drops the oldest on overflow. At the
+   120 s `VOLT` cadence that was 16 minutes of history — a 3.5-minute track was
+   safe, a 20-minute one was not, and a 4-hour session kept only its last 8 records.
 3. **The cadence itself collapses in exactly the state being measured.** `VOLT`
    is 120 s awake but 30 min while `power_saving_standby_active()` — i.e. once the
    radios are off (`TELEM_VOLT_MS_SLEEP`). A battery playback run lives in that
@@ -225,12 +225,11 @@ tool stops needing to guess.
 3. Fix every variable and put it in `RUN,ev=start`: volume, playlist, LED count
    and brightness, WiFi on/off, screen timeout.
 4. Start playback and leave it. Do not touch the buttons, do not open the portal.
-5. Expect the run to end in a **brownout, not the 3300 mV cutoff.** On 12-02 the
-   board reset at 3.40–3.47 V resting, ~250 mV above the cutoff, and the
-   under-load guard (`POWER_LOW_RAIL_MV 3100`, two consecutive 1 s samples, only
-   in `MODE_WIFI`) sits a further ~350 mV below where the rail actually
-   collapses — so it does not trip either. That is fine, as long as the end is
-   recorded.
+5. Expect the run to end in the **awake-floor guard**, not a brownout. The
+   loaded floor is `POWER_AWAKE_FLOOR_MV 3550` (two consecutive 1 s samples) —
+   above the 3.4–3.5 V where this board browned out on 12-02/12-03, so it
+   suspends before the rail collapses; the 250 ms resting sample then picks
+   standby or the 3300 mV cutoff.
 6. Note the wall time when you start, by hand. The log's clock is wrong until
    NTP, and the `up=` counter is the authority.
 

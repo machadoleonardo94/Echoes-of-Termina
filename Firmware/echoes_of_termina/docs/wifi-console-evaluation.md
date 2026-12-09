@@ -151,7 +151,7 @@ The API is small and form-encoded:
 | `POST /api/play`, `/api/play-last`, `/api/stop`, `/api/pause`, `/api/next`, `/api/prev` | transport (the deck's idle Play replays the remembered source) |
 | `POST /api/volume`, `/api/leds`, `/api/leds/test`, `/api/leds/layout-test` | volume; strip count, brightness, animation and mask layout; the two test overlays |
 | `GET /api/net`, `POST /api/net/slot`, `/forget`, `/connect`, `/ap`, `/scan` | network card: saved networks, scan, hotspot |
-| `POST /api/mode`, `/api/power/off`, `/api/reboot` | mode switch (restarts), power off, reboot |
+| `POST /api/mode`, `/api/power/sleep`, `/api/power/off`, `/api/reboot` | mode switch (restarts), quiet sleep, true latch off (409 if an alarm is armed; `force=1` overrides), reboot |
 | `POST /api/upload`, `/api/download`, `/api/delete`, `/api/rmdir`, `/api/mkdir`, `/api/rename` | file management |
 | `POST /api/stage-firmware`, `/api/firmware/apply` | SD firmware update |
 | `GET /api/radio` | stream state and three favorite URLs |
@@ -626,8 +626,10 @@ The device-hosted page carries a **Clock & Alarm** card:
 - current local time, source (`NTP`, `NTP stale`, `manual`, or unset) and the
   last sync;
 - **Sync now** (`POST /api/clock/sync`) and **Set time** (manual date/time);
-- an **Alarm on** toggle, an `HH:MM` time box, and a **Music** picker built from
-  playable files under `/Echoes` (`GET /api/alarm/sources`);
+- an **Alarm on** toggle, an `HH:MM` time box, a **Music** picker built from
+  playable files under `/Echoes` (`GET /api/alarm/sources`), and an
+  **Alarm volume** slider (`POST /api/alarm/volume`) independent of the music
+  volume, so a silent queue can still have a loud wake-up;
 - **Save alarm** (`POST /api/alarm`), one daily alarm;
 - **Test** (`POST /api/alarm/test`), which plays the selected file immediately
   through the same path, for checking the source and output without waiting for
@@ -649,13 +651,19 @@ Alarm rules:
   playable file in `/Music` or `/Lightshows` if it was deleted, and plays it
   through the same standalone + lightshow path as Play.
 - It is exactly **one song**: the track is not repeated and the parent-folder
-  playlist is not advanced. At EOF the alarm finishes, restores volume and
-  re-enables Wi-Fi. A button press before EOF does the same, with the 2 s guard.
-- Pressing a button before EOF stops it and suppresses all button events for
-  **2 seconds**. The guard is in the action layer, so the same press cannot also
-  pause, change volume or skip.
-- A volume below 50 % is raised for the alarm and restored when it is dismissed,
-  so an alarm cannot be silent because the speaker was left at 0 %.
+  playlist is not advanced. At EOF the alarm returns to the music level and
+  re-enables Wi-Fi. If nobody stopped it, it rings again **10 minutes** later,
+  and repeats that until a button dismisses it.
+- Pressing a button before EOF stops it, cancels any pending repeat and
+  suppresses all button events for **2 seconds**. The guard is in the action
+  layer, so the same press cannot also pause, change volume or skip.
+- The alarm has its **own persisted volume** (Alarm card slider, default 100 %);
+  the music level in the Volume card is never changed, so music at 0 % still
+  wakes the room. The level applies live when it is changed during a ring.
+- Under **3700 mV** the alarm is **audio-only**: the speakers play, the LED strip
+  and the radio stay off. The wake-up is never cut by the awake-floor guard; a
+  brownout is accepted, and the BROWNOUT boot keeps the radio off when an alarm
+  is armed so the alarm can ring again.
 - The strip is explicitly blanked when the alarm ends. The generated-animation
   pump clears the pixel buffer before each frame and drops the envelope peak on
   silence, so stale pixels cannot leave the strip lit after the song.
@@ -673,7 +681,10 @@ The N4 now has an idle monitor in [`power_saving.h`](../src/services/power_savin
 - **5 min idle** → radios off, CPU 80 MHz, strip cleared. The console is no
   longer reachable; either button restores Wi-Fi and the portal.
 - **30 min idle** → light sleep, wake on either button or a 10 s timer.
-- A paused track counts as active; a stopped player is released at stage 1.
+- A paused track keeps the radio; a stopped player is released at stage 1.
+- A **playing local track** no longer keeps the radio: after the same five idle
+  minutes the console goes while playback continues. A web stream keeps the
+  radio because the stream arrives over it.
 - HTTP activity is recorded in every portal handler, so an open console page
   keeps the board awake.
 - The power latch is held across light sleep; the wake press is swallowed by a
@@ -1297,6 +1308,7 @@ Test on a real phone at 360 px, not only desktop DevTools.
 | `/api/clock/sync` | POST | none | request NTP; 409 without Wi-Fi |
 | `/api/clock/set` | POST | none | manual date/time fields |
 | `/api/alarm` | POST | none | `enabled`, `hour`, `minute`, `source` |
+| `/api/alarm/volume` | POST | none | `v=0..100`, alarm-only level, persisted |
 | `/api/alarm/test` | POST | none | plays the source immediately; same dismiss path |
 | `/api/alarm/sources` | GET | none | playable files for the picker |
 

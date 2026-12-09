@@ -11,8 +11,8 @@
 |     - Envelope                                                                        |
 |     - FFT                                                                             |
 |     - Custom .echoes lighshow scripts                                                 |
-|     - 60 FPS up to 56 LEDs, 18 FPS at 144 LEDs                                        |
-|     - Current budget constraints (300 to 2000 mA)                                     |
+|     - 60 FPS at 28 LEDs, ~18 FPS at 144 (8% of the loop)                              |
+|     - Strip current budget (300 to 2000 mA)                                           |
 |  - Bluetooth support for A2DP streaming                                               |
 |  - Wi-Fi console for configuration and diagnostics                                    |
 |  - microSD card for storage and logging                                               |
@@ -23,7 +23,7 @@
 | Known V1 limitations:                                                                 |
 |  - Power traces are too thin                                                          |
 |  - No PSRAM, as I've messed up the pinout and used the 16/17 IOs for I2S speaker.     |
-|  - Memory-constrained and streams may stutter (fixed by limiting lightshow FPS to 60) |
+|  - Memory-constrained; the strip gives up frame rate before the audio does            |
 |  - No microphone support                                                              |
 |  - No power source sense                                                              |
 |  - No second button                                                                   |
@@ -42,6 +42,22 @@
 |  - Second button added                                                                |
 |  - Battery voltage sense added                                                        |
 | V3 is just V2 in a different form factor                                              |
+|                                                                                       |
+|                                                                                       |
+|  Author: Leonardo Machado de Aguiar                                                   |
+| ->  Schematic                                                                         |
+| ->  Layout                                                                            |
+| ->  Fabrication                                                                       |
+| ->  Firmware architecture                                                             |
+| ->  Firmware features description                                                     |
+| ->  Code revision                                                                     |
+|  Amplified by: DeepSeek Harness Flash V4.1 1017                                       |
+| ->  Code features implementation                                                      |
+| ->  Tool generation                                                                   |
+| ->  Revision                                                                          |
+| ->  Benchmarks                                                                        |
+| ->  LTSpice scripts                                                                   |
+|                                                                                       |
 |--------------------------------------------------------------------------------------*/
 
 void setup()

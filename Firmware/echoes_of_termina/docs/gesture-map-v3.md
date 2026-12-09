@@ -60,7 +60,7 @@ internal heap; §6.8 makes that budget a test gate, not an assumption.
 | item | decision |
 |---|---|
 | Accessible input | TOUCH1 (`BTN_EXT`) |
-| PROG | service only: 4 s = power off; everything else ignored in `controls.h` |
+| PROG | service only: 4 s = off state (sleep); everything else ignored in `controls.h` |
 | Click | resume / play / next |
 | Hold | pause, at 600 ms |
 | Double | lights: none → envelope → FFT → off |
@@ -69,7 +69,9 @@ internal heap; §6.8 makes that budget a test gate, not an assumption.
 | Volume | no button gesture; console slider or phone |
 | Standby | stop playback, 3 s cancelable grace, sleep; wake on touch |
 | 4 s in Bluetooth mode | deny with cue |
-| Power off | console button, or PROG held 4 s |
+| Sleep (standby) | console Sleep button, or TOUCH1 held 4 s |
+| Off state (1 h monitor) | PROG held 4 s |
+| Power off | console Power off button: latch LOW, true off |
 | AP console | on boot, non-blocking, SSID `Echoes`, WPA2 pass `abcd1234` |
 | Network slots | two saved networks, NVS, last-good first |
 | First boot mode | WiFi |
@@ -169,7 +171,7 @@ need `BTN_VERY_LONG_MS` retuned; keep it in one place.
 
 | event | action |
 |---|---|
-| 4 s | power off: acknowledge, red fade, audio/show/radio down, strip dark, **light sleep** (latch untouched), touch to wake |
+| 4 s | off state (sleep): acknowledge, red fade, audio/show/radio down, strip dark, **light sleep** (latch untouched), touch to wake |
 | click / double / triple / hold / repeat | logged and ignored by `controls.h`; still visible in `BUTTON_TRACE` |
 
 PROG is the boot-strap pin: holding it during reset enters the ROM loader.
@@ -198,9 +200,9 @@ Three different jobs share this area, split by voltage:
 
 | condition | what happens |
 |---|---|
-| rail < **3100 mV under load** | **low-rail guard** (§7.1): suspend audio and the show, `CUE_LOW_BATTERY`, three red blinks, then standby. Re-sampled 250 ms later with the load off. |
+| rail < **3550 mV under load** | **awake-floor guard** (§7.1): suspend audio and the show, `CUE_LOW_BATTERY`, three red blinks, then standby. Re-sampled 250 ms later with the load off. An alarm is exempt: under 3700 mV it goes audio-only (speakers; strip and radio off) instead. |
 | resting rail ≥ `POWER_OFF_CUTOFF_MV` (3300) | the off state: audio/lightshow/radio down, strip dark, CPU 80 MHz, then light sleep in **one-hour steps**. Each wake writes exactly one `VOLT` event and goes straight back down — 24 points a day, the discharge curve of the cell across cycles. A touch on `TOUCH1` revives and restarts. The gate is held HIGH throughout. |
-| resting rail < 3300 mV | the **cutoff**: gate dropped, no wake source, deep sleep. Evaluated at **every sleep decision** — the low-rail standby, the 30-minute inactivity step, and the off state — and hourly while off. A touch re-powers the board through the PMOS, so this protects the cell until someone interacts; the firmware then boots, sees the cell is still under the floor at its next sleep decision, and cuts again. |
+| resting rail < 3300 mV | the **cutoff**: gate dropped, no wake source, deep sleep. Evaluated at **every sleep decision** — the awake-floor standby, the 30-minute inactivity step, and the off state — and hourly while off. A touch re-powers the board through the PMOS, so this protects the cell until someone interacts; the firmware then boots, sees the cell is still under the floor at its next sleep decision, and cuts again. |
 
 Details that are load-bearing:
 
@@ -224,7 +226,7 @@ is the touch module, and "off" means the alarm is off too). The hourly monitor i
 what makes the drainage visible instead of silent.
 
 **No persisted cutoff state, deliberately (owner, 2026-11-27).** The floor is only
-checked when the firmware is already deciding to sleep — and, with the low-rail
+checked when the firmware is already deciding to sleep — and, with the awake-floor
 guard, when the rail has just forced a suspension. If the cell discharges *during*
 use, the load ends in a brownout reboot, which drops the current, and the board
 then reaches the sleep decision where the gate is dropped. That is enough
@@ -241,8 +243,10 @@ for the cutoff, where nothing is coming back without external help.
   play the exact last source (persisted): the remembered stream URL, or the
   remembered SD file/folder. A cold boot therefore returns to the same station or
   song without the console. If the remembered source is unavailable, fall back to
-  the card and finally to a random standalone show. If playing, advance: next
-  track, next radio favourite, or AVRCP next.
+  the card; only when no card source is remembered at all does it start a random
+  standalone show. A remembered card source that fails to start is not replaced by
+  a show — that would overwrite the folder the user was in. If playing, advance:
+  next track, next radio favourite, or AVRCP next.
 - **Hold = pause, at 600 ms, never resume.** `HOLD` pauses once, there and then;
   `REPEAT` is ignored. **Changed in build 40:** it used to pause on `RELEASE`, so that
   a hold which continued into the 4 s gesture would not pause on its way. That was
@@ -459,7 +463,9 @@ fresh device lives in, and there would be no button path to standby from AP.
 ### 6.5 Inactivity and power saving
 
 - **5 minutes without user HTTP activity** (background polls do not count) →
-  AP/STA radio off, CPU 80 MHz, strip dark.
+  AP/STA radio off. When nothing plays, CPU 80 MHz and the strip clear too; when
+  a local track plays, the decoder, 240 MHz and the strip keep running and only
+  the console goes. A web stream keeps the radio, because the stream needs it.
   - **One window, 5 minutes — done in build 29.** The ten-minute extension for
     “a page has been served” (`POWER_SAVING_RADIO_IDLE_PAGE_MS`) is gone, and with
     it the `power_page_seen` flag: a background poll is not activity and no longer
@@ -484,7 +490,7 @@ fresh device lives in, and there would be no button path to standby from AP.
 |---|---|
 | **Network card** | **done.** Slots 0/1 with connect/forget, SSID + password with a slot selector, scan (button, blocks ~2 s), hotspot name/password with an explicit confirm, AP and STA IP, RSSI, active/last-good slot. Endpoints: `GET /api/net`, `POST /api/net/slot`, `/forget`, `/connect`, `/ap`, `/scan`. |
 | **Mode card** | **done.** “Switch to Bluetooth” → confirm → reply → 3 white flashes → save + reboot. One direction only: there is no console in Bluetooth mode, so the way back stays the triple-click. |
-| **Power card** | **done.** “Reset board” (`POST /api/reboot`, marker `[PORTAL] Reboot requested`) and “Power off” (`POST /api/power/off`, marker `[PORTAL] Power off requested from the console`). Neither existed before this build. |
+| **Power card** | **done.** Three buttons: **Reboot** (`POST /api/reboot`, `[PORTAL] Reboot requested`), **Sleep** (`POST /api/power/sleep`, the alarm-aware standby state), and **Power off** (`POST /api/power/off`, latch LOW; `[PORTAL] Power off (latch) requested`). If an alarm is armed, `/api/power/off` answers 409 with the alarm time; only `force=1` drops the latch. No cue test here; the Sounds card tests a pack. |
 | **Status** | **done.** `/api/status` reports the address plus `net` (`sta`/`ap`/`down`), so both pages know which interface they are on. |
 | **Login** | still **not** in this version; the Network card now carries the warning (“the hotspot password is the only gate, so change it before the mask goes on a wall”). |
 
@@ -538,10 +544,10 @@ Measure `ESP.getFreeHeap()` / `/api/status` `heap` at:
 
 Existing gates to compare against: `WIFI_MIN_HEAP_KB` 70,
 `RADIO_START_MIN_HEAP_KB` 75, `RADIO_DECODE_MIN_HEAP_KB` 45,
-`SD_KEEP_WIFI_AUDIO_KB` 70, `SD_KEEP_WIFI_SHOW_KB` 85,
-`SD_KEEP_WIFI_MAX_LEDS` 56. Acceptance: the AP console + STA + idle must stay
-above the WiFi gate with margin; if not, take the AP-only fallback and record
-the number. Add the measured figures to this document before changing the map.
+`SD_KEEP_WIFI_AUDIO_KB` 70, `SD_KEEP_WIFI_SHOW_KB` 85. Acceptance: the AP
+console + STA + idle must stay above the WiFi gate with margin; if not, take the
+AP-only fallback and record the number. Add the measured figures to this document
+before changing the map.
 
 #### Measured on the 12-LED bench unit, 2026-11-27 (builds 26-28)
 
@@ -594,8 +600,8 @@ Three conclusions that shape phase 3 and 4:
 - Flashing is the owner's: `pio run -e echoes-v1-n4 -t upload --upload-port COM7`.
   No OTA; budget a UART flash for every iteration.
 - **Reset command:** `POST /api/reboot` already exists
-  ([`wifi_portal.h`](../src/services/wifi_portal.h:4175)). Expose it as a
-  “Reset board” button on `/control` and document
+  ([`wifi_portal.h`](../src/services/wifi_portal.h:4175)). It is the
+  “Reboot” button on `/control`; document
   `curl -X POST http://192.168.2.143/api/reboot`. Give it a distinct pre-reset
   log/telemetry marker so a monitor window can be aligned; the current line is
   `[PORTAL] Reboot requested`.
@@ -626,8 +632,9 @@ the *off* state does:
 
 | how to get there | what runs | telemetry it writes |
 |---|---|---|
-| **4 s on TOUCH1** (or 30 min idle) | standby: radios off, CPU 80 MHz, strip dark, **light sleep** on a 10 s timer, touch wakes, network restored, playback not resumed | one `SLEEP` record per session and one `WAKE` on return; the 2-minute battery cadence effectively stops, because `millis()` stalls while the CPU is gated |
-| **PROG 4 s**, or the console's **Power off** | the off state: same silence, then `_power_off_sleep()` — light sleep with a **1 h** timer, one battery sample per wake, touch revives with a full boot | **one `VOLT` per hour**, which is the discharge curve; plus one `SLEEP` with `reason=power_off` |
+| **4 s on TOUCH1** (or the console's **Sleep**, or 30 min idle) | standby: radios off, CPU 80 MHz, strip dark, **light sleep** on a 10 s timer, touch wakes, network restored, playback not resumed; the alarm poll still runs | one `SLEEP` record per session and one `WAKE` on return; the 2-minute battery cadence effectively stops, because `millis()` stalls while the CPU is gated |
+| **PROG 4 s** | the off state: same silence, then `_power_off_sleep()` — light sleep with a **1 h** timer, one battery sample per wake, touch revives with a full boot | **one `VOLT` per hour**, which is the discharge curve; plus one `SLEEP` with `reason=power_off` |
+| **console Power off** | the 3V3 latch is driven LOW and the CPU deep-sleeps; on battery and USB the rail collapses and the board stays off. Cutting Q1 starves U2, so the brownout-detector line is expected; Q3 blocks the 5 V backfeed. Press the button to re-power | one `SLEEP` with `reason=latch_off`; the button boot carries `BOOT why=latch_off`; no hourly monitor |
 | **do nothing, radios up** | awake at 240 MHz with the console polling | a `VOLT` every **2 minutes** (`TELEM_VOLT_MS`), an hourly heap/thermal record, and a stall detector |
 
 So: leaving it idle awake gives *more* battery records than hourly; leaving it in
@@ -673,25 +680,35 @@ Rules, and how each one is actually met:
   the alarm's 10 s timer wake still runs, so a due alarm follows the alarm path
   with the radio off.
 
-### 7.1 Low-rail guard (3100 mV under load)
+### 7.1 Awake-floor guard (3550 mV under load)
 
 Added 2026-11-27 on the owner's spec, and **decoupled from the cutoff the same day**:
-the warning sits at 3100 mV of a *loaded* rail, the latch drop at 3500 mV of a
-*resting* one. Conflating them meant a healthy cell that sagged under the decoder
-was cut at 3100, and a tired cell could sit at 3400 for days. Now the warning acts
-first, the load drops, and the resting sample decides.
+the guard acts on a *loaded* rail, the latch drop on a *resting* one. The
+2026-12-03 and 2026-12-08 runs browned out at 3516 and 3452 mV while the cell
+still rested near 3.6 V, so the loaded floor is 3550 mV and the cutoff stays
+3300 mV of a resting rail. Conflating the two readings cut healthy cells that
+merely sagged under the decoder, and let tired cells sit below 3.5 V for days.
+Now the guard acts first, the load drops, and the resting sample decides.
 
 | condition | action |
 |---|---|
-| rail < 3100 mV on two consecutive 1 s samples, **while something is playing** | `audio_stop_all()`, `CUE_LOW_BATTERY`, three red blinks (~720 ms, blocking), then re-sample after 250 ms with the load off |
-| re-sample ≥ 3500 mV | a sag, not a flat cell: radios off (`_power_networks_off`), idle timer set past the quiet window, so the next pass sleeps in standby |
-| re-sample < 3500 mV | the cell is genuinely flat: `_power_off_cutoff()` — gate dropped, deep sleep (§4.2) |
+| rail < 3550 mV on two consecutive 1 s samples, **while audio or a show is playing** | `audio_stop_all()`, `CUE_LOW_BATTERY`, three red blinks (~720 ms, blocking), then re-sample after 250 ms with the load off |
+| re-sample ≥ 3300 mV | a sag, not a flat cell: radios off (`_power_networks_off`), idle timer set past the quiet window, so the next pass sleeps in standby |
+| re-sample < 3300 mV | the cell is genuinely flat: `_power_off_cutoff()` — gate dropped, deep sleep (§4.2) |
+| **alarm ringing** under 3700 mV | **audio-only**: strip dark, radio off, decoder/amplifier keep running. The 3550 guard never cuts an alarm; a brownout is accepted |
 
 Rules:
 
 - The sample runs at 1 Hz **only while `_power_active()`** — audio, show or alarm.
-  With the load off, the ADC reads the resting voltage, and the 3500 mV floor at
-  the sleep decision owns that case.
+  Audio/show use it for the 3550 guard; an alarm uses it for the 3700 audio-only
+  decision. With the load off, the ADC reads the resting voltage, and the 3300 mV
+  cutoff at the sleep decision owns that case.
+- **An alarm is exempt from the floor guard.** The wake-up is the point; it is
+  allowed to brown out. Under 3700 mV it sheds the strip and the radio and keeps
+  the speakers. The BROWNOUT boot holds the radio off when an alarm is armed, and
+  a persisted `ringing` flag re-rings before any clock test, so a reset mid-ring
+  or a stale RTC still wakes the user. The handled minute is persisted only on a
+  clean finish/dismiss, and a pending 10-minute repeat is in NVS.
 - Two consecutive samples, not one: a single low reading can be a load transient,
   and suspending playback on a transient is worse than missing one.
 - The 250 ms re-sample is the whole point of the guard: the two decisions need
@@ -702,6 +719,10 @@ Rules:
   play time: the guard reacts to the rail once the load is on, which is the only
   moment the voltage means anything. The protection is that the warning, the
   standby and the cutoff follow, not that the button refuses.
+- **A touch wake is the exception.** Below 3550 mV the radio is not restored: the
+  touch is swallowed, the reading is logged as `VOLT ev=wake_block`, and the next
+  sleep decision re-samples and cuts or sleeps. The 2026-12-08 brownout happened
+  36 s after a wake at 3452 mV, so bringing the radio up there is not allowed.
 
 ---
 
@@ -715,7 +736,7 @@ Rules:
 | 1 | New map; pause-on-release; remove volume ramps; PROG 4 s power off; lights-off 4th state; `buttons_pressed_mask()` for the standby cancel | `controls.h`, `buttons.h`, `ui_feedback.h` |
 | 2 | First boot WiFi; console “Switch to Bluetooth”; keep triple; fix stale comments | `mode_manager.h`, `wifi_portal.h` |
 | 3 | Remove WiFiManager; `net_begin`/`net_restore`/`net_poll`; two slots + migration; AP on boot; AP-only fallback | **landed build 28:** `net_api.h` + `net_manager.h` (new), `mode_manager.h`, `power_saving.h` |
-| 4 | AP-aware portal; network card/API; AP IP/mDNS; degraded cards; 5 min inactivity | **landed build 29:** `wifi_portal.h` (cards + `/api/net*`, `/api/mode`, `/api/power/off`), `power_saving.h` (one window) |
+| 4 | AP-aware portal; network card/API; AP IP/mDNS; degraded cards; 5 min inactivity | **landed build 29:** `wifi_portal.h` (cards + `/api/net*`, `/api/mode`, `/api/power/sleep`, `/api/power/off`), `power_saving.h` (one window) |
 | 5 | Standby: 3 s cancelable grace; `power_saving_sleep_now()`; wake on touch; restore network, not playback | **landed build 31:** `controls.h` (grace + 4 s table), `power_saving.h` (`power_saving_sleep_now`) |
 | 6 | Console power-off, mode and **reset** endpoints/buttons; red fade; pre-reset marker | **landed build 29:** `wifi_portal.h` (Power + Mode cards), `mode_api.h` + `mode_manager.h` (`mode_request_switch`) |
 | 7 | Cues: AP_UP on `ap_start`, WIFI_OK/FAIL, standby countdown, pause/lights | **landed builds 28-31:** `net_manager.h` (AP_UP when unconfigured, WIFI_OK on association, WIFI_FAIL on a failed round), `controls.h` (standby countdown, pause, lights, `CUE_LOW_BATTERY`), `audio_cues.h` (new pattern + the 60 ms wire lead-in that made WiFi-mode cues audible) |
@@ -768,7 +789,7 @@ the code has nowhere, so none of them is a rename:
 | 3 | hold = pause, idempotent (§4.3) | `audio_toggle_pause()` and `_radio_toggle_pause()` only toggle; resume is refused while WiFi is up ([`wifi_portal.h`](../src/services/wifi_portal.h:5235)) | pause-only wrappers for the SD player and the radio, plus removing the guard |
 | 4 | §6.1 “polled STA state machine” | `wifi_enable()` blocks up to 10 s (40 × 250 ms) | package 3 is a rewrite of the connect path, not a rename of `wifi_enable()` |
 | 5 | §6.6 “existing **Reboot** stays” | `/control` has no Reboot and no Power-off button; only the endpoints | both buttons are new |
-| 6 | PROG 4 s powers off (§4.2) | nothing drives `latch` low; boot only drives it high | new code, plus a bench check: with USB attached the 5 V rail may bypass the PMOS latch, in which case “power off” only works on battery |
+| 6 | PROG 4 s enters the off state (§4.2) | boot drives `latch` high; the console now has **Sleep** and a true **Power off** that drives it low | the latch path is `_power_latch_drop()`; cutting Q1 starves U2 on battery and USB, so the board stays off and the button re-powers it; Q3 blocks the 5 V backfeed |
 | 7 | §5 keeps the AP up when no network is found | `setup_wifi_mode()` falls back to **Bluetooth** | the fallback goes away, and with it a documented boot behaviour |
 | 8 | lights off = brightness 0, saved level (§4.3) | `set_led_brightness()` persists to NVS | amended in §4.3 above: session-only override |
 
@@ -821,7 +842,7 @@ not a fault.
 | 8 | hold 1 s on an already-paused source, release | silent: no blink, no `paused` line |
 | 9 | hold 4.2 s (until the module releases) | `4 s` branch only (`restoring the radio` in WiFi, `denied` in Bluetooth); the release must **not** print `paused` |
 | 10 | double ×4 | envelope (2 blinks) → fft (3) → off (4 blinks then dark) → on (1 blink, `none`). `/api/status` `bright` unchanged at the saved level; reboot comes back lit |
-| 11 | PROG 4 s | red fade → `power off — quiet light sleep, hourly cell check, touch to wake` → silence and dark. **No `Brownout`, no `rst:` line**; the console drops because the radio is down, which is expected |
+| 11 | PROG 4 s | red fade → `sleep (off state) — quiet light sleep, hourly cell check, touch to wake` → silence and dark. **No `Brownout`, no `rst:` line**; the console drops because the radio is down, which is expected |
 | 12 | touch TOUCH1 while off | `touch while off — restarting`, then a normal boot; the reviving press is swallowed by the boot guard. Reviving on its own, or a `Brownout` at the gesture, means the latch is being touched again — it must not be (§4.2) |
 | 13 | leave it off for over an hour | one `[POWER] off monitor: N mV` line per hour in the serial log, and one `VOLT` record per hour in `/Echoes/logs`. That is the discharge curve; nothing else runs |
 | 13 | let it idle 30 min, then touch to wake **on USB** | `TX power capped at 11 dBm…` → `Reconnected` → full power restored. A `rst:0x1` here is the parked rail item of §10.11, not a phase-1 failure — record it and move on |
@@ -896,8 +917,8 @@ replaces:
 | `wifi-ok` | `CUE_WIFI_OK` | station associated — **and on every standby wake**, see below |
 | `wifi-fail` | `CUE_WIFI_FAIL` | a saved-network round failed, or the station dropped |
 | `standby` | `CUE_STANDBY` | 4 s gesture, 3 s countdown starts |
-| `low-battery` | `CUE_LOW_BATTERY` | rail under load < 3100 mV, playback suspended |
-| `power-off` | `CUE_POWER_OFF` | PROG 4 s or the console's Power off |
+| `low-battery` | `CUE_LOW_BATTERY` | rail under load < 3550 mV, playback suspended |
+| `power-off` | `CUE_POWER_OFF` | PROG 4 s, console Sleep, or console Power off |
 
 **`wifi-ok` also speaks on every wake**, because a wake restores the radio and the
 association is what reports it (§4.5, "wake | 1 blink | `CUE_WIFI_OK` or AP cue").
@@ -912,7 +933,7 @@ the same sound.
 
 #### Two limits, both deliberate for now
 
-1. **Recorded cues play on the wire path only** — boot, association, the low-rail
+1. **Recorded cues play on the wire path only** — boot, association, the awake-floor
    guard, shutdown. A cue *mixed into* a live Bluetooth stream (the A2DP callback)
    cannot read the card: a blocking SD read there would stall the audio, so those
    cues stay synthesised. That is why `bt-paired` is recorded but is only heard
@@ -1018,7 +1039,7 @@ omission:
 | what | why it is not done |
 |---|---|
 | alarm due **during standby** | the only test that needs the clock to reach the alarm; owner is checking it when it next fires |
-| low-rail guard on a cell that actually sags | the thresholds were exercised with `-DPOWER_LOW_RAIL_MV` / `-DPOWER_OFF_CUTOFF_MV` overrides on USB, never on a real discharge |
+| awake-floor guard on a cell that actually sags | the thresholds were exercised with `-DPOWER_AWAKE_FLOOR_MV` / `-DPOWER_OFF_CUTOFF_MV` overrides on USB, never on a real discharge |
 | off state **on battery** (latch released, rail gone) | same reason: on USB the rail cannot go away |
 | AP range from the wall | needs the mask in its final enclosure |
 | SD-log review (hourly `VOLT`, unexercised rows) | the card has to be read by the owner; the firmware does not ship a log viewer that works without the console |
@@ -1077,15 +1098,19 @@ log line that proves it is quoted next to the relevant section.
 12. **No OTA on the N4.** Every iteration is a UART flash; the console cannot
     update this target (`/api/stage-firmware` returns 501) and a
     `/firmware.bin` on the card is ignored.
-13. **There is no firmware power-off on this revision.** The latch is the 3V3
-    enable (§4.2): dropping it browns the board out on USB and battery alike.
-    "Power off" is a quiet light sleep with an hourly cell record, ended by a
-    touch; the TP4056 never sees end-of-charge. The one latch drop is the
-    3500 mV cutoff, which is a protection rather than a control — and because the
-    touch module drives the same PMOS, a touch re-powers the board even after a
-    cut, so the protection lasts until someone interacts. If the product needs a
-    true zero-draw off that a user can toggle, that is a hardware change and it
-    should be decided before the wall enclosure is closed.
+13. **Sleep and Power off are separate controls now.** The console's **Sleep** is
+    the alarm-aware standby (same as the TOUCH1 4 s gesture); PROG 4 s is the quiet
+    1 h off state (hourly cell record, touch to wake, no alarm poll). The console's
+    **Power off** drives the 3V3 latch LOW — a true supply cut. On battery and USB
+    the 3V3 rail collapses and the board stays off; cutting Q1 starves U2, so the
+    brownout-detector line at the cut is expected, and Q3 blocks the 5 V backfeed.
+    Pressing the button re-powers Q1, and that boot carries `BOOT why=latch_off`.
+    The
+    low-cell cutoff is the other latch drop, a protection rather than a control —
+    and because the touch module drives the same PMOS, a touch re-powers the board
+    even after a cut, so the protection lasts until someone interacts. If the
+    product needs a true zero-draw off that a user can toggle, that is a hardware
+    change and it should be decided before the wall enclosure is closed.
 14. **Cues are silent in WiFi mode (bench, 2026-11-27) — fixed in build 30.**
     The same cue was audible in Bluetooth and inaudible in WiFi. Cause: WiFi
     installs I2S per cue and removes it after, while Bluetooth's A2DP sink keeps
@@ -1285,7 +1310,7 @@ Anchors as of build 28 (post-v3 implementation):
 | portal start (AP-aware) | [`wifi_portal.h`](../src/services/wifi_portal.h:5144) |
 | `net_restore()` (replaces `wifi_enable()`) | [`net_manager.h`](../src/services/net_manager.h) |
 | radio teardown (single path) | [`wifi_portal.h`](../src/services/wifi_portal.h:5331) |
-| standby / off state / low-rail guard / cutoff | [`power_saving.h`](../src/services/power_saving.h:37) |
+| standby / off state / awake-floor guard / cutoff | [`power_saving.h`](../src/services/power_saving.h:37) |
 | blink cap (4) | [`ui_feedback.h`](../src/services/ui_feedback.h:78) |
 
 Known drift — **all of it resolved in build 32**; kept as the record of what the

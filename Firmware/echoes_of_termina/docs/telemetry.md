@@ -38,7 +38,7 @@ Implemented now:
 
 | Event | Fields | When |
 |---|---|---|
-| `BOOT` | `reason, build, boot, src, synced, heap, sd, prev, downtime` | Once per boot, after the first valid time (or undated after 60 s) |
+| `BOOT` | `reason, build, boot, src, synced, heap, sd, prev, downtime, why` | Once per boot, after the first valid time (or undated after 60 s) |
 | `TIME` | `ev=first\|sync, src, undated, jumped`, `boot_downtime` | First valid time of the run / first live NTP fix |
 | `ENABLED` | `ev=on, src=console` | Toggle turned on |
 | `DISABLED` | `ev=off, src=console` | Toggle turned off (written before the flag drops) |
@@ -47,20 +47,29 @@ Implemented now:
 | `DROP` | `n` | Queue overflowed while a flush was deferred |
 | `HEAP` | `free, min, max, psram` (KB) | Hourly, plus one early sample |
 | `ENV` | `temp_c, cpu` | Hourly with `HEAP` |
-| `AUDIO` | `ev=start\|stop\|eof\|pause\|resume\|error`, `file` | SD playback lifecycle; basename only |
-| `ALARM` | `ev=armed\|disarmed\|ring\|dismiss\|finished`, `hour`, `minute`, `file` | Alarm configuration and ring lifecycle |
+| `AUDIO` | `ev=start\|stop\|eof\|pause\|resume\|error`, `file`; `ev=state` adds `running, rate, ch, bits, vol, drop, t, rail` | SD playback lifecycle; basename only. `state` is one probe per track, taken ~10 s in: `vol` is the step the amplifier is actually being given (0 is silence), `drop` the sample frames I2S refused, `t` the decoder's own playhead. It is the only record that describes the output stage rather than the file |
+| `ALARM` | `ev=armed\|disarmed\|ring\|dismiss\|finished`, `hour`, `minute`, `file`, `repeat_s`, `audio_only`; `ring` adds `vol, step, mv` | Alarm configuration and ring lifecycle. `ring` carries `audio_only=1` when the cell is under 3700 mV (speakers only, strip and radio off). On `ring`, `vol` is the percent applied, `step` the 0..21 the amplifier gets (`0` is digital silence, and `_volume_step()` also maps 4% to 0), and `mv` the rail that low-cell decision was taken on. `finished` carries `repeat_s=600` when the ignored alarm will ring again, `0` when it will not (dismissed is `dismiss`) |
 | `RADIO` | `ev=start\|connected\|eof\|stop\|fail`, `host`, `err` | Web radio lifecycle; host only, no path. `stop` is the only end event a stream ever gets |
 | `PANIC` | `reason`, `boot`, `min_heap` | First boot after a PANIC/WDT reset |
 | `WDT` | `stall_ms`, `heap` | A loop pass took more than 5 s |
 | `CRASHLOOP` | `boots`, `window_s` | Three or more boots inside 60 s |
 | `MODE` | `from`, `to`, `why` | Mode switch (`why=gesture`) or Wi-Fi→BT fallback (`why=no_network`) |
-| `IDLE` | `after_s`, `heap` | Radios off after five idle minutes |
-| `SLEEP` | `after_s`, `heap` | Once per standby session, immediately before the first light sleep; flushed by force |
-| `WAKE` | `cause`, `slept_s`, `cycles`, `heap`, `sd` | After light sleep: `cause=gpio\|timer\|other`, `cycles` counts the 10 s sleep cycles aggregated (a button wake reports the whole session), `sd=1` when the folder probed cleanly |
-| `VOLT` | `mv`, `pct` | Every 120 s, plus one early sample so a fresh file has a baseline, plus one at every track boundary |
-| `WIFI` | `ev=up`, `rssi`, `ch`, `ip` | Once per association (portal start or a reconnect detected in `clock_poll`) |
+| `IDLE` | `after_s`, `heap` | Radios off after five idle minutes. Not written for a requested standby (console Sleep, 4 s gesture): nothing idled, and the record says so by being absent |
+| `SLEEP` | `after_s`, `heap`; `reason=idle\|console\|gesture\|power_off\|latch_off` | Once per standby session, immediately before the first light sleep; flushed by force. `after_s` is present only when the idle timeout started it — a requested standby carries `reason=console` or `reason=gesture` instead. The console Sleep / PROG 4 s off state writes `reason=power_off`; the true **Power off** latch drop writes `reason=latch_off` |
+| `WAKE` | `cause`, `slept_s`, `cycles`, `heap`, `sd` | After light sleep: `cause=alarm\|gpio\|timer\|other`. An alarm that starts on a timer wake reports `cause=alarm` immediately (otherwise the ring would hide under the aggregated `timer` heartbeat); `cycles` counts the 10 s sleep cycles aggregated, `sd=1` when the folder probed cleanly |
+| `VOLT` | `mv`, `pct`, `soc`, `st`, `win`; `at=eof` on a track-boundary sample; `ev=low\|wake_block,rail` on a guard trip | Every 120 s, plus one early sample so a fresh file has a baseline, plus one at every track boundary. The awake-floor guard records `ev=low,rail` when it suspends, and `ev=wake_block,rail` when a wake is refused below the floor |
+| `WIFI` | `ev=up`, `rssi`, `ch`, `ip`; `ev=down`, `rssi_last`, `up_s` | `up` once per association (portal start or a reconnect detected in `clock_poll`); `down` when the radio goes away (idle timeout, local playback, power off), with the last RSSI and the seconds since association |
 | `FW` | `ev=start\|applied\|failed\|refused\|rejected\|ota_start\|ota_end\|ota_error`, `from`, `bytes`, `step`, `err`, `why`, `code` | Staged image, SD apply, and OTA, each flushed before the reboot it precedes |
 | `STRESS` | `mode, supply, leds, tone, v_off, v_min, sag, r, last, result, end` | One line per power-bench run (`-DSTRESS_TEST=1` only); flushed after the result and before WiFi is restored |
+
+`soc` is the console gauge's instant value on the cell reading (V1: V_REG; V2/V3:
+the cell divider) (`docs/battery-run-2026-12-08-findings.md` §3.5). `pct` is
+unchanged: it stays the old linear `(mV - 3300) / 9` field that the battery
+documents and the bench parsers quote, so the two can be compared offline.
+`at=eof` marks the sample taken at a track boundary, the class the gauge is
+calibrated on. `st` is the gauge state at that sample (`dis|chg|full|unk`) and
+`win` is the 10 minute trend window range in mV (0 until three samples). Those
+two make the gauge's decision reconstructable from the log.
 
 `BOOT` fields:
 - `reason` — `POWERON`, `EXT`, `SW`, `PANIC`, `INT_WDT`, `TASK_WDT`, `WDT`,
@@ -74,6 +83,9 @@ Implemented now:
 - `prev` — previous run's last dated timestamp (`YYYY-MM-DDTHH:MM:SS`), or `-`.
 - `downtime` — seconds from `prev` to the moment the record was written, or `-1`
   when that cannot be known at write time (see below).
+- `why` — `-` normally; `latch_off` when the previous run ended with the console's
+  true Power off. The marker survives the off, so the button power-on boot is not
+  mistaken for a fault.
 
 `TIME` carries the rest of the boot story:
 - `jumped` — seconds the live NTP fix moved the clock.
@@ -85,8 +97,8 @@ Implemented now:
   whether the boot record was queued at boot or on a late enable.
 
 Reserved tokens (declared, not emitted): `PREV_BOOT` (folded into `BOOT`),
-`WIFI_DOWN`, `NTP` (the sync record is `TIME`, which carries `jumped` and
-`boot_downtime`).
+`NTP` (the sync record is `TIME`, which carries `jumped` and `boot_downtime`);
+the Wi-Fi down record is `WIFI ev=down`.
 
 ## Behaviour worth knowing
 
@@ -97,18 +109,31 @@ Reserved tokens (declared, not emitted): `PREV_BOOT` (folded into `BOOT`),
   local file is playing or a lightshow is running (the SD bus is shared), except
   for the boot record, which is written at once. A **web stream does not hold the
   card**, so a radio session flushes normally.
+- **`AUDIO ev=state` is stamped when the probe runs, written at the next free
+  window.** The decoder holds the card for the whole track, so the record is
+  queued about 10 s in and lands when the track ends or the ring is stopped.
+  Read it by its own `up=`/timestamp, which is the probe's, not the write's.
+- **The serial mirrors the card.** Each record is echoed to the serial as it is
+  written, exactly as it appears in the file (`HH:MM:SS,EVENT,...`), with no extra
+  prefix. The echo is skipped when the TX buffer cannot take the whole line, so a
+  burst never stalls the loop; the card is still the record.
 - **A track boundary is a free window.** The decoder has read the file to its end
   and the next `connecttoFS()` has not run, so `AUDIO eof` is the one moment a
   local playback session can reach the card. The logger takes a `VOLT` sample and
   flushes right there, before the track advances; the same happens on
   `AUDIO stop`, and on `pause`/`resume`, where `pauseResume()` has already
   stopped the reads. Without it a session longer than the queue (`48` records)
-  loses its history — the 4 h 25 m hole in `battery-24h-2026-12-02.md`.
+  loses its history — the 4 h 25 m hole in `battery-24h-2026-12-02.md`. A track
+  longer than the queue still never reaches that boundary, so a forced batch is
+  also written every **10 minutes** while local audio holds the card; that bounds
+  the ring at ~5 `VOLT` records instead of letting it overflow at 96 minutes.
 - **A restored clock is not a verified clock.** Before the first live NTP fix,
   timestamps carry the last known epoch and are stale by the powered-off
   interval. `BOOT` says `synced=0`; the serial log says
   `[CLOCK] restored, ntp (stale until a live fix)` — or `kept the running clock`
-  when a warm reset left a newer system time than the persisted epoch.
+  when a warm reset left a newer system time than the persisted epoch. The epoch
+  is written to NVS hourly while awake (plus on every NTP fix and manual set), so
+  a reset that takes the RTC is at most about an hour stale, not a whole session.
 - **Correcting a stale boot record.** `BOOT.downtime` is measured against
   whatever clock existed when the line was written, so on a cold boot it is
   usually `-1`. The next `TIME` line carries `boot_downtime`, the gap recomputed
@@ -144,8 +169,8 @@ awk -F, '$1 >= "20:00:00" && $1 < "21:00:00"' /Volumes/SD/Echoes/logs/2026-11-25
 | `POST /api/logs/erase` | Deletes every `.txt` in the folder, returns `{freed_kb}` |
 
 `/api/status` carries `logs.enabled` plus the live status fields (uptime, rail
-voltage, Wi-Fi RSSI, free heap); the numbers above are computed on demand so a
-status poll never walks the directory.
+voltage, `batt_pct`/`batt_state`, Wi-Fi RSSI, free heap); the numbers above are
+computed on demand so a status poll never walks the directory.
 
 ## Tooling
 

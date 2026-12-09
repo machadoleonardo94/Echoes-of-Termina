@@ -268,15 +268,14 @@ recreates).
 
 | Token | Fields | Trigger |
 |---|---|---|
-| `BOOT` | `reason`, `build`, `boot`, `src`, `downtime`, `heap`, `sd` | once per boot, after first valid time (3.5) |
+| `BOOT` | `reason`, `build`, `boot`, `src`, `downtime`, `heap`, `sd`, `why` | once per boot, after first valid time (3.5) |
 | `MODE` | `from`, `to`, `why` | `switch_mode()`, `load_mode()` fallback |
 | `FW` | `stage=staged\|applied\|failed\|rejected`, `build`, `err` | `/api/stage-firmware`, `updatefromSD()`, OTA start/end/error |
 | `IDLE` | `after_s`, `heap` | `_power_networks_off()` |
-| `SLEEP` | `after_s`, `heap` | just before `esp_light_sleep_start()` |
-| `WAKE` | `cause`, `slept_s`, `heap`,`sd` | after light sleep returns |
-| `VOLT` | `mv`, `pct`[, `cell_mv`] | every 120 s |
-| `WIFI` | `rssi`, `ch`, `ip` | on association (not repeated) |
-| `WIFI_DOWN` | `rssi_last`, `up_s` | on disconnect |
+| `SLEEP` | `after_s` or `reason`, `heap` | just before `esp_light_sleep_start()` |
+| `WAKE` | `cause`, `slept_s`, `cycles`, `heap`,`sd` | after light sleep returns |
+| `VOLT` | `mv`, `pct`, `soc`, `st`, `win`[, `at=eof`]; `ev=low\|wake_block`, `rail` on a guard trip | every 120 s, at track boundaries, and on a guard trip |
+| `WIFI` | `ev=up`, `rssi`, `ch`, `ip`; `ev=down`, `rssi_last`, `up_s` | on association (not repeated), and when the radio goes down |
 
 **Suggested additions (2.3), ranked by value per byte:**
 
@@ -292,8 +291,12 @@ recreates).
    heavy transition (WiFi on/off, player start/stop). Memory is this board's most
    common failure mode and the existing `[MEM]` lines are ephemeral.
 5. **`AUDIO`** — `ev=start\|stop\|eof\|error`, format/rate, basename. "The speaker
-   went silent" is the #1 support question.
-6. **`ALARM`** — `ev=armed\|ring\|dismiss`, hour/minute. Second most common.
+   went silent" is the #1 support question. `ev=state` (one probe per track) puts
+   the level the amplifier got, the dropped-frame count and the decoder playhead
+   on the card, so a ring that decoded to eof silently can be read without the
+   serial port.
+6. **`ALARM`** — `ev=armed\|ring\|dismiss`, hour/minute; `ring` also carries the
+   percent and 0..21 step it applied. Second most common.
 7. **`SD`** — mount ok/fail, card MB, free MB at boot, write failures, benchmark
    result (only when the bench env runs).
 8. **`NTP`** — `ev=sync\|timeout\|manual`, `offset_s` when known. A wrong-clock
@@ -349,7 +352,9 @@ per boot" without a second boot record and without trusting the stale clock.
   `AUDIO`, `ENV`, `SD`. The `BOOT` record is the exception: it is written at once,
   because its job is to survive the next reset. Dropped oldest-first only if the
   queue overflows while deferred (count the drops and emit `DROP,n=` on the next
-  flush).
+  flush). A local track longer than the queue never reaches the 5 s path, so one
+  small forced batch goes out every 10 minutes; that bounds the ring instead of
+  letting a 2 h track lose its head.
 - Never write while `ftp_client_active` (existing precedent in EquipaHA) or
   during a light-sleep transition.
 - Re-probe the card on first failure; after 3 consecutive failures disable

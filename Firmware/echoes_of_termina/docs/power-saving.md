@@ -15,17 +15,30 @@ called once per `loop()` from `main.cpp`. It is enabled by
 
 ## 1. What counts as idle
 
+The five-minute radio window and the later sleep state are separate:
+
 ```text
-no SD player playing or paused
-no authored lightshow
-no alarm ringing
-no user HTTP activity for 5 minutes
-no Bluetooth client
+radios off after 5 min without a user action, unless:
+  a web stream is playing (the radio is the source)
+  a Bluetooth client is connected
+light sleep only when nothing is playing:
+  no SD player playing or paused
+  no authored lightshow
+  no alarm ringing
 ```
 
-A **paused** player keeps the decoder and its I2S DMA buffers, so it is treated
-as active. A player that exists but has stopped is not: the first stage releases
-it with `audio_stop_all()`.
+A local SD track no longer keeps the radio up. The decoder, I2S and strip keep
+running; only the console goes, exactly as it already does on any idle board. A
+**paused** player still keeps the radio, because it is a deliberate pause and
+the user may be about to resume. A player that exists but has stopped is
+released by the first stage with `audio_stop_all()`.
+
+The alarm is the exception to the floor rules: it is never cut by the 3550 mV
+awake-floor guard. Under **3700 mV** (`POWER_ALARM_ONLY_MV`) it runs
+**audio-only** — decoder and amplifier on, LED strip and radio off — and accepts
+a brownout, because a wake-up that never rings is worse. A BROWNOUT boot with an
+alarm armed (or a persisted ring that survived the reset) keeps the radio off so
+the alarm can ring again on the speakers.
 
 Portal *activity* is recorded at the top of the handlers that represent a person:
 loading `/`, any POST, browsing/downloading files, the alarm picker, Refresh on
@@ -46,12 +59,42 @@ has a different teardown/restore path; sleeping there is a separate job.
 
 | Idle time | Action | Expected effect |
 |---|---|---|
-| 5 min | Radios off, CPU 80 MHz, strip cleared | Removes the largest idle consumer: WiFi |
+| 5 min | Radios off; CPU 80 MHz and strip cleared when nothing plays | Removes the largest idle consumer: WiFi |
 | 30 min | Light sleep, wake on TOUCH1 or 10 s timer | CPU and digital peripherals clock-gated |
 
+While a **local track plays**, the 5-minute step takes only the radio: the CPU
+stays at 240 MHz and the decoder and strip keep running. The light-sleep step
+waits until playback, the show or the alarm ends. A web stream keeps the radio,
+because the stream itself arrives over it.
+
 The same state is reachable on demand: the **4 s gesture** enters standby after a
-3 s cancelable grace (`gesture-map-v3.md` §7), and the console's **Power off**
-button does it immediately (§4.2 of the same note).
+3 s cancelable grace (`gesture-map-v3.md` §7), and the console's **Sleep** button
+does it immediately (§4.2 of the same note).
+
+**Sleep vs Power off.** The console's Sleep is the **standby** state above (the
+TOUCH1 4 s gesture): radios off, 10 s light sleep, touch wakes, and an armed alarm
+still rings from the timer wake. The console's **Power off** is different — it
+drives the 3V3 latch LOW (`_power_latch_drop()`). On battery and USB the 3V3 rail
+collapses and the board stays off; cutting Q1 starves U2, so the brownout-detector
+line at the cut is expected, and Q3 blocks the 5 V backfeed. Pressing the button
+re-powers Q1 in its active region, and that boot carries `why=latch_off`. The
+console waits **5 s** after the request before the drop, so the log, telemetry and
+HTTP reply finish first. PROG 4 s still enters the 1 h off state
+(hourly cell record, touch to wake); that state does not poll the alarm and is not
+exposed on the Power card.
+
+A latched-off board cannot wake itself, so an armed alarm is lost. `/api/power/off`
+therefore answers **409** while an alarm is armed, naming the alarm time, and only
+`force=1` drops the latch; the console shows that warning and asks again. Sleep
+keeps the alarm armed and lets its timer wake ring; `/api/power/sleep` answers 409
+while the alarm is actually ringing, because the alarm owns the device until it is
+dismissed.
+
+The latch path logs and flushes `[POWER] power off — intentional latch drop, not a
+fault` **before** the cue and the drop, and writes a `power`/`latch_off` NVS marker.
+The next boot — the button re-powering Q1 — logs
+`[TELEM] previous run ended by console Power off (latch) — intentional, not a fault`
+and its `BOOT` record carries `why=latch_off`.
 
 ### Stage 1 — radios off
 
@@ -78,12 +121,18 @@ so the wake press cannot also play or skip.
 A timer wake does not restore WiFi. It lets `clock_poll()` / `alarm_poll()` run;
 if nothing is due the next `power_saving()` pass re-enters sleep. If an alarm is
 due, the alarm path starts with the radio already off, and its finish path
-re-enables WiFi.
+re-enables WiFi. A ring that starts on a timer wake is reported by name — the
+serial line says `[POWER] wake cause=alarm` and the telemetry `WAKE` record
+carries `cause=alarm` instead of the `timer` heartbeat.
 
 ## 3. Time and alarms across sleep
 
-Light sleep preserves RAM, so the clock and alarm state survive. System time is
-normally compensated by the core; the prototype also:
+Light sleep preserves RAM, so the clock and alarm state survive. A reset that
+does take the RTC (a brownout) restores the epoch persisted in NVS; it is written
+hourly while awake, on every NTP fix and manual set, and at the power-off gesture,
+so the loss is bounded to roughly an hour instead of the whole session.
+
+System time is normally compensated by the core; the prototype also:
 
 - compares `time()` before/after against `esp_clk_rtc_time()` and corrects it if
   the difference is more than 3 s;
@@ -117,17 +166,49 @@ skipping a track.
 ## 5. Known limitations
 
 - **WiFi console unavailable in standby.** That is the intended trade-off:
-  5 minutes after the last request the radio goes away. A button brings it back.
+  5 minutes after the last request the radio goes away. This now includes a
+  playing local track — the console goes, the music continues. A button brings
+  the radio back (and, by the existing wake path, stops the track).
 - **Bluetooth mode is excluded.** No A2DP teardown/restore yet.
 - **NTP is unavailable while asleep.** On restore, `start_wifi_portal()` calls
   `clock_on_network_connected()`, so NTP fixes the clock again.
 - **Alarm precision is 10 s** because of the sleep timer.
+- **An alarm is never cut by the awake-floor guard.** Under 3700 mV it runs
+  audio-only: decoder and amplifier on, LED strip and radio off
+  (`POWER_ALARM_ONLY_MV`). It may still brown out. The BROWNOUT boot keeps the
+  radio off when an alarm is armed, and a persisted `ringing` flag re-rings
+  before any clock test, so a reset mid-ring or a stale RTC still wakes the
+  user. The handled minute is persisted only on a clean finish/dismiss, and a
+  pending 10-minute repeat is restored from NVS.
+- **A non-BROWNOUT boot is still not floor-gated.** `power_boot_guard()` only
+  acts on a BROWNOUT reset, so a cold `POWERON` at ~3.4 V starts the radio. The
+  running sample and the first sleep decision own that case; refusing the boot
+  would strand a cell that still idles for days. A BROWNOUT boot below 3700 with
+  an alarm armed is the exception: the radio is held off.
+- **A weak charger can look like a flat cell for ordinary playback.** V1 has no
+  VBUS/power-source sense, so a port that holds the loaded rail under 3550 mV
+  for two consecutive samples stops non-alarm playback and goes to standby. An
+  alarm is exempt and may brown out instead. The guard cannot tell a charger sag
+  from a cell sag.
 - **RTC drift** can move alarms during long standby; see §3.
 - **Power has not been measured.** The expected win is large (WiFi off, 80 MHz,
   then CPU off), but the board's regulator, charger, SD card and amplifier quiescent
   currents set the floor.
 - **SD card and RMT are not re-initialized after light sleep.** If the card or
   LED driver does not survive the sleep on this board, remount/re-init on wake.
+- **A ring after a light sleep was silent (2026-12-09) — the amplifier was innocent.**
+  The player's IIR history (`Audio.h:m_filterBuff`) had no initializer, and a player
+  allocated over a heap block whose stale bytes read as NaN turns the filter chain into
+  a NaN fixed point: `out = a0*x + a1*NaN + ... - b1*NaN` stays NaN, and `(int16_t)NaN`
+  is -1, so every sample the decoder produces is written as one LSB of DC. Silence at a
+  perfect 44.1 kHz, `drop=0`, healthy rail, healthy decoder peak. It tracked light sleep
+  only because the wake path — radio teardown, the standby cue's I2S driver install and
+  uninstall, the SD/telemetry churn — is what leaves those bytes behind, while a player
+  built before the sleep lands on a cleaner block. `peak=written/decoded` on the
+  `[AUDIO]` line is what pinned it: `1/14731` on the silent ring against `920/14731`
+  for the same file played while awake (920 is `(14731>>1) * volumetable[6] >> 6`, the
+  correct figure), and `1/0` on a buffer that was still silent, which put the fault on
+  the filter chain rather than on the decoder or the amplifier.
 - **OTA/FTP are not tracked as activity.** N4 has no OTA; FTP is disabled.
 
 ## 6. Measurements to take
@@ -138,6 +219,7 @@ skipping a track.
 | Stage 1: WiFi off, 80 MHz, LEDs off | battery/rail | largest step |
 | Stage 2: light sleep, timer 10 s | battery/rail | lowest |
 | Stage 2 with alarm enabled | battery/rail | same as stage 2 |
+| Alarm under 3700 mV, audio-only | battery/rail | speakers only: no strip, no radio |
 | Wake to portal | time | < 10 s |
 
 Battery runtime is the integral, not the idle current: measure with a coulomb
@@ -171,7 +253,16 @@ counter or a timed discharge at a known load.
 6. Set an alarm a few minutes ahead with the page closed. At the alarm:
    - the song must play;
    - the strip must be dark when it ends;
-   - Wi-Fi must return.
+   - Wi-Fi must return;
+   - the serial log must say `[POWER] wake cause=alarm` and the telemetry `WAKE`
+     line must carry `cause=alarm`;
+   - if nobody presses a button, the alarm must ring again 10 minutes later.
+7. On a cell at ~3.6 V, with an alarm armed and the radio off:
+   - the log says `[ALARM] low cell — speakers only (LEDs and radio off)`;
+   - the strip stays dark, no `WIFI ev=up`, and the alarm still plays;
+   - after a deliberate brownout, the boot says
+     `brownout boot at … — alarm recovery: radio held off` and the alarm rings
+     again without starting WiFi.
 
 ## 8. If it misbehaves
 

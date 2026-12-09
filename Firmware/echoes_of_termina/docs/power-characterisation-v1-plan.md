@@ -580,6 +580,12 @@ browned out with the radio on. The step table holds the strip at 1.3–1.7 A, wh
 where a ~3.8 V floor lands. **Budget is the device ceiling; the table is the rail
 ceiling**; they answer different questions and merging them was the old mistake.
 
+> **Superseded 2026-12-02.** The table is gone. The console sets the strip's budget
+> directly (300–2000 mA, `LED_BUDGET_*` in `led_config.h`), the ceiling is
+> `budget / (60 mA × LEDs)`, and the rail advisory uses a 3500 mV floor. The device
+> limit still bounds the top of that range. The rail-feedback trim in item 3 below
+> is still not implemented, so 2000 mA is the operator's risk, not a guarded setting.
+
 Taken from C3, because it solves the parts this firmware did badly:
 
 1. **A probe instead of a regression.** One known load (20 LEDs at a known
@@ -594,13 +600,13 @@ Taken from C3, because it solves the parts this firmware did badly:
    when V_REG drops under the floor it scales the *frame* by 5/255 every 100 ms and
    recovers slowly above a hysteresis band, never touching the stored brightness.
 
-Not adopted yet, and the reason the step table stays where it is: **item 3**. It is what
-would let the strip use the headroom between 1.7 A and the device limit safely, by
-trimming when the rail sags instead of assuming the worst rail all the time. Until it
-exists, raising the table would be trading a documented margin for brightness on a
-hope. Echoes needs the trim to hook the frame path (`run_led_animation`, the lightshow
-renderer and the cue path all call `show()`), so it is a real piece of work rather than
-a constant.
+Not adopted yet, and the reason 2000 mA is the top of the console's range rather
+than the PMOS's 4 A: **item 3**. It is what would let the strip use the headroom
+between 1.7 A and the device limit safely, by trimming when the rail sags instead
+of assuming the worst rail all the time. Until it exists, raising the budget would
+be trading a documented margin for brightness on a hope. Echoes needs the trim to
+hook the frame path (`run_led_animation`, the lightshow renderer and the cue path
+all call `show()`), so it is a real piece of work rather than a constant.
 
 ---
 

@@ -210,7 +210,7 @@ I2S but keeps the TCP connection and buffers, exactly like the SD player.
 | `audio_has_track()` | True while a stream is loaded, so an idle click does not start a random show |
 | Alarm / standalone show | Stops the radio (`net_restore()` → `_release_audio()` on the way back) |
 | Standby | A playing/paused stream keeps the board awake (`audio_is_playing`/`audio_is_paused`) |
-| Low-rail guard | A stream whose rail sags below 3100 mV is suspended like any other source, then the resting sample decides standby vs cutoff (`gesture-map-v3.md` §7.1) |
+| Awake-floor guard | A stream whose rail sags below 3550 mV is suspended like any other source, then the resting sample decides standby vs cutoff (`gesture-map-v3.md` §7.1) |
 | LED strip | Generated animations still run from the PCM tap; no `.echoes` show is attached |
 | Lightshow | Stopped when the stream opens; radio has no timeline |
 
