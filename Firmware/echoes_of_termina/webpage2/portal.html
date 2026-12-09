@@ -1,0 +1,1063 @@
+
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Echoes of Termina</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#0d0d0d;color:#ddd;padding:20px;max-width:640px;margin:auto}
+h1{color:#88ccee;margin-bottom:20px;font-size:1.4rem;letter-spacing:.04em}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+.top h1{margin:0}
+.sub{font-size:.75rem;color:#666;margin-top:5px;line-height:1.5}
+.navbtn{display:inline-block;border:1px solid #2f5a6d;border-radius:5px;padding:6px 11px;color:#99ddff;text-decoration:none;font-size:.78rem;white-space:nowrap}
+.navbtn:hover{background:#0f2630}
+.card{background:#161616;border:1px solid #252525;border-radius:8px;padding:16px;margin-bottom:14px}
+h2{color:#99ddff;font-size:0.8rem;margin-bottom:12px;text-transform:uppercase;letter-spacing:.08em}
+.row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #1e1e1e}
+.row:last-child{border-bottom:none}
+.fname{font-size:0.85rem;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row>span{min-width:0}
+.dirname{color:#aadcff}
+.fsize{color:#555;font-size:0.75rem;margin-left:6px;white-space:nowrap}
+.btn{border:1px solid;border-radius:4px;padding:3px 10px;cursor:pointer;font-size:0.78rem;background:transparent;transition:background .15s;margin-left:6px;color:#ccc;border-color:#444}
+.btn:hover{background:#ffffff14}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn:disabled:hover{background:transparent}
+.play{color:#4c4;border-color:#4c4}
+.play:hover{background:#4c4a18}
+.del{color:#cc3355;border-color:#cc3355}
+.del:hover{background:#cc335518}
+label{color:#aaa;font-size:0.85rem;display:block;margin-bottom:6px}
+input[type=range]{width:100%;accent-color:#88ccee;cursor:pointer}
+input[type=text],input[type=number],input[type=file],input[type=time],input[type=datetime-local],select{width:100%;max-width:100%;background:#0d0d0d;border:1px solid #333;border-radius:4px;color:#ddd;padding:6px;margin-bottom:8px;font-size:0.85rem}
+.stat{font-size:0.82rem;color:#888;line-height:2}
+.empty{color:#444;font-style:italic;font-size:0.85rem}
+b{color:#bbb}
+.ok{color:#4c4}
+.err{color:#c44}
+.ctl{display:flex;gap:6px;flex-wrap:wrap}
+.ctl .btn{margin-left:0}
+.crumb{font-size:0.85rem;color:#99ddff;word-break:break-all}
+.note{font-size:0.75rem;color:#555;margin-top:6px}
+.clockrow{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.clock{font-size:2.1rem;line-height:1.1;font-weight:600;letter-spacing:.06em;color:#e8f4ff;font-variant-numeric:tabular-nums}
+.clockmeta{font-size:0.75rem;color:#777;margin-top:6px;line-height:1.6;overflow-wrap:anywhere}
+.alarmgrid{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:8px 10px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid #1e1e1e}
+.alarmgrid>*{min-width:0}
+.alarmgrid label{display:block;margin:0;font-size:0.8rem;color:#aaa}
+.alarmgrid input[type=time],.alarmgrid select{margin:0;min-width:0;max-width:100%}
+.switch{display:flex;align-items:center;gap:7px;color:#aaa;font-size:.85rem;margin:0}
+.switch input{width:auto;margin:0;accent-color:#88ccee}
+.note{overflow-wrap:anywhere}
+.note.err{color:#c44}
+.note.ok{color:#4c4}
+.upbar{height:6px;background:#1e1e1e;border-radius:3px;overflow:hidden;margin:6px 0}
+.upfill{height:100%;width:0;background:#88ccee;transition:width .12s}
+.tag{font-size:.62rem;color:#cc9a33;border:1px solid #55401c;border-radius:3px;padding:1px 5px;vertical-align:middle;letter-spacing:.03em;text-transform:none;margin-left:4px}
+code{font-family:ui-monospace,monospace;font-size:.72rem;color:#aadcff;overflow-wrap:anywhere}
+details{border-top:1px solid #1e1e1e;margin-top:14px;padding-top:12px}
+summary{cursor:pointer;color:#99ddff;font-size:.85rem;letter-spacing:.02em}
+summary .tag{margin-left:2px}
+details[open] summary{margin-bottom:10px}
+</style></head>
+<body>
+<header class="top">
+  <div>
+    <h1>&#9670; Echoes of Termina</h1>
+    <div class="sub" id="linkstate">Connecting&hellip;</div>
+  </div>
+  <a class="navbtn" href="/control">Control panel &rarr;</a>
+</header>
+
+<div class="card">
+  <h2>Now Playing</h2>
+  <div id="np" class="stat"><span class="empty">Stopped</span></div>
+  <div class="ctl" style="margin-top:10px">
+    <button class="btn" id="prev" disabled>&lt;&lt; Prev</button>
+    <button class="btn play" id="pp" disabled>Play</button>
+    <button class="btn" id="stop" disabled>Stop</button>
+    <button class="btn" id="next" disabled>Next &gt;&gt;</button>
+  </div>
+  <details id="radio-details">
+    <summary>Internet radio <span class="tag">experimental</span></summary>
+    <label for="radio-url">Stream link</label>
+    <input type="text" id="radio-url" placeholder="https://example.com/stream.mp3 or .m3u" autocomplete="off" spellcheck="false">
+    <div class="note err" id="radio-degraded" hidden>The hotspot has no internet, so a stream cannot open. Join a network in the control panel first; SD playback still works.</div>
+    <div class="ctl">
+      <button class="btn play" id="radio-play">Play stream</button>
+    </div>
+    <div id="radio-state" class="note">Idle</div>
+    <div id="radio-favs" style="margin-top:10px"></div>
+    <div class="note" id="radio-hint">Three favorites are saved on the board. A stream keeps Wi-Fi on, so this page
+      stays reachable; an SD track can switch it off. Paste a direct audio link:
+      lofi.radio and studio.lofigirl.com are web pages, not streams.</div>
+  </details>
+</div>
+
+<div class="card">
+  <h2>Volume</h2>
+  <label>Volume: <span id="vol-val">100</span>%</label>
+  <input type="range" id="vol" min="0" max="100" value="100">
+  <div class="note">Audio level. LED brightness is separate, in the LED Strip card.</div>
+</div>
+
+<div class="card">
+  <h2>LED Strip</h2>
+  <label for="leds">Strip length (1&ndash;144 LEDs)</label>
+  <input type="number" id="leds" min="1" max="144" step="1" value="144" inputmode="numeric" style="width:96px">
+  <label style="margin-top:10px">Brightness: <span id="bright-val">100</span>%</label>
+  <input type="range" id="bright" min="0" max="100" value="100">
+  <div class="note" id="led-cap">&nbsp;</div>
+  <label style="margin-top:10px" for="budget">Max current (300&ndash;2000 mA at full white)</label>
+  <input type="number" id="budget" min="300" max="2000" step="50" value="1000" inputmode="numeric" style="width:110px">
+  <div class="note" id="budget-note">&nbsp;</div>
+  <div class="ctl" style="margin-top:8px">
+    <button class="btn" id="led-test">Test light</button>
+    <span class="note" style="margin:0;align-self:center">Steady white at this brightness for 1.5 s.</span>
+  </div>
+  <label style="margin-top:10px">Animation for songs without a lightshow</label>
+  <select id="anim">
+    <option value="0">None</option>
+    <option value="1">Level bar</option>
+    <option value="2">Frequency spectrum</option>
+  </select>
+  <div class="note">A song's own .echoes lightshow always wins.</div>
+  <details>
+    <summary>Brightness, current and layout</summary>
+    <div class="note">Brightness is the strip's level, separate from Volume. Max current
+      caps the white draw at 60&nbsp;mA per LED, so a long strip can stay below 100%
+      brightness; raise the cap for more light. Generated animations are remapped:
+      frequency from the centre out, level bar from bottom to top.</div>
+  </details>
+
+  <label style="margin-top:10px">Mask layout (28-LED mask only)</label>
+  <select id="layout">
+    <option value="1">Mask A (eyes on mid frequencies)</option>
+    <option value="2">Mask B (eyes on bass)</option>
+    <option value="0" selected>Strip (no mask)</option>
+  </select>
+  <div class="note">Generated animations only. A .echoes lightshow always uses its own addresses.</div>
+  <div class="ctl" style="margin-top:8px">
+    <button class="btn" id="led-layout-test" disabled>Test layout</button>
+    <span class="note" style="margin:0;align-self:center">Lights each band pair in turn.</span>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Alarm</h2>
+  <div class="clockrow">
+    <div>
+      <div id="clock" class="clock">--:--:--</div>
+      <div id="clockmeta" class="clockmeta">Time not set</div>
+    </div>
+    <div class="ctl">
+      <button class="btn" id="syncbtn">Sync now</button>
+      <button class="btn" id="manualbtn">Set time</button>
+    </div>
+  </div>
+
+  <div id="manualbox" hidden style="margin-top:10px">
+    <label for="manualtime">Manual date and time (board clock)</label>
+    <input type="datetime-local" id="manualtime" step="1">
+    <div class="ctl">
+      <button class="btn" id="manualsave">Set time</button>
+      <button class="btn" id="manualcancel">Cancel</button>
+    </div>
+  </div>
+
+  <div class="alarmgrid">
+    <label class="switch"><input type="checkbox" id="alarmenabled"><span>Alarm on</span></label>
+    <input type="time" id="alarmtime" value="07:00" aria-label="Alarm time">
+    <label for="alarmsource">Music</label>
+    <select id="alarmsource"><option value="">Loading&hellip;</option></select>
+    <span></span>
+    <div class="ctl"><button class="btn" id="alarmsave">Save alarm</button><button class="btn" id="alarmtest">Test</button></div>
+  </div>
+  <label style="margin-top:10px">Alarm volume: <span id="alarmvol-val">100</span>%</label>
+  <input type="range" id="alarmvol" min="0" max="100" value="100">
+  <div class="note">Separate from Volume: music can be silent while the alarm is loud. At 0% the
+    alarm is silent.</div>
+  <div class="note" id="alarmstatus">Alarm off</div>
+  <div class="note">One song, then it rings again every 10 minutes until you press a
+    button on the mask.</div>
+  <details>
+    <summary>Alarm and Wi-Fi</summary>
+    <div class="note">If RAM runs short, Wi-Fi turns off while it rings, and this page
+      comes back when you stop it. The alarm only rings in Wi-Fi mode.</div>
+  </details>
+</div>
+
+<div class="card">
+  <h2>SD Card</h2>
+  <div id="crumb" class="crumb">/Echoes</div>
+  <div class="ctl" style="margin:8px 0">
+    <button class="btn" id="nav-music">Music</button>
+    <button class="btn" id="nav-lightshows">Lightshows</button>
+  </div>
+  <div class="ctl" style="margin:10px 0">
+    <input type="file" id="upfile" multiple>
+    <button class="btn" id="upbtn">Upload</button>
+  </div>
+  <div class="ctl">
+    <input type="text" id="upfolder" placeholder="Folder name (optional)">
+  </div>
+  <div id="upbox" hidden style="margin-top:10px">
+    <div class="row"><span id="upname" class="fname"></span><span id="upcount" class="fsize"></span></div>
+    <div class="upbar"><div class="upfill" id="upfill"></div></div>
+    <div class="note" id="upstate">&nbsp;</div>
+  </div>
+  <div class="ctl">
+    <input type="text" id="newdir" placeholder="New folder name">
+    <button class="btn" id="mkdirbtn">New folder</button>
+  </div>
+  <div id="files" style="margin-top:10px"><span class="empty">Loading&hellip;</span></div>
+  <div class="note">Pick several files for a full song pack: audio, .chart, .echoes, .ini and art.
+    Add a folder name to keep them together; otherwise audio goes to /Echoes/Music and
+    .echoes files to /Echoes/Lightshows.</div>
+</div>
+
+<!-- PREVIEW ONLY: mock API for file:// viewing. Delete this line and mock.js when merging into wifi_portal.h. -->
+<script src="mock.js"></script>
+<script>
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+function base(p){return p.split('/').pop();}
+// Display-only cut. The file keeps its real name on the card - a lightshow's
+// .echoes, a saved alarm path, or your own copy of the card may reference it - and
+// only the page shows a shorter label. The marker goes before the extension so the
+// type stays visible, and the full name stays in the element's title.
+function shortName(n){
+  n=String(n);
+  if(n.length<=40)return n;
+  var dot=n.lastIndexOf('.');
+  var ext=(dot>0&&n.length-dot<=8)?n.slice(dot):'';
+  var stem=ext?n.slice(0,dot):n;
+  var keep=40-5-ext.length;
+  if(keep<1)return n.slice(0,40);
+  return stem.slice(0,keep)+'[...]'+ext;
+}
+function fmt(b){if(b<1024)return b+'B';if(b<1048576)return(b/1024).toFixed(1)+'KB';return(b/1048576).toFixed(1)+'MB';}
+function post(path,body){return fetch(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});}
+
+var curPath='/Echoes';
+// Set once a Play request has been accepted: the device drops Wi-Fi to free the
+// RAM the decoder needs, so polling would only produce failed requests.
+var stopPolling=false;
+// Set while a file is on the wire. The device serves one connection at a time and
+// the POST holds the loop for its whole length, so a status/clock/radio poll sent
+// now would only queue behind it and time out - which reads as a frozen board.
+var uploading=false;
+
+// ── Transport deck ────────────────────────────────────────────────────────
+// One Play/Pause button for whichever source is live. From idle it starts the
+// source the device remembers (last radio favourite or a standalone SD show),
+// which is the same thing an idle click does. No remembered source = no action.
+var deckState='idle';   // idle | paused | playing | starting
+var deckSource='';      // radio | sd | ''
+var deckLast='';        // radio | show | ''  (what /api/status reports)
+var deckCanPlay=false;
+var radioNoNet=false, radioStarting=false;
+
+function updateDeckFor(d){
+  var r=d.radio||{};
+  deckLast=d.last_source||'';
+  radioStarting=!!r.starting;
+  // A radio start needs the station uplink; a show needs the card. Everything
+  // else (missing source, hotspot-only network, no card) leaves Play disabled
+  // rather than failing after the click.
+  deckCanPlay=(deckLast==='radio') ? (d.net==='sta')
+            : (deckLast==='show') ? !!d.sd : false;
+  if(r.starting){ deckState='starting'; deckSource='radio'; }
+  else if(r.active && !r.paused){ deckState='playing'; deckSource='radio'; }
+  else if(r.active && r.paused){ deckState='paused'; deckSource='radio'; }
+  else if(d.track && d.playing){ deckState='playing'; deckSource='sd'; }
+  else if(d.track){ deckState='paused'; deckSource='sd'; }
+  else { deckState='idle'; deckSource=''; }
+  updateDeck();
+}
+
+function updateRadioButtons(){
+  var rp=document.getElementById('radio-play');
+  if(rp) rp.disabled=radioNoNet||radioStarting;
+}
+
+function updateDeck(){
+  var pp=document.getElementById('pp');
+  var prev=document.getElementById('prev');
+  var stop=document.getElementById('stop');
+  var next=document.getElementById('next');
+  if(stopPolling){
+    pp.disabled=prev.disabled=stop.disabled=next.disabled=true;
+    return;
+  }
+  var playing=(deckState==='playing');
+  var starting=(deckState==='starting');
+  pp.textContent=playing?'Pause':'Play';
+  if(playing) pp.classList.remove('play'); else pp.classList.add('play');
+  pp.disabled=starting || (deckState==='idle' && !deckCanPlay);
+  if(starting){
+    pp.title='Connecting...';
+  } else if(deckState==='idle' && !deckCanPlay){
+    pp.title=deckLast ? 'The last source is not available right now'
+                      : 'No source yet. Play a file or a radio station first';
+  } else {
+    pp.title=playing?'Pause the current source':'Play the last source';
+  }
+  // A live stream has no tracks to step through: the radio's own Next gesture is
+  // "next favourite", which the favourites list already exposes.
+  var sdLive=(deckSource==='sd' && playing);
+  prev.disabled=!sdLive;
+  next.disabled=!sdLive;
+  prev.title=next.title=sdLive?'':'Only while an SD track is playing';
+  stop.disabled=(deckState==='idle');
+  stop.title=stop.disabled?'Nothing is playing':'Stop the current source';
+}
+
+function deckToggle(){
+  if(stopPolling)return;
+  if(deckState==='playing' || deckState==='paused'){
+    post('/api/pause','').then(function(r){
+      if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+      refreshStatus();refreshRadio();
+    }).catch(function(e){ alert('Pause/resume failed: '+e.message); });
+    return;
+  }
+  if(deckState!=='idle' || !deckCanPlay) return;
+
+  // The SD branch can drop Wi-Fi for the decoder; the radio branch cannot.
+  // Assume the worst for SD and let the cheap 5 s probe bring polling back if
+  // the show kept the radio up.
+  var showSource=(deckLast==='show');
+  document.getElementById('np').innerHTML='<b>Starting the last source&hellip;</b>';
+  if(showSource){
+    stopPolling=true;
+    updateDeck();
+    document.getElementById('linkstate').textContent=
+      'Playing. Wi-Fi may be off; this page reconnects when the show ends';
+  }
+  post('/api/play-last','').then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    if(!showSource){
+      setTimeout(refreshRadio,1200);
+      setTimeout(refreshRadio,3500);
+      refreshStatus();
+    }
+  }).catch(function(e){
+    stopPolling=false;
+    document.getElementById('np').innerHTML='<span class="empty">Stopped</span>';
+    alert('Could not start the last source: '+e.message);
+    refreshStatus();
+  });
+}
+
+// ── Clock and alarm ────────────────────────────────────────────────────────
+var clockEpoch=0, clockAt=0, clockTz='America/Sao_Paulo';
+var clockSource='none', clockSynced=false;
+var alarmData=null, alarmLoaded=false, alarmSourcesLoaded=false;
+
+function pad2(n){return (n<10?'0':'')+n;}
+
+function formatClock(epoch){
+  var d=new Date(epoch*1000);
+  try{
+    return new Intl.DateTimeFormat('en-GB',{timeZone:clockTz,hour:'2-digit',
+      minute:'2-digit',second:'2-digit',hour12:false}).format(d);
+  }catch(e){ return d.toLocaleTimeString(); }
+}
+
+function tickClock(){
+  if(!clockEpoch) return;
+  var epoch=clockEpoch + (Date.now()-clockAt)/1000;
+  document.getElementById('clock').textContent=formatClock(epoch);
+  if(alarmData && alarmData.alarm){
+    var el=document.getElementById('alarmstatus');
+    if(!alarmData.alarm.enabled){
+      el.textContent='Alarm off';
+    } else if(alarmData.next_alarm){
+      var secs=Math.max(0,Math.round(alarmData.next_alarm-epoch));
+      var h=Math.floor(secs/3600), m=Math.floor((secs%3600)/60);
+      el.textContent='Next alarm '+(secs<=0?'now':(h>0?'in '+h+'h '+m+'m':'in '+m+'m'));
+    } else {
+      el.textContent='Alarm on. Set the clock first';
+    }
+  }
+}
+
+function loadAlarmConfig(d){
+  document.getElementById('alarmenabled').checked=!!d.alarm.enabled;
+  document.getElementById('alarmtime').value=pad2(d.alarm.hour)+':'+pad2(d.alarm.minute);
+  var sel=document.getElementById('alarmsource');
+  var src=d.alarm.source||'';
+  sel.setAttribute('data-current',src);
+  for(var i=0;i<sel.options.length;i++){
+    if(sel.options[i].value===src){ sel.selectedIndex=i; break; }
+  }
+  if(!alarmSourcesLoaded) loadAlarmSources();
+}
+
+function renderClock(d){
+  clockEpoch=Number(d.epoch)||0;
+  clockAt=Date.now();
+  clockTz=d.tz_name||clockTz;
+  clockSource=d.source||'none';
+  clockSynced=!!d.synced;
+
+  var meta;
+  if(d.valid){
+    meta=d.local+' \u00b7 '+(d.source==='ntp' ? (d.synced?'internet time synced':'internet time stale')
+      : d.source==='manual' ? 'manual time' : 'time set');
+    if(d.last_sync) meta+=' \u00b7 last sync '+new Date(d.last_sync*1000).toLocaleString();
+  } else {
+    meta='Time not set. Use Sync now or Set time';
+  }
+  document.getElementById('clockmeta').textContent=meta;
+
+  alarmData=d;
+  if(!alarmLoaded){ loadAlarmConfig(d); alarmLoaded=true; }
+  var av=document.getElementById('alarmvol');
+  if(av){
+    var adv=(d.alarm&&d.alarm.volume!==undefined)?d.alarm.volume:100;
+    if(document.activeElement!==av) av.value=adv;
+    document.getElementById('alarmvol-val').textContent=av.value;
+  }
+  tickClock();
+}
+
+function refreshClock(){
+  if(stopPolling||uploading) return;
+  fetch('/api/clock').then(function(r){return r.json();}).then(renderClock).catch(function(){
+    document.getElementById('clockmeta').textContent='Clock unavailable';
+  });
+}
+
+function loadAlarmSources(){
+  fetch('/api/alarm/sources').then(function(r){return r.json();}).then(function(d){
+    var sel=document.getElementById('alarmsource');
+    var cur=sel.getAttribute('data-current')||sel.value||'';
+    sel.innerHTML='';
+    var found=false;
+    (d.sources||[]).forEach(function(s){
+      var o=document.createElement('option');
+      o.value=s.path; o.textContent=shortName(s.name)+' \u00b7 '+s.dir; o.title=s.path;
+      sel.appendChild(o);
+      if(s.path===cur) found=true;
+    });
+    if(!d.sources||!d.sources.length){
+      sel.innerHTML='<option value="">No music found. Upload a song first</option>';
+    } else if(cur && !found){
+      var o=document.createElement('option');
+      o.value=cur; o.textContent='(missing) '+cur;
+      sel.appendChild(o);
+    }
+    if(cur) sel.value=cur;
+    alarmSourcesLoaded=true;
+  }).catch(function(){
+    document.getElementById('alarmsource').innerHTML='<option value="">Could not list music</option>';
+  });
+}
+
+function saveAlarm(){
+  var parts=(document.getElementById('alarmtime').value||'07:00').split(':');
+  var enabled=document.getElementById('alarmenabled').checked?1:0;
+  var source=document.getElementById('alarmsource').value||'';
+  if(enabled && !source){ alert('Choose a music file first.'); return; }
+  var body='enabled='+enabled+'&hour='+parseInt(parts[0],10)+
+           '&minute='+parseInt(parts[1],10)+'&source='+encodeURIComponent(source);
+  post('/api/alarm',body).then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    return r.json();
+  }).then(function(d){
+    alarmLoaded=false;
+    renderClock(d);
+    loadAlarmSources();
+    document.getElementById('alarmstatus').textContent='Alarm saved';
+    setTimeout(refreshClock,600);
+  }).catch(function(e){ alert('Could not save alarm: '+e.message); });
+}
+
+function testAlarm(){
+  var source=document.getElementById('alarmsource').value||'';
+  if(!source){ alert('Choose a music file first.'); return; }
+  if(!confirm('Play this alarm now?')) return;
+  post('/api/alarm/test','source='+encodeURIComponent(source)).then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    stopPolling=true;
+    updateDeck();
+    document.getElementById('alarmstatus').textContent='Alarm test starting. Press a button on the mask to stop';
+    document.getElementById('linkstate').textContent='Alarm ringing. Press a button on the mask to stop';
+  }).catch(function(e){ alert('Could not test alarm: '+e.message); });
+}
+
+function syncNow(){
+  document.getElementById('clockmeta').textContent='Asking the time server...';
+  post('/api/clock/sync','').then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    document.getElementById('clockmeta').textContent='Asked the time server; waiting for an answer...';
+    setTimeout(refreshClock,1200);
+    setTimeout(refreshClock,3500);
+    setTimeout(refreshClock,7000);
+  }).catch(function(e){ alert('Sync failed: '+e.message); refreshClock(); });
+}
+
+function showManual(){
+  var s;
+  if(alarmData && alarmData.local){
+    s=alarmData.local.replace(' ','T');
+  } else {
+    var d=new Date(clockEpoch ? clockEpoch*1000 : Date.now());
+    try{
+      s=new Intl.DateTimeFormat('sv-SE',{timeZone:clockTz,year:'numeric',month:'2-digit',
+        day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})
+        .format(d).replace(' ','T');
+    }catch(e){ s=d.toISOString().slice(0,19); }
+  }
+  document.getElementById('manualtime').value=s;
+  document.getElementById('manualbox').hidden=false;
+}
+
+function saveManual(){
+  var v=document.getElementById('manualtime').value;
+  if(!v){ alert('Enter a date and time'); return; }
+  var date=v.slice(0,10).split('-');
+  var time=v.slice(11,19).split(':');
+  var body='year='+parseInt(date[0],10)+'&month='+parseInt(date[1],10)+
+           '&day='+parseInt(date[2],10)+'&hour='+parseInt(time[0],10)+
+           '&minute='+parseInt(time[1],10)+'&second='+parseInt(time[2]||'0',10);
+  post('/api/clock/set',body).then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    return r.json();
+  }).then(function(d){
+    document.getElementById('manualbox').hidden=true;
+    renderClock(d);
+  }).catch(function(e){ alert('Could not set time: '+e.message); });
+}
+
+document.getElementById('syncbtn').addEventListener('click',syncNow);
+document.getElementById('manualbtn').addEventListener('click',showManual);
+document.getElementById('manualcancel').addEventListener('click',function(){
+  document.getElementById('manualbox').hidden=true;
+});
+document.getElementById('manualsave').addEventListener('click',saveManual);
+document.getElementById('alarmsave').addEventListener('click',saveAlarm);
+document.getElementById('alarmtest').addEventListener('click',testAlarm);
+
+// ── Now Playing / status ───────────────────────────────────────────────────
+// The main page only asks /api/status for the fields its five cards show. The
+// maintenance numbers live on /control, on their own polling page.
+function refreshStatus(){
+  if(stopPolling||uploading)return;
+  fetch('/api/status').then(r=>r.json()).then(function(d){
+    document.getElementById('linkstate').innerHTML='Online &middot; <b>'+esc(d.ip)+
+      '</b> &middot; SD '+(d.sd?'ready':'not found');
+    var np=document.getElementById('np');
+    var r=d.radio;
+    if(r && r.active){
+      np.innerHTML='<b>'+esc(r.station||base(r.url)||'Web radio')+'</b> '+
+        (r.paused?'<span class="empty">paused</span>':'<span class="ok">streaming</span>')+
+        ' <span class="empty">(web radio)</span>';
+    } else if(d.track){
+      np.innerHTML='<b title="'+esc(base(d.track))+'">'+esc(shortName(base(d.track)))+'</b> '+(d.playing?'<span class="ok">playing</span>':'<span class="empty">paused/stopped</span>');
+    } else {
+      np.innerHTML='<span class="empty">Stopped</span>';
+    }
+    updateDeckFor(d);
+
+    document.getElementById('vol').value=d.volume;
+    document.getElementById('vol-val').textContent=d.volume;
+
+    // Degraded mode (docs/gesture-map-v3.md §6.7): on the hotspot there is no uplink,
+    // so a stream cannot open. Say why and disable Play rather than failing at it.
+    // SD playback is unaffected, and the clock card says "manual" on its own.
+    var noNet=(d.net==='ap');
+    var rd=document.getElementById('radio-degraded');
+    if(rd) rd.hidden=!noNet;
+    radioNoNet=noNet;
+    updateRadioButtons();
+    if(d.leds!==undefined){
+      // Don't fight the user mid-edit: only echo the device's value when the
+      // number box isn't the thing being changed right now.
+      var ls=document.getElementById('leds');
+      if(document.activeElement!==ls) ls.value=d.leds;
+
+      var bright=(d.bright===undefined?100:Number(d.bright));
+      var bs=document.getElementById('bright');
+      if(document.activeElement!==bs) bs.value=bright;
+      document.getElementById('bright-val').textContent=bright;
+
+      var eff=(d.eff===undefined?d.cap:Number(d.eff));
+      var capPct=Math.round(((d.cap+1)/256)*100);
+      var effPct=Math.round(((eff+1)/256)*100);
+      var capNote;
+      if(bright>=100){
+        capNote='At <b>100%</b> brightness, '+d.leds+' LEDs run at <b>'+d.cap+'/255</b> (~'+
+          capPct+'%), worst case <b>'+d.ma+' mA</b>.';
+      } else {
+        capNote='<b>'+bright+'%</b> brightness on '+d.leds+' LEDs runs at <b>'+eff+'/255</b> (~'+
+          effPct+'%), worst case <b>'+d.ma+' mA</b>.';
+      }
+      document.getElementById('led-cap').innerHTML=capNote;
+
+      // Current budget: the strip's worst-case white current, and what the last
+      // rail measurement implies.
+      var bd=(d.budget===undefined?1000:Number(d.budget));
+      var bi=document.getElementById('budget');
+      if(bi && document.activeElement!==bi) bi.value=bd;
+      var bnote='Max current <b>'+bd+' mA</b> for the LEDs (60 mA/LED at white).';
+      if(d.suggest && d.suggest!==bd)
+        bnote+=' The last rail measurement suggests <b>'+d.suggest+' mA</b>.';
+      document.getElementById('budget-note').innerHTML=bnote;
+    }
+    if(d.anim!==undefined) document.getElementById('anim').value=d.anim;
+
+    // Mask layout is a preference; it is only visible in the FFT and only meaningful
+    // on the 28-LED mask. The select stays usable (a 28-LED strip is a funny edge
+    // case), but the pair walk is pointless unless a mask table is selected.
+    var layout=(d.layout===undefined?0:Number(d.layout));
+    var lsel=document.getElementById('layout');
+    if(lsel && d.layout!==undefined) lsel.value=layout;
+    var lt=document.getElementById('led-layout-test');
+    if(lt) lt.disabled=!(d.leds===28 && layout!==0);
+  }).catch(function(){
+    if(!stopPolling){
+      document.getElementById('linkstate').textContent=
+        'Offline. The board may be playing; retrying every 3 s';
+    }
+  });
+}
+
+// ── SD card ────────────────────────────────────────────────────────────────
+function loadFiles(){
+  fetch('/api/files?path='+encodeURIComponent(curPath)).then(r=>r.json()).then(function(d){
+    var el=document.getElementById('files');
+    document.getElementById('crumb').textContent=d.path||'/Echoes';
+    var html='';
+    if(d.parent && d.parent!==d.path){
+      html+='<div class="row"><span class="fname dirname" data-path="'+esc(d.parent)+'">&uarr; ..</span><span></span></div>';
+    }
+    if(!d.entries||!d.entries.length){
+      el.innerHTML=html+'<span class="empty">Empty folder</span>';
+      return;
+    }
+    var es=d.entries.slice().sort(function(a,b){
+      if(a.isDir!==b.isDir)return a.isDir?-1:1;
+      return a.name.toLowerCase()<b.name.toLowerCase()?-1:1;
+    });
+    es.forEach(function(f){
+      if(f.isDir){
+        html+='<div class="row"><span class="fname dirname" data-path="'+esc(f.path)+'" title="'+esc(f.name)+'">&#128193; '+esc(shortName(f.name))+'</span>'+
+          '<span><button class="btn" data-act="rn" data-path="'+esc(f.path)+'">Rename</button>'+
+          '<button class="btn del" data-act="rmdir" data-path="'+esc(f.path)+'">Del</button></span></div>';
+      } else {
+        html+='<div class="row"><span><span class="fname" title="'+esc(f.name)+'">'+esc(shortName(f.name))+'</span><span class="fsize">'+fmt(f.size)+'</span></span>'+
+          '<span>'+(f.playable?'<button class="btn play" data-act="play" data-path="'+esc(f.path)+'">Play</button>':'')+
+          '<button class="btn" data-act="down" data-path="'+esc(f.path)+'">Save</button>'+
+          '<button class="btn" data-act="rn" data-path="'+esc(f.path)+'">Rename</button>'+
+          '<button class="btn del" data-act="del" data-path="'+esc(f.path)+'">Del</button></span></div>';
+      }
+    });
+    el.innerHTML=html;
+  }).catch(function(){document.getElementById('files').innerHTML='<span class="empty">Could not load files</span>';});
+}
+
+document.getElementById('files').addEventListener('click',function(e){
+  var t=e.target;
+  if(!t.getAttribute)return;
+  var path=t.getAttribute('data-path');
+  if(!path)return;
+  if(t.classList.contains('dirname')){curPath=path;loadFiles();}
+  else if(t.getAttribute('data-act')==='play'){playFile(path);}
+  else if(t.getAttribute('data-act')==='del'){del(path,false);}
+  else if(t.getAttribute('data-act')==='rmdir'){del(path,true);}
+  else if(t.getAttribute('data-act')==='rn'){ren(path);}
+  else if(t.getAttribute('data-act')==='down'){window.location.href='/api/download?path='+encodeURIComponent(path);}
+});
+
+function ok(r){if(!r.ok)r.text().then(function(t){alert('Error: '+t);});else refreshStatus();}
+
+// Play is a two-step affair: the device answers, then may switch its radio off so
+// the decoder can allocate the I2S DMA buffers. Report that instead of leaving the
+// page looking like the click did nothing. "May" is deliberate: the gate is the
+// free heap, so a board with room keeps Wi-Fi and this page stays live (see
+// SD_KEEP_WIFI_* in _play_standalone).
+function playFile(path){
+  var msg='<b>'+esc(base(path))+'</b> <span class="ok">starting&hellip;</span><br>'+
+    '<span class="empty">If RAM runs short, Wi-Fi switches off. The track keeps '+
+    'playing.</span>';
+  stopPolling=true;
+  updateDeck();
+  document.getElementById('linkstate').textContent=
+    'Playing. The page reconnects if Wi-Fi had to go';
+  post('/api/play','path='+encodeURIComponent(path)).then(function(r){
+    if(!r.ok){r.text().then(function(t){stopPolling=false;updateDeck();alert('Error: '+t);});return;}
+    document.getElementById('np').innerHTML=msg;
+  }).catch(function(){document.getElementById('np').innerHTML=msg;});
+}
+
+function del(path,isDir){
+  if(!confirm('Delete '+(isDir?'folder ':'')+base(path)+'?'))return;
+  post('/api/'+(isDir?'rmdir':'delete'),'path='+encodeURIComponent(path)).then(function(r){
+    if(r.ok){loadFiles();refreshStatus();}
+    else r.text().then(function(t){alert('Error: '+t);});
+  });
+}
+
+function ren(path){
+  var n=prompt('Rename '+base(path)+' to:',base(path));
+  if(!n||n===base(path))return;
+  var to=path.slice(0,path.lastIndexOf('/')+1)+n;
+  post('/api/rename','from='+encodeURIComponent(path)+'&to='+encodeURIComponent(to)).then(function(r){
+    if(r.ok)loadFiles();
+    else r.text().then(function(t){alert('Error: '+t);});
+  });
+}
+
+document.getElementById('prev').addEventListener('click',function(){post('/api/prev','').then(ok);});
+document.getElementById('pp').addEventListener('click',deckToggle);
+document.getElementById('stop').addEventListener('click',function(){
+  post('/api/stop','').then(function(r){
+    if(r.ok){refreshStatus();refreshRadio();}
+    else r.text().then(function(t){alert('Error: '+t);});
+  });
+});
+document.getElementById('next').addEventListener('click',function(){post('/api/next','').then(ok);});
+
+document.getElementById('nav-music').addEventListener('click',function(){curPath='/Echoes/Music';loadFiles();});
+document.getElementById('nav-lightshows').addEventListener('click',function(){curPath='/Echoes/Lightshows';loadFiles();});
+
+// ── Upload ─────────────────────────────────────────────────────────────────
+// One file per POST, in order. The device parses the whole multipart body inside
+// a single loop pass, so a second upload would just queue behind the first.
+// size= and name= are the page's only contribution the device cannot derive:
+// upload.totalSize stays 0 until the last chunk on its side, so the percentage,
+// the free-space check and the end-of-transfer length check all need the size
+// up front.
+function upState(msg,cls){
+  var el=document.getElementById('upstate');
+  el.className=cls||'note';
+  el.textContent=msg;
+}
+
+var upXhr=null, upStall=null, upStalled=false;
+
+// Leave the transfer state: the queue is over, or it stopped on a failure.
+function upSettle(msg,cls){
+  uploading=false;
+  clearTimeout(upStall);
+  upXhr=null;
+  document.getElementById('upbtn').disabled=false;
+  upState(msg,cls);
+}
+
+// A total-duration timeout is the wrong instrument here: a 120 MB song takes
+// ~7 minutes at 300 KB/s and that is normal. What is not normal is a transfer
+// that stops moving, so the clock restarts on every progress event and two
+// minutes of silence aborts it - which is also what turns a wedged board into
+// a visible failure instead of a bar that never moves.
+function upWatch(){
+  upStalled=false;
+  clearTimeout(upStall);
+  upStall=setTimeout(function(){
+    upStalled=true;
+    if(upXhr) upXhr.abort();
+  },120000);
+}
+
+var upT0=0;
+function upBegin(f,i,n){
+  uploading=true;
+  upT0=Date.now();
+  document.getElementById('upbtn').disabled=true;
+  document.getElementById('upbox').hidden=false;
+  document.getElementById('upname').textContent=shortName(f.name);
+  document.getElementById('upname').title=f.name;
+  document.getElementById('upcount').textContent=(i+1)+' of '+n;
+  document.getElementById('upfill').style.width='0%';
+  upState('Sending '+fmt(f.size)+'...','note');
+}
+
+function upProgress(e){
+  if(!e.lengthComputable||!e.total)return;
+  var pct=Math.min(100,Math.round(e.loaded*100/e.total));
+  document.getElementById('upfill').style.width=pct+'%';
+  var s=(Date.now()-upT0)/1000;
+  var rate=(s>0.3)?(e.loaded/s):0;
+  upState('Sending '+fmt(e.loaded)+' of '+fmt(e.total)+' at '+fmt(rate)+'/s','note');
+}
+
+function uploadFiles(files,dir,i){
+  if(i>=files.length){
+    document.getElementById('upfile').value='';
+    document.getElementById('upfolder').value='';
+    document.getElementById('upfill').style.width='100%';
+    upSettle('Done. '+files.length+' file'+(files.length===1?'':'s')+' written to the card.','note ok');
+    loadFiles();
+    loadAlarmSources();   // a newly uploaded song is immediately selectable
+    return;
+  }
+  var f=files[i];
+  var fd=new FormData();
+  fd.append('file',f);
+  var xhr=new XMLHttpRequest();
+  upBegin(f,i,files.length);
+  xhr.open('POST','/api/upload?dir='+encodeURIComponent(dir)+
+    '&size='+encodeURIComponent(f.size)+'&name='+encodeURIComponent(f.name));
+  xhr.upload.onprogress=function(e){upWatch();upProgress(e);};
+  // Body sent, response pending: this is the phase where a slow rename - or a
+  // brownout - used to look like a page that simply froze at 100%. Say so.
+  xhr.upload.onload=function(){upWatch();upState('Sent. Writing to the card...','note');};
+  xhr.onload=function(){
+    if(xhr.status>=200&&xhr.status<300){uploadFiles(files,dir,i+1);return;}
+    upSettle('Failed on '+shortName(f.name)+': '+(xhr.responseText||('HTTP '+xhr.status))+
+      ' ('+(files.length-i-1)+' left; press Upload to retry)','note err');
+  };
+  xhr.onerror=function(){
+    upSettle('Lost the board during '+shortName(f.name)+' (brownout or Wi-Fi drop). '+
+      (files.length-i-1)+' left.','note err');
+  };
+  xhr.onabort=function(){
+    if(upStalled)
+      upSettle('Stalled on '+shortName(f.name)+': no data for 2 minutes, so the upload '+
+        'was dropped. '+(files.length-i-1)+' left.','note err');
+    else
+      upSettle('Cancelled on '+shortName(f.name)+'.','note err');
+  };
+  upXhr=xhr;
+  upWatch();
+  xhr.send(fd);
+}
+
+document.getElementById('upbtn').addEventListener('click',function(){
+  var files=document.getElementById('upfile').files;
+  if(!files.length){alert('Choose files first');return;}
+  var folder=document.getElementById('upfolder').value.trim();
+  if(folder){
+    var target=curPath+'/'+folder;
+    post('/api/mkdir','path='+encodeURIComponent(target)).then(function(r){
+      if(!r.ok){alert('Could not create folder "'+folder+'"');return;}
+      uploadFiles(files,target,0);
+    });
+  } else {
+    uploadFiles(files,curPath,0);
+  }
+});
+
+document.getElementById('mkdirbtn').addEventListener('click',function(){
+  var n=document.getElementById('newdir').value.trim();
+  if(!n){alert('Enter a folder name');return;}
+  post('/api/mkdir','path='+encodeURIComponent(curPath+'/'+n)).then(function(r){
+    if(r.ok){document.getElementById('newdir').value='';loadFiles();}
+    else r.text().then(function(t){alert('Error: '+t);});
+  });
+});
+
+var volTimer;
+document.getElementById('vol').addEventListener('input',function(){
+  document.getElementById('vol-val').textContent=this.value;
+  clearTimeout(volTimer);var v=this.value;
+  volTimer=setTimeout(function(){post('/api/volume','v='+v).then(ok);},250);
+});
+
+var alarmVolTimer;
+document.getElementById('alarmvol').addEventListener('input',function(){
+  document.getElementById('alarmvol-val').textContent=this.value;
+  clearTimeout(alarmVolTimer);var v=this.value;
+  alarmVolTimer=setTimeout(function(){post('/api/alarm/volume','v='+v).then(ok);},250);
+});
+
+var ledTimer;
+// A number box commits on Enter or blur, so one edit is one resize of the pixel
+// buffer. Keep the four-digit limit here as well as in the markup: an out-of-range
+// value is clamped rather than rejected, so the device and the box cannot diverge.
+// 144 is the product strip; /api/leds still accepts up to 200 for bench units.
+document.getElementById('leds').addEventListener('change',function(){
+  var v=parseInt(this.value,10);
+  if(isNaN(v)) v=144;
+  v=Math.max(1,Math.min(144,v));
+  this.value=v;
+  clearTimeout(ledTimer);
+  ledTimer=setTimeout(function(){post('/api/leds','count='+v).then(function(r){
+    if(r.ok)refreshStatus(); else r.text().then(function(t){alert('Error: '+t);});
+  });},250);
+});
+
+// Current budget: a device figure in mA. Same debounce as the count because it can
+// change the ceiling, and the ceiling is what the very next frame renders at.
+var budgetTimer;
+document.getElementById('budget').addEventListener('change',function(){
+  var v=parseInt(this.value,10);
+  if(isNaN(v)) v=1000;
+  v=Math.max(300,Math.min(2000,v));
+  this.value=v;
+  clearTimeout(budgetTimer);
+  budgetTimer=setTimeout(function(){post('/api/leds','budget='+v).then(function(r){
+    if(r.ok)refreshStatus(); else r.text().then(function(t){alert('Error: '+t);});
+  });},250);
+});
+
+var brightTimer;
+document.getElementById('bright').addEventListener('input',function(){
+  document.getElementById('bright-val').textContent=this.value;
+  clearTimeout(brightTimer);var v=this.value;
+  // Shorter than the count debounce: this only writes the level, it does not
+  // reallocate the pixel buffer.
+  brightTimer=setTimeout(function(){post('/api/leds','bright='+v).then(function(r){
+    if(r.ok)refreshStatus(); else r.text().then(function(t){alert('Error: '+t);});
+  });},200);
+});
+
+document.getElementById('led-test').addEventListener('click',function(){
+  post('/api/leds/test','').then(function(r){
+    if(!r.ok) r.text().then(function(t){alert('Error: '+t);});
+  });
+});
+
+document.getElementById('anim').addEventListener('change',function(){
+  post('/api/leds','anim='+this.value).then(function(r){
+    if(!r.ok) r.text().then(function(t){alert('Error: '+t);});
+  });
+});
+
+document.getElementById('layout').addEventListener('change',function(){
+  post('/api/leds','layout='+this.value).then(function(r){
+    if(r.ok) refreshStatus(); else r.text().then(function(t){alert('Error: '+t);});
+  });
+});
+
+document.getElementById('led-layout-test').addEventListener('click',function(){
+  post('/api/leds/layout-test','').then(function(r){
+    if(!r.ok) r.text().then(function(t){alert('Error: '+t);});
+  });
+});
+
+// ── Web radio (inside Now Playing) ─────────────────────────────────────────
+var radioFavs=[];
+// Open the collapsed radio section only when it enters a live/error state, not
+// on every poll: once the user collapses it, it must stay collapsed.
+var radioLive=false;
+
+function renderRadioFavs(){
+  var el=document.getElementById('radio-favs');
+  var html='';
+  for(var i=0;i<3;i++){
+    var u=radioFavs[i]||'';
+    var label=u?esc(u.length>52?u.slice(0,50)+'...':u):'<span class="empty">empty</span>';
+    html+='<div class="row"><span class="fname" title="'+esc(u)+'">'+(i+1)+'. '+label+'</span><span>'+
+      (u?'<button class="btn play" data-fav="play" data-slot="'+i+'">Play</button>':'')+
+      '<button class="btn" data-fav="save" data-slot="'+i+'">Save here</button>'+
+      (u?'<button class="btn del" data-fav="clear" data-slot="'+i+'">&times;</button>':'')+
+      '</span></div>';
+  }
+  el.innerHTML=html;
+}
+
+function renderRadio(d){
+  if(d.favorites) radioFavs=d.favorites;
+  var st=document.getElementById('radio-state');
+  if(d.active){
+    var line=d.station?d.station:'Streaming';
+    if(d.title && d.title!==d.station) line+=' \u00b7 '+d.title;
+    if(d.paused) line+=' (paused)';
+    // Live ring figures from the decoder, not the library default: a stream gets
+    // 16 x 1600 B (24.0 KB usable), not the 8 KB RAM-only default.
+    var buf='';
+    if(d.buf_size){
+      // "0.0 KB free" reads like an exhausted buffer; below 1 KB say "full" and
+      // lead with what is buffered. A full ring is healthy: the net is ahead.
+      var freeTxt=(d.buf_free<1000)?'full':((d.buf_free/1000).toFixed(1)+' KB free');
+      buf='<br><span class="empty">Buffer: '+(d.buf_filled/1000).toFixed(1)+' of '+
+        (d.buf_size/1000).toFixed(1)+' KB ('+freeTxt+')</span>';
+    }
+    st.innerHTML='<span class="ok">'+esc(line)+'</span><br><span class="empty">'+esc(d.url)+
+      (d.heap?' &middot; '+Math.round(d.heap/1024)+' KB free RAM':'')+'</span>'+buf;
+  } else if(d.starting){
+    st.innerHTML='<span class="empty">Connecting...</span>';
+  } else if(d.error){
+    st.innerHTML='<span class="err">'+esc(d.error)+'</span>';
+  } else if(d.url){
+    st.innerHTML='<span class="empty">Stopped: '+esc(d.url)+'</span>';
+  } else {
+    st.innerHTML='<span class="empty">Idle</span>';
+  }
+  var live=!!(d.active||d.starting||d.error);
+  if(live && !radioLive) document.getElementById('radio-details').open=true;
+  radioLive=live;
+  radioStarting=!!d.starting;
+  updateRadioButtons();
+  renderRadioFavs();
+}
+
+function refreshRadio(){
+  if(stopPolling||uploading) return;
+  fetch('/api/radio').then(r=>r.json()).then(renderRadio).catch(function(){});
+}
+
+function radioPlay(url){
+  if(!url) url=document.getElementById('radio-url').value.trim();
+  if(!url){ alert('Paste a stream link first.'); return; }
+  document.getElementById('radio-state').innerHTML='<span class="empty">Connecting...</span>';
+  radioStarting=true;
+  updateRadioButtons();
+  deckState='starting'; deckSource='radio'; updateDeck();
+  post('/api/radio/play','url='+encodeURIComponent(url)).then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    document.getElementById('radio-url').value=url;
+    setTimeout(refreshRadio,1200);
+    setTimeout(refreshRadio,3500);
+  }).catch(function(e){
+    radioStarting=false;
+    updateRadioButtons();
+    deckState='idle'; deckSource=''; updateDeck();
+    document.getElementById('radio-state').innerHTML='<span class="err">'+esc(e.message)+'</span>';
+  });
+}
+
+function radioSave(slot){
+  var u=document.getElementById('radio-url').value.trim();
+  if(!u){ alert('Paste a stream link first.'); return; }
+  post('/api/radio/favorite','slot='+slot+'&url='+encodeURIComponent(u)).then(function(r){
+    if(!r.ok) return r.text().then(function(t){throw new Error(t);});
+    return r.json();
+  }).then(function(){ refreshRadio(); })
+    .catch(function(e){ alert('Could not save: '+e.message); });
+}
+
+function radioClear(slot){
+  post('/api/radio/favorite','slot='+slot+'&url=').then(function(r){
+    if(r.ok) refreshRadio();
+    else r.text().then(function(t){alert('Could not clear: '+t);});
+  });
+}
+
+document.getElementById('radio-play').addEventListener('click',function(){radioPlay();});
+
+document.getElementById('radio-favs').addEventListener('click',function(e){
+  var t=e.target;
+  if(!t.getAttribute) return;
+  var act=t.getAttribute('data-fav');
+  if(!act) return;
+  var slot=parseInt(t.getAttribute('data-slot'),10);
+  if(act==='play'){
+    var u=radioFavs[slot]||'';
+    if(u){ document.getElementById('radio-url').value=u; radioPlay(u); }
+  } else if(act==='save'){ radioSave(slot); }
+  else if(act==='clear'){ radioClear(slot); }
+});
+
+loadFiles();
+refreshStatus();
+refreshClock();
+refreshRadio();
+setInterval(refreshStatus,3000);
+setInterval(tickClock,1000);
+setInterval(refreshClock,5000);
+setInterval(refreshRadio,5000);
+// Playback (and the alarm) take the radio down. While the page is in that
+// offline state, probe cheaply: the first successful status means the board is
+// back and the main window can resume by itself instead of needing a reload.
+setInterval(function(){
+  if(!stopPolling) return;
+  fetch('/api/status').then(function(r){
+    if(r.ok){ stopPolling=false; refreshStatus(); refreshClock(); refreshRadio(); }
+  }).catch(function(){});
+},5000);
+</script>
+</body></html>
