@@ -324,17 +324,16 @@ function renderMetrics(d){
 
   // Millivolts are the cell (V1 reads V_REG); under ~3.5 V is worth a colour,
   // and under 3.3 V means the cell is effectively empty.
+  // The charge-direction state is telemetry-only. V1 has no VBUS sense and the
+  // trend FSM was not reliable enough for the console; the tile shows the held
+  // percentage and the cell mV, nothing else.
   var mv=(d.batt_mv===undefined?Number(d.rail_mv):Number(d.batt_mv))||0;
   var pct=(d.batt_pct===undefined?-1:Number(d.batt_pct));
-  var bstate=d.batt_state||'';
   var rail=document.getElementById('m-rail');
   var rtext;
   if(!mv) rtext='&mdash;';
-  else if(pct>=0){
-    rtext=pct+'% <small>'+mv+' mV';
-    if(bstate && bstate!=='unknown') rtext+=' &middot; '+bstate;
-    rtext+='</small>';
-  } else rtext=mv+' <small>mV</small>';
+  else if(pct>=0) rtext=pct+'%, <small>'+mv+' mV</small>';
+  else rtext=mv+' <small>mV</small>';
   rail.innerHTML=rtext;
   rail.className='v'+(mv&&mv<3300?' err':mv&&mv<3500?' warn':'');
 

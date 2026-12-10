@@ -411,15 +411,11 @@ CONTROL = [
         "  rail.className='v'+(mv&&mv<3300?' err':mv&&mv<3500?' warn':'');",
         "var mv=(d.batt_mv===undefined?Number(d.rail_mv):Number(d.batt_mv))||0;\n"
         "  var pct=(d.batt_pct===undefined?-1:Number(d.batt_pct));\n"
-        "  var bstate=d.batt_state||'';\n"
         "  var rail=document.getElementById('m-rail');\n"
         "  var rtext;\n"
         "  if(!mv) rtext='&mdash;';\n"
-        "  else if(pct>=0){\n"
-        "    rtext=pct+'% <small>'+mv+' mV';\n"
-        "    if(bstate && bstate!=='unknown') rtext+=' &middot; '+bstate;\n"
-        "    rtext+='</small>';\n"
-        "  } else rtext=mv+' <small>mV</small>';\n"
+        "  else if(pct>=0) rtext=pct+'%, <small>'+mv+' mV</small>';\n"
+        "  else rtext=mv+' <small>mV</small>';\n"
         "  rail.innerHTML=rtext;\n"
         "  rail.className='v'+(mv&&mv<3300?' err':mv&&mv<3500?' warn':'');",
     ),

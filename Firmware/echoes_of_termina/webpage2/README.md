@@ -1,5 +1,7 @@
 # Webpage 2
 
+> **Status:** current · verified 2026-12-10 · owner firmware
+
 New console pages, installed in the firmware. `src/services/wifi_portal.h` serves
 this copy at `/` and `/control`. The pages it served before are archived in
 `src/services/webpage_old.h`.
@@ -36,10 +38,11 @@ new one on the next load without a hard refresh. The built images are
 
 ## Battery gauge
 
-Device Status reads **Battery**: `85% · 3980 mV · charging`, with the state appended:
-`charging`, `discharging`, `full`, or nothing while the rail has no trend. The
-millivolts are the cell: V1 reads V_REG, which is the cell node; V2/V3 pass the
-separate cell divider. The 5 V rail is never used.
+Device Status reads **Battery**: `85%, 3980 mV`. The charge-direction state is
+telemetry-only: V1 has no VBUS sense and the trend FSM was not reliable enough
+for the console, so the tile shows only the held percentage and the cell mV.
+The millivolts are the cell: V1 reads V_REG, which is the cell node; V2/V3 pass
+the separate cell divider. The 5 V rail is never used.
 
 The gauge is trend based (owner's rule, 2026-12-08):
 
@@ -58,11 +61,15 @@ The gauge is trend based (owner's rule, 2026-12-08):
   reads high while charging (3980 mV shows 85%). A flatter charge curve is the
   alternative once the end-of-charge run anchors it.
 
+The state is still computed and logged (`st=` in telemetry, `batt_state` in
+`/api/status`); the portal ignores it and shows only percentage and mV.
+
 Telemetry: every VOLT record now carries `soc=` (the gauge curve's instant value on the
 cell) next to the unchanged `pct=`, plus `st=` and `win=` (the state and the 10 minute
 window range), and the track-boundary sample is tagged `at=eof`. The serial log gets one
 `[BATT] old -> new` line per state change with the window min/max. `/api/status` adds
-`batt_mv` (the cell), `batt_pct` (-1 until the first sample) and `batt_state`.
+`batt_mv` (the cell), `batt_pct` (-1 until the first sample) and `batt_state`; the
+console reads only the first two.
 
 ## Going back
 
