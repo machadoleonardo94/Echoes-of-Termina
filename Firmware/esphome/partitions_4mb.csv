@@ -1,0 +1,4 @@
+# Echoes V1 N4 (4 MB): one app slot, no OTA, UART flashing only.
+# Mirrors ../echoes_of_termina/partitions_4mb.csv.
+nvs,      data, nvs,     0x9000,  0x5000,
+factory,  app,  factory, 0x10000, 0x3F0000,
