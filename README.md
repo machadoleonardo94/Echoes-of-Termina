@@ -15,8 +15,8 @@ desktop tool that authors the lightshows it plays.
 | **Desktop** | Python/PySide6 editor: drop in an MP3, design the LED animation, upload the project to the board |
 
 Three separable pieces meeting at the microSD card and the `.echoes` script format:
-`Hardware/`, `Firmware/` and `Executable/`. What works today, and what does not, is in
-[known limits](Docs/spec/limitations.md).
+`Hardware/`, `Firmware/` and `Executable/`. [STATUS](Docs/STATUS.md) is the one-page
+answer to "what is true today"; [known limits](Docs/spec/limitations.md) has the detail.
 
 ## Start here
 
