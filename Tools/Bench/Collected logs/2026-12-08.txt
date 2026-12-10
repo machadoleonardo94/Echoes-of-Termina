@@ -1,0 +1,565 @@
+10:25:23,TIME,ev=sync,src=ntp,jumped=267764,boot_downtime=217122,up=5
+10:27:19,VOLT,mv=3416,pct=12,up=121
+10:29:19,VOLT,mv=3400,pct=11,up=241
+10:30:20,IDLE,after_s=300,heap=122,up=301
+10:30:20,SLEEP,after_s=300,heap=166,up=302
+10:40:22,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=905
+10:50:25,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=1507
+10:59:28,VOLT,mv=3456,pct=17,up=2050
+11:00:28,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=2110
+11:10:31,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=2713
+11:20:33,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=3316
+11:25:25,HEAP,free=166,min=105,max=107,psram=0,up=3607
+11:25:25,ENV,temp_c=65,cpu=240,up=3607
+11:29:36,VOLT,mv=3456,pct=17,up=3858
+11:30:36,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=3919
+11:40:39,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=4521
+11:50:42,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=5124
+11:59:44,VOLT,mv=3436,pct=15,up=5667
+12:00:45,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=5727
+12:10:48,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=6330
+12:20:50,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=6933
+12:25:32,HEAP,free=166,min=105,max=107,psram=0,up=7214
+12:25:32,ENV,temp_c=64,cpu=240,up=7214
+12:29:53,VOLT,mv=3452,pct=16,up=7475
+12:30:53,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=7535
+12:40:56,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=8138
+12:50:59,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=8741
+13:00:01,VOLT,mv=3420,pct=13,up=9283
+13:01:02,WAKE,cause=timer,slept_s=600,cycles=60,heap=166,sd=1,up=9344
+13:02:03,WAKE,cause=gpio,slept_s=61,cycles=7,heap=166,sd=1,up=9405
+10:25:39,BOOT,reason=BROWNOUT,build=64,boot=341,src=ntp,synced=0,heap=142,sd=1,prev=2026-12-08T13:02:03,downtime=-1,up=1
+10:25:39,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=1
+10:25:40,VOLT,mv=3492,pct=21,up=2
+10:25:40,HEAP,free=129,min=125,max=107,psram=0,up=2
+10:25:40,ENV,temp_c=71,cpu=240,up=2
+10:25:43,WIFI,ev=up,rssi=-27,ch=3,ip=192.168.2.198,up=5
+13:02:44,TIME,ev=sync,src=ntp,jumped=9422,boot_downtime=36,up=5
+13:04:23,AUDIO,ev=start,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=104
+13:04:41,VOLT,mv=3512,pct=23,up=122
+13:06:41,VOLT,mv=3524,pct=24,up=242
+13:07:54,AUDIO,ev=eof,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=315
+13:07:54,VOLT,mv=3576,pct=30,up=315
+13:07:54,AUDIO,ev=start,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=315
+13:08:42,VOLT,mv=3548,pct=27,up=363
+13:10:42,VOLT,mv=3572,pct=30,up=483
+13:11:40,AUDIO,ev=eof,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=541
+13:11:40,VOLT,mv=3592,pct=32,up=541
+13:11:40,AUDIO,ev=start,file=death_by_glamour.mp3,up=541
+13:12:43,VOLT,mv=3576,pct=30,up=604
+13:13:57,AUDIO,ev=eof,file=death_by_glamour.mp3,up=678
+13:13:57,VOLT,mv=3624,pct=36,up=678
+13:13:57,AUDIO,ev=start,file=lost_woods.mp3,up=678
+13:14:44,VOLT,mv=3544,pct=27,up=725
+13:16:27,AUDIO,ev=eof,file=lost_woods.mp3,up=828
+13:16:27,VOLT,mv=3640,pct=37,up=828
+13:16:27,AUDIO,ev=start,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=828
+13:16:45,VOLT,mv=3604,pct=33,up=846
+13:18:46,VOLT,mv=3624,pct=36,up=967
+13:20:15,AUDIO,ev=eof,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=1056
+13:20:15,VOLT,mv=3664,pct=40,up=1056
+13:20:15,AUDIO,ev=start,file=Astronomia 2K19 Radio Edit.mp3,up=1056
+13:20:47,VOLT,mv=3628,pct=36,up=1088
+13:22:48,VOLT,mv=3624,pct=36,up=1209
+13:23:27,AUDIO,ev=eof,file=Astronomia 2K19 Radio Edit.mp3,up=1248
+13:23:27,VOLT,mv=3672,pct=41,up=1248
+13:23:27,AUDIO,ev=start,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1248
+13:24:48,VOLT,mv=3640,pct=37,up=1329
+13:26:49,VOLT,mv=3656,pct=39,up=1450
+13:26:56,AUDIO,ev=eof,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1457
+13:26:56,VOLT,mv=3676,pct=41,up=1457
+13:26:56,AUDIO,ev=start,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1457
+13:28:49,VOLT,mv=3652,pct=39,up=1570
+13:29:49,AUDIO,ev=eof,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1630
+13:29:49,VOLT,mv=3684,pct=42,up=1630
+13:29:49,AUDIO,ev=start,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=1630
+13:30:49,VOLT,mv=3640,pct=37,up=1690
+13:32:50,VOLT,mv=3672,pct=41,up=1811
+13:34:51,VOLT,mv=3656,pct=39,up=1932
+13:36:52,VOLT,mv=3668,pct=40,up=2052
+13:38:21,AUDIO,ev=eof,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=2142
+13:38:21,VOLT,mv=3692,pct=43,up=2142
+13:38:21,AUDIO,ev=start,file=Dirty Honkers - Old House _Pablo's Official_.mp3,up=2142
+13:38:52,VOLT,mv=3668,pct=40,up=2173
+13:40:52,VOLT,mv=3644,pct=38,up=2293
+13:42:49,AUDIO,ev=eof,file=Dirty Honkers - Old House _Pablo's Official_.mp3,up=2410
+13:42:49,VOLT,mv=3704,pct=44,up=2410
+13:42:49,AUDIO,ev=start,file=Earl - Tongue Tied [TubeRipper.com].mp3,up=2410
+13:42:52,VOLT,mv=3664,pct=40,up=2413
+13:44:53,VOLT,mv=3688,pct=43,up=2534
+13:45:53,AUDIO,ev=eof,file=Earl - Tongue Tied [TubeRipper.com].mp3,up=2594
+13:45:53,VOLT,mv=3688,pct=43,up=2594
+13:45:53,AUDIO,ev=start,file=Electro Swing Dance Emote (G-Swing).mp3,up=2594
+13:46:54,VOLT,mv=3668,pct=40,up=2655
+13:48:55,VOLT,mv=3668,pct=40,up=2776
+13:49:35,AUDIO,ev=eof,file=Electro Swing Dance Emote (G-Swing).mp3,up=2816
+13:49:35,VOLT,mv=3688,pct=43,up=2816
+13:49:35,AUDIO,ev=start,file=Glenn Gatsby - Somebodys Watching Me (Electro Swing Mix) __ Spooky Swing 2023.mp3,up=2816
+13:50:56,VOLT,mv=3696,pct=44,up=2896
+13:52:21,AUDIO,ev=eof,file=Glenn Gatsby - Somebodys Watching Me (Electro Swing Mix) __ Spooky Swing 2023.mp3,up=2982
+13:52:21,VOLT,mv=3704,pct=44,up=2982
+13:52:21,AUDIO,ev=start,file=Jade_Moon_Upon_a_Sea_of_Clouds_Disc_1_Glazed_Moon_Over_the_Tides｜Genshin.mp3,up=2982
+13:52:56,VOLT,mv=3680,pct=42,up=3017
+13:54:57,VOLT,mv=3684,pct=42,up=3138
+13:56:58,VOLT,mv=3716,pct=46,up=3259
+13:58:59,VOLT,mv=3716,pct=46,up=3380
+14:00:59,VOLT,mv=3684,pct=42,up=3500
+14:02:42,HEAP,free=52,min=7,max=39,psram=0,up=3603
+14:02:42,ENV,temp_c=81,cpu=240,up=3603
+14:02:59,VOLT,mv=3724,pct=47,up=3620
+14:05:00,VOLT,mv=3700,pct=44,up=3741
+14:07:01,VOLT,mv=3708,pct=45,up=3862
+14:09:02,VOLT,mv=3684,pct=42,up=3983
+14:11:03,VOLT,mv=3704,pct=44,up=4104
+14:13:04,VOLT,mv=3716,pct=46,up=4225
+14:15:05,VOLT,mv=3708,pct=45,up=4346
+14:17:05,VOLT,mv=3732,pct=48,up=4466
+14:19:06,VOLT,mv=3728,pct=47,up=4587
+14:21:07,VOLT,mv=3728,pct=47,up=4708
+14:23:08,VOLT,mv=3740,pct=48,up=4829
+14:25:08,VOLT,mv=3684,pct=42,up=4949
+14:27:08,VOLT,mv=3748,pct=49,up=5069
+14:29:08,VOLT,mv=3764,pct=51,up=5189
+14:31:09,VOLT,mv=3712,pct=45,up=5310
+14:33:10,VOLT,mv=3748,pct=49,up=5430
+14:35:11,VOLT,mv=3772,pct=52,up=5551
+14:37:11,VOLT,mv=3776,pct=52,up=5671
+14:39:11,VOLT,mv=3776,pct=52,up=5791
+14:40:08,AUDIO,ev=eof,file=Jade_Moon_Upon_a_Sea_of_Clouds_Disc_1_Glazed_Moon_Over_the_Tides｜Genshin.mp3,up=5849
+14:40:08,VOLT,mv=3776,pct=52,up=5849
+14:40:08,AUDIO,ev=start,file=Jesse Cook (Official Music Video) Jaleo ft. Fethi Nadjem [TubeRipper.com].mp3,up=5849
+14:41:12,VOLT,mv=3752,pct=50,up=5912
+14:43:02,AUDIO,ev=eof,file=Jesse Cook (Official Music Video) Jaleo ft. Fethi Nadjem [TubeRipper.com].mp3,up=6023
+14:43:02,VOLT,mv=3776,pct=52,up=6023
+14:43:02,AUDIO,ev=start,file=Jesse Cook _ Libre (Original Acoustic Version).mp3,up=6023
+14:43:13,VOLT,mv=3772,pct=52,up=6033
+14:45:13,VOLT,mv=3752,pct=50,up=6154
+14:45:46,AUDIO,ev=eof,file=Jesse Cook _ Libre (Original Acoustic Version).mp3,up=6187
+14:45:46,VOLT,mv=3740,pct=48,up=6187
+14:45:46,AUDIO,ev=start,file=KID KASINO - IM EVIL.mp3,up=6187
+14:47:14,VOLT,mv=3764,pct=51,up=6274
+14:49:01,AUDIO,ev=eof,file=KID KASINO - IM EVIL.mp3,up=6382
+14:49:01,VOLT,mv=3780,pct=53,up=6382
+14:49:02,AUDIO,ev=start,file=KID KASINO - SUGAR PLUM FUNK [TubeRipper.com].mp3,up=6382
+14:49:14,VOLT,mv=3748,pct=49,up=6394
+14:51:15,VOLT,mv=3780,pct=53,up=6515
+14:52:26,AUDIO,ev=eof,file=KID KASINO - SUGAR PLUM FUNK [TubeRipper.com].mp3,up=6587
+14:52:26,VOLT,mv=3780,pct=53,up=6587
+14:52:27,AUDIO,ev=start,file=Masha Ray - Levan Polka (Lyric Video) Electro Swing Thing 152 [TubeRipper.com].mp3,up=6587
+14:53:16,VOLT,mv=3780,pct=53,up=6636
+14:55:17,VOLT,mv=3764,pct=51,up=6757
+14:55:23,AUDIO,ev=eof,file=Masha Ray - Levan Polka (Lyric Video) Electro Swing Thing 152 [TubeRipper.com].mp3,up=6763
+14:55:23,VOLT,mv=3764,pct=51,up=6763
+14:55:23,AUDIO,ev=start,file=Midnight.mp3,up=6763
+14:57:18,VOLT,mv=3776,pct=52,up=6878
+14:59:12,AUDIO,ev=eof,file=Midnight.mp3,up=6993
+14:59:12,VOLT,mv=3796,pct=55,up=6993
+13:02:44,BOOT,reason=POWERON,build=64,boot=342,src=ntp,synced=0,heap=142,sd=1,prev=2026-12-08T14:59:12,downtime=-1,up=2
+13:02:44,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=2
+13:02:45,VOLT,mv=3864,pct=62,up=2
+13:02:45,HEAP,free=129,min=125,max=107,psram=0,up=2
+13:02:45,ENV,temp_c=71,cpu=240,up=2
+13:02:48,WIFI,ev=up,rssi=-24,ch=3,ip=192.168.2.198,up=6
+15:18:10,TIME,ev=sync,src=ntp,jumped=8120,boot_downtime=1130,up=8
+15:18:31,AUDIO,ev=start,file=wisdom.mp3,up=29
+15:19:02,AUDIO,ev=stop,file=wisdom.mp3,up=60
+15:19:02,VOLT,mv=3808,pct=56,up=60
+15:19:02,AUDIO,ev=start,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=60
+15:20:04,VOLT,mv=3812,pct=56,up=122
+15:22:05,VOLT,mv=3768,pct=52,up=243
+15:22:33,AUDIO,ev=eof,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=271
+15:22:33,VOLT,mv=3868,pct=63,up=271
+15:22:33,AUDIO,ev=start,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=271
+15:24:06,VOLT,mv=3808,pct=56,up=364
+15:24:26,IDLE,after_s=300,heap=55,up=384
+15:24:26,WIFI,ev=down,rssi_last=-26,up_s=378,up=384
+15:26:20,AUDIO,ev=eof,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=498
+15:26:20,VOLT,mv=3896,pct=66,up=498
+15:26:20,AUDIO,ev=start,file=death_by_glamour.mp3,up=498
+15:28:37,AUDIO,ev=eof,file=death_by_glamour.mp3,up=634
+15:28:37,VOLT,mv=3916,pct=68,up=634
+15:28:37,AUDIO,ev=start,file=lost_woods.mp3,up=635
+15:31:06,AUDIO,ev=eof,file=lost_woods.mp3,up=784
+15:31:06,VOLT,mv=3920,pct=68,up=784
+15:31:06,AUDIO,ev=start,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=784
+15:34:50,AUDIO,ev=eof,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=1007
+15:34:50,VOLT,mv=3924,pct=69,up=1007
+15:34:50,AUDIO,ev=start,file=Astronomia 2K19 Radio Edit.mp3,up=1008
+15:38:01,AUDIO,ev=eof,file=Astronomia 2K19 Radio Edit.mp3,up=1199
+15:38:01,VOLT,mv=3932,pct=70,up=1199
+15:38:01,AUDIO,ev=start,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1199
+15:41:25,AUDIO,ev=eof,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1403
+15:41:25,VOLT,mv=3904,pct=67,up=1403
+15:41:26,AUDIO,ev=start,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1404
+15:44:18,AUDIO,ev=eof,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1575
+15:44:18,VOLT,mv=3940,pct=71,up=1575
+15:44:18,AUDIO,ev=start,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=1576
+15:45:48,AUDIO,ev=stop,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=1666
+15:45:48,VOLT,mv=3924,pct=69,up=1666
+15:45:49,VOLT,mv=3900,pct=66,up=1667
+15:45:52,WIFI,ev=up,rssi=-27,ch=3,ip=192.168.2.198,up=1670
+15:47:50,VOLT,mv=3920,pct=68,up=1788
+15:45:53,BOOT,reason=POWERON,build=64,boot=343,src=ntp,synced=0,heap=142,sd=1,prev=2026-12-08T15:47:50,downtime=-1,up=1
+15:45:53,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=1
+15:45:54,VOLT,mv=3932,pct=70,up=2
+15:45:54,HEAP,free=129,min=125,max=107,psram=0,up=2
+15:45:54,ENV,temp_c=72,cpu=240,up=2
+15:45:57,WIFI,ev=up,rssi=-30,ch=3,ip=192.168.2.198,up=6
+15:51:25,TIME,ev=sync,src=ntp,jumped=326,boot_downtime=207,up=8
+15:51:54,AUDIO,ev=start,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=38
+15:52:40,SLEEP,reason=power_off,up=83
+15:52:51,BOOT,reason=SW,build=64,boot=344,src=ntp,synced=0,heap=142,sd=1,prev=2026-12-08T15:52:40,downtime=11,up=1
+15:52:51,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=1
+15:52:52,VOLT,mv=3908,pct=67,up=1
+15:52:52,HEAP,free=129,min=125,max=107,psram=0,up=1
+15:52:52,ENV,temp_c=74,cpu=240,up=1
+15:52:55,WIFI,ev=up,rssi=-28,ch=3,ip=192.168.2.198,up=5
+15:52:59,TIME,ev=sync,src=ntp,jumped=2,boot_downtime=12,up=7
+15:53:05,AUDIO,ev=start,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=14
+15:54:53,VOLT,mv=3876,pct=64,up=121
+15:56:53,VOLT,mv=3880,pct=64,up=242
+15:56:54,AUDIO,ev=eof,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=243
+15:56:54,VOLT,mv=3912,pct=68,up=243
+15:56:55,AUDIO,ev=start,file=Astronomia 2K19 Radio Edit.mp3,up=243
+15:58:05,IDLE,after_s=300,heap=52,up=314
+15:58:05,WIFI,ev=down,rssi_last=-27,up_s=309,up=314
+16:00:07,AUDIO,ev=eof,file=Astronomia 2K19 Radio Edit.mp3,up=436
+16:00:07,VOLT,mv=3976,pct=75,up=436
+16:00:08,AUDIO,ev=start,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=436
+16:03:32,AUDIO,ev=eof,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=640
+16:03:32,VOLT,mv=3980,pct=75,up=640
+16:03:32,AUDIO,ev=start,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=640
+16:03:35,AUDIO,ev=stop,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=643
+16:03:35,VOLT,mv=3936,pct=70,up=643
+16:03:35,VOLT,mv=3896,pct=66,up=643
+16:03:39,WIFI,ev=up,rssi=-27,ch=3,ip=192.168.2.198,up=647
+16:05:35,VOLT,mv=3936,pct=70,up=764
+16:07:35,VOLT,mv=3968,pct=74,up=884
+16:09:35,VOLT,mv=3956,pct=72,up=1004
+16:11:35,VOLT,mv=3912,pct=68,up=1124
+16:11:59,IDLE,after_s=300,heap=117,up=1148
+16:12:00,WIFI,ev=down,rssi_last=-27,up_s=501,up=1148
+16:12:00,SLEEP,after_s=300,heap=161,up=1149
+16:12:31,WAKE,cause=gpio,slept_s=31,cycles=4,heap=161,sd=1,up=1181
+16:03:39,BOOT,reason=POWERON,build=64,boot=345,src=ntp,synced=0,heap=142,sd=1,prev=2026-12-08T16:12:31,downtime=-1,up=2
+16:03:39,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=2
+16:03:40,VOLT,mv=3968,pct=74,up=2
+16:03:40,HEAP,free=129,min=125,max=107,psram=0,up=2
+16:03:40,ENV,temp_c=72,cpu=240,up=2
+16:03:44,WIFI,ev=up,rssi=-25,ch=3,ip=192.168.2.198,up=6
+16:14:16,TIME,ev=sync,src=ntp,jumped=632,boot_downtime=98,up=7
+16:14:53,BOOT,reason=SW,build=64,boot=346,src=ntp,synced=0,heap=142,sd=1,prev=2026-12-08T16:14:16,downtime=37,up=1
+16:14:53,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=1
+16:14:54,VOLT,mv=3976,pct=75,up=1
+16:14:54,HEAP,free=129,min=125,max=107,psram=0,up=1
+16:14:54,ENV,temp_c=74,cpu=240,up=1
+16:14:57,WIFI,ev=up,rssi=-26,ch=3,ip=192.168.2.198,up=5
+16:15:02,TIME,ev=sync,src=ntp,jumped=1,boot_downtime=37,up=9
+16:15:23,SLEEP,reason=latch_off,up=30
+16:15:23,BOOT,reason=POWERON,build=64,boot=347,src=ntp,synced=0,heap=142,sd=1,prev=2026-12-08T16:15:23,downtime=-1,up=1
+16:15:23,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=1
+16:15:24,VOLT,mv=3956,pct=72,up=1
+16:15:24,HEAP,free=129,min=125,max=107,psram=0,up=1
+16:15:24,ENV,temp_c=74,cpu=240,up=1
+16:15:27,WIFI,ev=up,rssi=-25,ch=3,ip=192.168.2.198,up=5
+16:15:41,TIME,ev=sync,src=ntp,jumped=14,boot_downtime=13,up=5
+16:17:37,VOLT,mv=3992,pct=76,up=121
+16:19:37,VOLT,mv=3980,pct=75,up=241
+16:20:37,IDLE,after_s=300,heap=118,up=301
+16:20:37,WIFI,ev=down,rssi_last=-26,up_s=296,up=301
+16:20:38,SLEEP,after_s=300,heap=162,up=302
+16:30:40,WAKE,cause=timer,slept_s=600,cycles=60,heap=162,sd=1,up=905
+16:32:24,WAKE,cause=gpio,slept_s=102,cycles=11,heap=162,sd=1,up=1008
+16:15:41,BOOT,reason=POWERON,build=64,boot=348,src=ntp,synced=0,heap=142,sd=1,prev=2026-12-08T16:32:24,downtime=-1,why=-,up=1
+16:15:41,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=1
+16:15:42,VOLT,mv=4080,pct=86,up=2
+16:15:42,HEAP,free=129,min=127,max=107,psram=0,up=2
+16:15:42,ENV,temp_c=72,cpu=240,up=2
+16:15:45,WIFI,ev=up,rssi=-28,ch=3,ip=192.168.2.105,up=5
+16:40:17,TIME,ev=sync,src=ntp,jumped=1467,boot_downtime=462,up=11
+16:40:47,SLEEP,reason=latch_off,up=41
+16:40:47,BOOT,reason=POWERON,build=64,boot=349,src=ntp,synced=0,heap=142,sd=1,prev=2026-12-08T16:40:47,downtime=-1,why=latch_off,up=1
+16:40:47,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=1
+16:40:48,VOLT,mv=4032,pct=81,up=1
+16:40:48,HEAP,free=129,min=125,max=107,psram=0,up=1
+16:40:48,ENV,temp_c=74,cpu=240,up=1
+16:40:51,WIFI,ev=up,rssi=-25,ch=3,ip=192.168.2.105,up=5
+16:41:08,TIME,ev=sync,src=ntp,jumped=15,boot_downtime=13,up=8
+16:41:28,AUDIO,ev=start,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=28
+16:43:02,VOLT,mv=4000,pct=77,up=122
+16:43:10,RADIO,ev=start,host=antena1.newradio.it,up=130
+16:43:11,AUDIO,ev=stop,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=131
+16:43:11,VOLT,mv=4012,pct=79,up=131
+16:43:12,RADIO,ev=connected,host=antena1.newradio.it,up=132
+16:43:30,RADIO,ev=start,host=stream.laut.fm,up=150
+16:43:32,RADIO,ev=connected,host=stream.laut.fm,up=152
+16:44:32,RADIO,ev=stop,up=212
+16:44:40,AUDIO,ev=start,file=death_by_glamour.mp3,up=220
+16:45:02,VOLT,mv=4036,pct=81,up=242
+16:46:13,ALARM,ev=armed,hour=8,minute=0,up=313
+16:46:58,AUDIO,ev=eof,file=death_by_glamour.mp3,up=358
+16:46:58,VOLT,mv=4040,pct=82,up=358
+16:46:58,AUDIO,ev=start,file=lost_woods.mp3,up=358
+16:47:03,VOLT,mv=4028,pct=80,up=363
+16:49:04,VOLT,mv=4036,pct=81,up=484
+16:49:28,AUDIO,ev=eof,file=lost_woods.mp3,up=508
+16:49:28,VOLT,mv=3864,pct=62,up=508
+16:49:28,AUDIO,ev=start,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=508
+16:51:04,VOLT,mv=3804,pct=56,up=604
+16:51:14,IDLE,after_s=300,heap=50,up=614
+16:51:14,WIFI,ev=down,rssi_last=-30,up_s=608,up=614
+16:53:17,AUDIO,ev=eof,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=737
+16:53:17,VOLT,mv=3888,pct=65,up=737
+16:53:17,AUDIO,ev=start,file=Astronomia 2K19 Radio Edit.mp3,up=737
+16:56:29,AUDIO,ev=eof,file=Astronomia 2K19 Radio Edit.mp3,up=929
+16:56:29,VOLT,mv=3868,pct=63,up=929
+16:56:29,AUDIO,ev=start,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=929
+16:59:53,AUDIO,ev=eof,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1133
+16:59:53,VOLT,mv=4040,pct=82,up=1133
+16:59:53,AUDIO,ev=start,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1133
+17:02:45,AUDIO,ev=eof,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1305
+17:02:45,VOLT,mv=3876,pct=64,up=1305
+17:02:45,AUDIO,ev=start,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=1305
+17:11:14,AUDIO,ev=eof,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=1814
+17:11:14,VOLT,mv=3840,pct=60,up=1814
+17:11:14,AUDIO,ev=start,file=Dirty Honkers - Old House _Pablo's Official_.mp3,up=1814
+17:15:41,AUDIO,ev=eof,file=Dirty Honkers - Old House _Pablo's Official_.mp3,up=2081
+17:15:41,VOLT,mv=3860,pct=62,up=2081
+17:15:41,AUDIO,ev=start,file=Earl - Tongue Tied [TubeRipper.com].mp3,up=2081
+17:18:45,AUDIO,ev=eof,file=Earl - Tongue Tied [TubeRipper.com].mp3,up=2265
+17:18:45,VOLT,mv=3808,pct=56,up=2265
+17:18:45,AUDIO,ev=start,file=Electro Swing Dance Emote (G-Swing).mp3,up=2265
+17:21:04,VOLT,mv=3804,pct=56,up=2404
+17:22:25,AUDIO,ev=eof,file=Electro Swing Dance Emote (G-Swing).mp3,up=2485
+17:22:25,VOLT,mv=3824,pct=58,up=2485
+17:22:25,AUDIO,ev=start,file=Glenn Gatsby - Somebodys Watching Me (Electro Swing Mix) __ Spooky Swing 2023.mp3,up=2485
+17:25:07,AUDIO,ev=eof,file=Glenn Gatsby - Somebodys Watching Me (Electro Swing Mix) __ Spooky Swing 2023.mp3,up=2647
+17:25:07,VOLT,mv=3776,pct=52,up=2647
+17:25:07,AUDIO,ev=start,file=Jade_Moon_Upon_a_Sea_of_Clouds_Disc_1_Glazed_Moon_Over_the_Tides｜Genshin.mp3,up=2647
+17:26:28,AUDIO,ev=stop,file=Jade_Moon_Upon_a_Sea_of_Clouds_Disc_1_Glazed_Moon_Over_the_Tides｜Genshin.mp3,up=2728
+17:26:28,VOLT,mv=3792,pct=54,up=2728
+17:26:29,VOLT,mv=3784,pct=53,up=2729
+17:26:32,WIFI,ev=up,rssi=-29,ch=3,ip=192.168.2.105,up=2732
+17:26:41,AUDIO,ev=start,file=Jade_Moon_Upon_a_Sea_of_Clouds_Disc_1_Glazed_Moon_Over_the_Tides｜Genshin.mp3,up=2741
+17:28:29,VOLT,mv=3740,pct=48,up=2849
+17:30:30,VOLT,mv=3740,pct=48,up=2970
+17:32:00,IDLE,after_s=300,heap=50,up=3060
+17:32:00,WIFI,ev=down,rssi_last=-30,up_s=328,up=3060
+17:41:02,HEAP,free=97,min=17,max=45,psram=0,up=3602
+17:41:02,ENV,temp_c=53,cpu=240,up=3602
+18:00:30,VOLT,mv=3768,pct=52,up=4770
+18:06:49,AUDIO,ev=stop,file=Jade_Moon_Upon_a_Sea_of_Clouds_Disc_1_Glazed_Moon_Over_the_Tides｜Genshin.mp3,up=5149
+18:06:49,VOLT,mv=3772,pct=52,up=5149
+18:06:49,VOLT,mv=3720,pct=46,up=5149
+18:06:53,WIFI,ev=up,rssi=-34,ch=3,ip=192.168.2.105,up=5153
+18:08:49,VOLT,mv=3684,pct=42,up=5269
+18:06:53,BOOT,reason=POWERON,build=64,boot=350,src=ntp,synced=0,heap=142,sd=1,prev=2026-12-08T18:08:49,downtime=-1,why=-,up=1
+18:06:53,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=1
+18:06:54,VOLT,mv=3748,pct=49,soc=36,up=2
+18:06:54,HEAP,free=129,min=125,max=107,psram=0,up=2
+18:06:54,ENV,temp_c=72,cpu=240,up=2
+18:06:57,WIFI,ev=up,rssi=-29,ch=3,ip=192.168.2.105,up=5
+18:11:55,TIME,ev=sync,src=ntp,jumped=296,boot_downtime=178,up=8
+18:13:32,AUDIO,ev=start,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=105
+18:13:49,VOLT,mv=3740,pct=48,soc=34,up=122
+18:15:50,VOLT,mv=3884,pct=64,soc=65,up=243
+18:17:04,AUDIO,ev=eof,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=316
+18:17:04,VOLT,mv=3912,pct=68,soc=71,at=eof,up=316
+18:17:04,AUDIO,ev=start,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=317
+18:17:51,VOLT,mv=3900,pct=66,soc=68,up=364
+18:19:52,VOLT,mv=3908,pct=67,soc=70,up=485
+18:20:50,AUDIO,ev=eof,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=543
+18:20:50,VOLT,mv=3948,pct=72,soc=78,at=eof,up=543
+18:20:50,AUDIO,ev=start,file=death_by_glamour.mp3,up=543
+18:21:53,VOLT,mv=3920,pct=68,soc=73,up=606
+18:23:07,AUDIO,ev=eof,file=death_by_glamour.mp3,up=680
+18:23:07,VOLT,mv=3936,pct=70,soc=76,at=eof,up=680
+18:23:07,AUDIO,ev=start,file=lost_woods.mp3,up=680
+18:23:20,IDLE,after_s=300,heap=51,up=693
+18:23:20,WIFI,ev=down,rssi_last=-25,up_s=687,up=693
+18:25:37,AUDIO,ev=eof,file=lost_woods.mp3,up=830
+18:25:37,VOLT,mv=3980,pct=75,soc=85,at=eof,up=830
+18:25:37,AUDIO,ev=start,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=830
+18:29:20,AUDIO,ev=eof,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=1053
+18:29:20,VOLT,mv=4012,pct=79,soc=90,at=eof,up=1053
+18:29:20,AUDIO,ev=start,file=Astronomia 2K19 Radio Edit.mp3,up=1053
+18:32:31,AUDIO,ev=eof,file=Astronomia 2K19 Radio Edit.mp3,up=1244
+18:32:31,VOLT,mv=4028,pct=80,soc=91,at=eof,up=1244
+18:32:31,AUDIO,ev=start,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1244
+18:35:56,AUDIO,ev=eof,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1449
+18:35:56,VOLT,mv=4036,pct=81,soc=92,at=eof,up=1449
+18:35:56,AUDIO,ev=start,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1449
+18:38:48,AUDIO,ev=eof,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1620
+18:38:48,VOLT,mv=4052,pct=83,soc=93,at=eof,up=1620
+18:11:55,BOOT,reason=POWERON,build=64,boot=351,src=ntp,synced=0,heap=142,sd=1,prev=2026-12-08T18:38:48,downtime=-1,why=-,up=2
+18:11:55,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=2
+18:11:56,VOLT,mv=4032,pct=81,soc=92,up=2
+18:11:56,HEAP,free=129,min=125,max=107,psram=0,up=2
+18:11:56,ENV,temp_c=72,cpu=240,up=2
+18:11:59,WIFI,ev=up,rssi=-25,ch=3,ip=192.168.2.105,up=6
+18:46:59,TIME,ev=sync,src=ntp,jumped=2096,boot_downtime=481,up=10
+18:48:14,AUDIO,ev=start,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=86
+18:48:52,VOLT,mv=4012,pct=79,soc=90,up=123
+18:50:52,VOLT,mv=4020,pct=80,soc=91,up=243
+18:52:52,VOLT,mv=4012,pct=79,soc=90,up=364
+18:53:56,IDLE,after_s=300,heap=51,up=427
+18:53:56,WIFI,ev=down,rssi_last=-27,up_s=421,up=427
+18:56:29,AUDIO,ev=stop,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=580
+18:56:29,VOLT,mv=4080,pct=86,soc=95,at=eof,up=580
+18:56:29,VOLT,mv=4060,pct=84,soc=94,up=581
+18:56:33,WIFI,ev=up,rssi=-26,ch=3,ip=192.168.2.105,up=584
+18:56:41,AUDIO,ev=start,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=592
+18:57:07,AUDIO,ev=start,file=Dirty Honkers - Old House _Pablo's Official_.mp3,up=619
+18:57:08,AUDIO,ev=start,file=Earl - Tongue Tied [TubeRipper.com].mp3,up=619
+18:58:30,VOLT,mv=4040,pct=82,soc=92,up=701
+19:00:12,AUDIO,ev=eof,file=Earl - Tongue Tied [TubeRipper.com].mp3,up=803
+19:00:12,VOLT,mv=4040,pct=82,soc=92,at=eof,up=803
+19:00:12,AUDIO,ev=start,file=Electro Swing Dance Emote (G-Swing).mp3,up=803
+19:00:31,VOLT,mv=4028,pct=80,soc=91,up=822
+19:02:31,VOLT,mv=4036,pct=81,soc=92,up=942
+19:03:54,AUDIO,ev=eof,file=Electro Swing Dance Emote (G-Swing).mp3,up=1026
+19:03:54,VOLT,mv=4052,pct=83,soc=93,at=eof,up=1026
+19:03:54,AUDIO,ev=start,file=Glenn Gatsby - Somebodys Watching Me (Electro Swing Mix) __ Spooky Swing 2023.mp3,up=1026
+19:04:31,VOLT,mv=4028,pct=80,soc=91,up=1063
+19:06:32,VOLT,mv=4040,pct=82,soc=92,up=1183
+19:06:41,AUDIO,ev=eof,file=Glenn Gatsby - Somebodys Watching Me (Electro Swing Mix) __ Spooky Swing 2023.mp3,up=1192
+19:06:41,VOLT,mv=4064,pct=84,soc=94,at=eof,up=1192
+19:06:41,AUDIO,ev=start,file=Jade_Moon_Upon_a_Sea_of_Clouds_Disc_1_Glazed_Moon_Over_the_Tides｜Genshin.mp3,up=1192
+19:06:50,IDLE,after_s=300,heap=50,up=1202
+19:06:50,WIFI,ev=down,rssi_last=-26,up_s=617,up=1202
+18:56:33,BOOT,reason=POWERON,build=64,boot=352,src=ntp,synced=0,heap=142,sd=1,prev=2026-12-08T19:06:50,downtime=-1,why=-,up=2
+18:56:33,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=2
+18:56:34,VOLT,mv=4124,pct=91,soc=98,up=2
+18:56:34,HEAP,free=129,min=125,max=107,psram=0,up=2
+18:56:34,ENV,temp_c=71,cpu=240,up=2
+18:56:37,WIFI,ev=up,rssi=-25,ch=3,ip=192.168.2.105,up=6
+19:21:01,TIME,ev=sync,src=ntp,jumped=1463,boot_downtime=844,up=7
+19:22:56,VOLT,mv=4136,pct=92,soc=99,up=122
+19:23:42,WIFI,ev=down,rssi_last=-26,up_s=162,up=168
+19:25:39,STRESS,mode=lights,supply=usb,leds=12,tone=0,size=5,v_off=4173,v_min=4011,sag=162,last=255,result=MAX,end=NORMAL,up=285
+19:25:39,WDT,stall_ms=117094,heap=127,up=285
+19:25:39,VOLT,mv=4096,pct=88,soc=96,up=285
+19:25:43,WIFI,ev=up,rssi=-28,ch=3,ip=192.168.2.105,up=289
+19:27:18,WIFI,ev=down,rssi_last=-27,up_s=94,up=384
+19:27:58,STRESS,mode=lights,supply=battery,leds=12,tone=0,size=5,v_off=4014,v_min=3849,sag=165,last=255,result=MAX,end=NORMAL,up=424
+19:27:58,WDT,stall_ms=40401,heap=124,up=424
+19:27:58,VOLT,mv=3936,pct=70,soc=76,up=424
+19:28:02,WIFI,ev=up,rssi=-27,ch=3,ip=192.168.2.105,up=428
+19:29:59,VOLT,mv=4120,pct=91,soc=98,up=544
+19:31:59,VOLT,mv=4136,pct=92,soc=99,up=664
+19:32:59,IDLE,after_s=300,heap=118,up=724
+19:32:59,WIFI,ev=down,rssi_last=-26,up_s=296,up=725
+19:32:59,SLEEP,after_s=300,heap=162,up=725
+19:28:03,BOOT,reason=POWERON,build=64,boot=353,src=ntp,synced=0,heap=142,sd=1,prev=-,downtime=-1,why=-,up=2
+19:28:03,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=2
+19:28:04,VOLT,mv=4152,pct=94,soc=100,st=unk,win=0,up=3
+19:28:04,HEAP,free=129,min=125,max=107,psram=0,up=3
+19:28:04,ENV,temp_c=71,cpu=240,up=3
+19:28:07,WIFI,ev=up,rssi=-25,ch=3,ip=192.168.2.105,up=7
+19:37:39,TIME,ev=sync,src=ntp,jumped=571,up=8
+19:38:38,AUDIO,ev=start,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=67
+19:39:35,VOLT,mv=4120,pct=91,soc=98,st=dis,win=84,up=123
+19:41:36,VOLT,mv=4112,pct=90,soc=97,st=dis,win=92,up=244
+19:42:09,AUDIO,ev=eof,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=277
+19:42:09,VOLT,mv=4176,pct=97,soc=100,st=dis,win=92,at=eof,up=277
+19:42:09,AUDIO,ev=start,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=277
+19:43:37,VOLT,mv=4088,pct=87,soc=95,st=dis,win=116,up=365
+19:43:38,IDLE,after_s=300,heap=51,up=366
+19:43:38,WIFI,ev=down,rssi_last=-26,up_s=359,up=366
+19:45:55,AUDIO,ev=eof,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=504
+19:45:55,VOLT,mv=4200,pct=100,soc=100,st=dis,win=116,at=eof,up=504
+19:45:55,AUDIO,ev=start,file=death_by_glamour.mp3,up=504
+19:48:12,AUDIO,ev=eof,file=death_by_glamour.mp3,up=641
+19:48:12,VOLT,mv=4184,pct=98,soc=100,st=dis,win=112,at=eof,up=641
+19:48:12,AUDIO,ev=start,file=lost_woods.mp3,up=641
+19:50:41,AUDIO,ev=eof,file=lost_woods.mp3,up=790
+19:50:41,VOLT,mv=4184,pct=98,soc=100,st=dis,win=112,at=eof,up=790
+19:50:42,AUDIO,ev=start,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=790
+19:54:25,AUDIO,ev=eof,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=1014
+19:54:25,VOLT,mv=4184,pct=98,soc=100,st=dis,win=52,at=eof,up=1014
+19:37:39,BOOT,reason=POWERON,build=64,boot=354,src=ntp,synced=0,heap=142,sd=1,prev=-,downtime=-1,why=-,up=2
+19:37:39,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=2
+19:37:40,VOLT,mv=4168,pct=96,soc=100,st=unk,win=0,up=2
+19:37:40,HEAP,free=129,min=125,max=107,psram=0,up=2
+19:37:40,ENV,temp_c=72,cpu=240,up=2
+19:37:44,WIFI,ev=up,rssi=-26,ch=3,ip=192.168.2.105,up=6
+19:58:11,TIME,ev=sync,src=ntp,jumped=1225,up=9
+19:58:27,AUDIO,ev=start,file=Glenn Gatsby - Somebodys Watching Me (Electro Swing Mix) __ Spooky Swing 2023.mp3,up=26
+20:00:04,VOLT,mv=4152,pct=94,soc=100,st=dis,win=76,up=123
+20:01:14,AUDIO,ev=eof,file=Glenn Gatsby - Somebodys Watching Me (Electro Swing Mix) __ Spooky Swing 2023.mp3,up=192
+20:01:14,VOLT,mv=4168,pct=96,soc=100,st=dis,win=76,at=eof,up=192
+20:01:14,AUDIO,ev=start,file=Jade_Moon_Upon_a_Sea_of_Clouds_Disc_1_Glazed_Moon_Over_the_Tides｜Genshin.mp3,up=192
+20:02:04,VOLT,mv=4152,pct=94,soc=100,st=dis,win=76,up=243
+20:04:05,VOLT,mv=4160,pct=95,soc=100,st=dis,win=76,up=364
+20:04:38,IDLE,after_s=300,heap=51,up=397
+20:04:39,WIFI,ev=down,rssi_last=-26,up_s=390,up=397
+20:05:57,AUDIO,ev=stop,file=Jade_Moon_Upon_a_Sea_of_Clouds_Disc_1_Glazed_Moon_Over_the_Tides｜Genshin.mp3,up=476
+20:05:57,VOLT,mv=4184,pct=98,soc=100,st=dis,win=76,at=eof,up=476
+20:06:01,WIFI,ev=up,rssi=-26,ch=3,ip=192.168.2.105,up=479
+20:06:06,VOLT,mv=4176,pct=97,soc=100,st=dis,win=76,up=484
+20:06:16,IDLE,after_s=300,heap=114,up=494
+20:06:16,WIFI,ev=down,rssi_last=-26,up_s=15,up=495
+20:06:17,SLEEP,after_s=300,heap=159,up=495
+20:11:17,SLEEP,after_s=300,heap=164,up=795
+20:21:22,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=1398
+20:31:24,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=2001
+20:36:16,VOLT,mv=4232,pct=100,soc=100,st=full,win=44,up=2292
+20:41:27,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=2603
+20:51:30,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=3206
+20:58:12,HEAP,free=164,min=9,max=43,psram=0,up=3608
+20:58:12,ENV,temp_c=66,cpu=240,up=3608
+21:01:33,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=3809
+21:06:24,VOLT,mv=4216,pct=100,soc=100,st=full,win=44,up=4100
+21:11:36,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=4412
+21:21:38,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=5014
+21:31:41,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=5617
+21:36:32,VOLT,mv=4064,pct=84,soc=94,st=full,win=20,up=5908
+21:41:44,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=6220
+21:51:47,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=6823
+21:58:18,HEAP,free=164,min=9,max=43,psram=0,up=7214
+21:58:18,ENV,temp_c=67,cpu=240,up=7214
+22:01:49,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=7425
+22:06:41,VOLT,mv=4180,pct=97,soc=100,st=full,win=184,up=7717
+22:06:47,WAKE,cause=gpio,slept_s=296,cycles=30,heap=164,sd=1,up=7723
+22:06:51,WIFI,ev=up,rssi=-26,ch=3,ip=192.168.2.105,up=7727
+22:08:37,VOLT,mv=4152,pct=94,soc=100,st=full,win=152,up=7837
+22:10:37,VOLT,mv=4168,pct=96,soc=100,st=full,win=152,up=7957
+22:11:43,IDLE,after_s=300,heap=120,up=8023
+22:11:44,WIFI,ev=down,rssi_last=-27,up_s=296,up=8024
+22:11:44,SLEEP,after_s=300,heap=164,up=8024
+22:21:46,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=8627
+22:31:49,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=9230
+22:40:41,VOLT,mv=4228,pct=100,soc=100,st=full,win=40,up=9762
+22:41:52,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=9832
+22:46:05,WAKE,cause=gpio,slept_s=251,cycles=26,heap=164,sd=1,up=10085
+22:46:05,VOLT,mv=4136,pct=92,soc=99,st=full,win=92,up=10085
+22:46:08,WIFI,ev=up,rssi=-26,ch=3,ip=192.168.2.105,up=10089
+22:48:05,VOLT,mv=4184,pct=98,soc=100,st=full,win=92,up=10206
+22:50:05,VOLT,mv=4180,pct=97,soc=100,st=full,win=92,up=10326
+22:46:09,BOOT,reason=POWERON,build=64,boot=355,src=ntp,synced=0,heap=142,sd=1,prev=-,downtime=-1,why=-,up=1
+22:46:09,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=1
+22:46:10,VOLT,mv=4168,pct=96,soc=100,st=unk,win=0,up=1
+22:46:10,HEAP,free=129,min=125,max=107,psram=0,up=1
+22:46:10,ENV,temp_c=73,cpu=240,up=1
+22:46:13,WIFI,ev=up,rssi=-26,ch=3,ip=192.168.2.105,up=5
+22:52:38,TIME,ev=sync,src=ntp,jumped=384,up=6
+22:54:17,AUDIO,ev=start,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=105
+22:54:33,VOLT,mv=4076,pct=86,soc=95,st=dis,win=184,up=122
+22:55:38,AUDIO,ev=pause,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=187
+22:55:38,VOLT,mv=4028,pct=80,soc=91,st=dis,win=204,at=eof,up=187
+22:56:34,VOLT,mv=4020,pct=80,soc=91,st=dis,win=212,up=243
+22:58:34,VOLT,mv=4024,pct=80,soc=91,st=dis,win=212,up=363
+23:00:34,VOLT,mv=4028,pct=80,soc=91,st=dis,win=212,up=483
+23:02:34,VOLT,mv=4012,pct=79,soc=90,st=dis,win=188,up=603
+23:03:12,IDLE,after_s=300,heap=115,up=640
+23:03:12,WIFI,ev=down,rssi_last=-29,up_s=635,up=641
+23:03:12,SLEEP,after_s=300,heap=159,up=641
+23:08:11,SLEEP,after_s=300,heap=164,up=940
+23:18:16,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=1543
+23:28:19,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=2146
+23:32:40,VOLT,mv=4060,pct=84,soc=94,st=dis,win=36,up=2407
+23:38:22,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=2748
+23:48:25,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=3351
+23:52:36,HEAP,free=164,min=6,max=79,psram=0,up=3602
+23:52:36,ENV,temp_c=66,cpu=240,up=3602
+23:58:27,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=3954
