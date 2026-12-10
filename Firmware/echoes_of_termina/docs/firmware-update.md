@@ -1,6 +1,8 @@
 # Firmware updates for Echoes V1 (8 MB) — scaffold
 
-**Status:** implemented scaffold, build 20 · 2026-11-26  
+> **Status:** current · verified 2026-12-09 · owner firmware
+
+**Status:** implemented scaffold, build 64 · 2026-12-09  
 **Scope:** Echoes V1 with the **N8** module (8 MB flash, dual-slot OTA) and the
 other OTA-capable board (V2). The N4 development board stays
 on UART.  
@@ -9,7 +11,7 @@ on UART.
 
 This note records the design that is now in the firmware, the console, and
 `tools/`. It is a scaffold, not a finished retail updater: the hardware path is
-built and compiles, but it still needs a bench run on a real N8R2 board, and the
+built and compiles, but it still needs a bench run on a real V1 N8 board, and the
 device has no authentication yet.
 
 ---
@@ -227,16 +229,16 @@ Example `/api/info`:
   "schema": 1,
   "device": "echoes-of-termina",
   "protocol": 1,
-  "board": "echoes-v1-n8r2",
-  "board_name": "Echoes V1 (N8R2)",
+  "board": "echoes-v1-n8",
+  "board_name": "Echoes V1 (N8)",
   "chip": "ESP32",
   "flash_mb": 8,
   "psram": false,
   "ota": true,
   "partition": "8mb-dual",
-  "fw": "0.9.0-pre",
-  "build": 20,
-  "built": "Nov 26 2026 17:53:00",
+  "fw": "0.9.1-pre",
+  "build": 64,
+  "built": "Dec  9 2026 14:24:00",
   "mac": "AA:BB:CC:DD:EE:FF",
   "hostname": "echoes",
   "features": ["wifi", "bt", "sd", "led", "ota"],
@@ -269,10 +271,10 @@ can never use.
   "present": true,
   "ready": true,
   "armed": false,
-  "bytes": 2263296,
-  "build": 20,
-  "version": "0.9.0-pre",
-  "sha256": "c081a036…",
+  "bytes": 2230816,
+  "build": 64,
+  "version": "0.9.1-pre",
+  "sha256": "1bd22ba4…",
   "reason": ""
 }
 ```
@@ -320,26 +322,41 @@ pressed by accident.
 {
   "schema": 1,
   "product": "echoes-of-termina",
-  "version": "0.9.0-pre",
-  "build": 20,
-  "generated": "2026-11-26T21:43:27Z",
+  "version": "0.9.1-pre",
+  "build": 64,
+  "generated": "2026-12-09T18:26:05Z",
   "source": "local build, no VCS",
-  "notes": "Console firmware card",
+  "notes": "Echoes V1 N8 and N4 pre-release",
   "images": [
     {
-      "board": "echoes-v1-n8r2",
-      "name": "Echoes V1 (N8R2)",
+      "board": "echoes-v1-n8",
+      "name": "Echoes V1 (N8)",
       "chip": "ESP32",
       "flash_mb": 8,
       "psram": false,
       "ota": true,
       "partition": "8mb-dual",
-      "version": "0.9.0-pre",
-      "build": 20,
-      "file": "https://pub-758fbb0c0c8d4b1aba2a21dd83aa909e.r2.dev/Echoes/Echoes_V1_N8_B20.bin",
-      "size": 2264240,
-      "sha256": "c141f177…",
+      "version": "0.9.1-pre",
+      "build": 64,
+      "file": "https://pub-758fbb0c0c8d4b1aba2a21dd83aa909e.r2.dev/Echoes/Echoes_V1_N8_B64.bin",
+      "size": 2230816,
+      "sha256": "1bd22ba4…",
       "install": ["stage"]
+    },
+    {
+      "board": "echoes-v1-n4",
+      "name": "Echoes V1 (N4)",
+      "chip": "ESP32",
+      "flash_mb": 4,
+      "psram": false,
+      "ota": false,
+      "partition": "4mb-single",
+      "version": "0.9.1-pre",
+      "build": 64,
+      "file": "https://pub-758fbb0c0c8d4b1aba2a21dd83aa909e.r2.dev/Echoes/Echoes_V1_N4_B64.bin",
+      "size": 2213520,
+      "sha256": "bfdd23b3…",
+      "install": ["uart"]
     }
   ]
 }
@@ -369,15 +386,15 @@ flags, maps each env to `.pio/build/<env>/firmware.bin`, and copies it into
 `releases/` with a build-numbered name:
 
 ```text
-releases/Echoes_V1_N8_B20.bin
-releases/Echoes_V1_N4_B20.bin
-releases/Echoes_V2_N8R2_B20.bin
+releases/Echoes_V1_N8_B64.bin
+releases/Echoes_V1_N4_B64.bin
 releases/latest.json
 releases/SHA256SUMS.txt
 ```
 
-`Echoes_V1_N8` is the N8R2 Echoes V1 build (`echoes-v1`, 8 MB). The manifest's
-`board` remains `echoes-v1-n8r2`, so the filename is only for humans.
+`Echoes_V1_N8` is the N8 Echoes V1 build (`echoes-v1`, 8 MB). Its manifest
+`board` is `echoes-v1-n8`, the same value `ECHOES_BOARD_ID` compiles in, so the
+filename is only for humans.
 
 ```powershell
 python tools/collect_firmware.py
@@ -491,7 +508,7 @@ python tools/serve_firmware.py
 3. Upload the generated files to the R2 prefix; upload `latest.json` last.
 4. Confirm every `file` listed in `latest.json` is actually uploaded; a subset
    release should be generated with `--env`, not published with dead links.
-5. Test on a real N8R2: stage, install, wait for `/api/info` to show the new
+5. Test on a real V1 N8: stage, install, wait for `/api/info` to show the new
    build, then check the old build can be restored from `/firmware.bak` or UART.
 6. Keep the previous `B<build>` files; do not overwrite a published build.
 7. Check a wrong-board image is refused and a truncated upload leaves the old
@@ -532,7 +549,7 @@ button without a tested image would be worse than an honest recovery note.
   transport, not the publisher. A signed manifest is the eventual answer.
 - **No delta updates.** Every install uploads the full ~2.2 MB app image.
 - **Compiled, not yet hardware-tested.** All release envs compile, but only
-  the N8R2 flow is the target of the next bench pass; V2 has the
+  the V1 N8 flow is the target of the next bench pass; V2 has the
   same code and needs the same checks before it is release-ready.
 
 ---
@@ -569,17 +586,17 @@ Done in this scaffold:
 - `pio run -e echoes-v2` also succeeds. The N8R2 board profile
   keeps its existing 340 B IRAM headroom (the guard warns;
   the update code itself did not move the number).
-- `tools/collect_firmware.py` produced the flat `…_B20.bin` files with the
-  expected names, board IDs, absolute R2 URLs and verifiable `SHA256SUMS.txt`.
-  Both its default `pio run` path and `--no-build` were exercised; a rerun
-  reports `keep`; `--production-only` omits the N4; `--dry-run` writes nothing.
+- `tools/collect_firmware.py --no-build` produced the flat `…_B64.bin` files for
+  `echoes-v1` and `echoes-v1-n4` with the expected names, board IDs, absolute R2
+  URLs and verifiable `SHA256SUMS.txt`. A rerun reports `keep`;
+  `--production-only` omits the N4; `--dry-run` writes nothing.
 - `tools/make_firmware_manifest.py` still produces the versioned layout.
 - Embedded page JavaScript passes `node --check`.
 - `tools/serve_firmware.py` serves the release folder with CORS.
 
 Still needed on hardware:
 
-1. Stage a matching N8R2 image from the console; confirm `/api/firmware` shows
+1. Stage a matching V1 N8 image from the console; confirm `/api/firmware` shows
    `ready: true` and `/firmware.meta` contains the device-computed SHA.
 2. Press **Install update**; confirm the serial log shows `[SD-UPDATE]`, the board
    reboots once into the new build, and `/api/info` changes.
@@ -595,7 +612,7 @@ Still needed on hardware:
 1. **Publish the first `releases/` batch** to R2, configure bucket CORS, upload
    `latest.json` last, and confirm the console can read both the manifest and a
    `.bin` from `http://echoes.local`.
-2. **Bench the flow** on the N8R2 with a real SD card and a real browser. The
+2. **Bench the flow** on the V1 N8 with a real SD card and a real browser. The
    compile is not a substitute for the power-cut tests.
 3. **Add a device token/PIN** before any retail unit. The firmware card makes
    remote bricking easier, so the trust boundary has to move with it.

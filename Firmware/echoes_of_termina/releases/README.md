@@ -1,5 +1,7 @@
 # Firmware releases (generated)
 
+> **Status:** current · verified 2026-12-09 · owner firmware
+
 This folder is the publishable side of the console's **Check for updates**
 button and the version-control point for build-numbered images. It is written by:
 
@@ -14,13 +16,12 @@ already has the images and you do not want an incremental rebuild:
 python tools/collect_firmware.py --no-build
 ```
 
-Layout (build 20 example):
+Layout (build 64 example):
 
 ```text
 releases/
-├── Echoes_V1_N8_B20.bin
-├── Echoes_V1_N4_B20.bin
-├── Echoes_V2_N8R2_B20.bin
+├── Echoes_V1_N8_B64.bin
+├── Echoes_V1_N4_B64.bin
 ├── latest.json
 └── SHA256SUMS.txt
 ```
