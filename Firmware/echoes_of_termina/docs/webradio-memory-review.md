@@ -1,5 +1,7 @@
 # Reference review — how ESP32_WebRadio fits Wi-Fi + I2S without PSRAM
 
+> **Status:** historical · verified 2026-12-02 · owner firmware
+
 **Status:** review · `[MEM]` probes (build 12) · `send_P` + FTP-off + 28-LED default
 (build 13) · vendored audioI2S, DMA 8×512 + flush clamp (build 14) · standby
 telemetry fix + STA-first Wi-Fi (build 15) · recalibrated radio gates (build 16) ·

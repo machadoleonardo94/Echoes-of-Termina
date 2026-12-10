@@ -1,5 +1,7 @@
 # Gesture map v3 — wall product (TOUCH1 only)
 
+> **Status:** current · verified 2026-11-27 · owner firmware
+
 **Status:** **implemented** — build 38, 2026-11-27. Every package in §8.1 has
 landed and, except the deferred items listed in §10, has been exercised on the
 bench. The design sections below were written first and the "landed in build N"

@@ -1,5 +1,7 @@
 # Marajoara V3 — session notes, 2026-11-17
 
+> **Status:** historical · verified 2026-11-20 · owner hardware
+
 > **Snapshot (2026-11-17), annotated 2026-11-20:** the figures below describe the files as they were
 > that day — 121 footprints, unrouted. The board as built has 155 footprints, 758 track segments, 185
 > vias and 132 nets; see [`Production review.md`](Production%20review.md). All the design documents,

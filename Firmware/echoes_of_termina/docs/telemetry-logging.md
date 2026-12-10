@@ -1,5 +1,7 @@
 # Telemetry and timestamped logs — roadmap
 
+> **Status:** historical · verified 2026-12-09 · owner firmware
+
 Status: **implemented through phase 6** (build 19). Phases 1–2 are verified on
 hardware; phases 3–6 still need the runtime pass (30 min idle, a mode switch, a
 playback, a staged update, then a soak). The earlier "design only" status is

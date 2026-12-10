@@ -1,5 +1,7 @@
 # Marajoara V3 — design documents
 
+> **Status:** current · verified 2026-11-21 · owner hardware
+
 Everything here describes the mask board as built. Read them in this order:
 
 | File | What it is | Status |

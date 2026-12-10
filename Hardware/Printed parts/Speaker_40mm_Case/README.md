@@ -1,5 +1,7 @@
 # 40 mm speaker case — evaluation & build package
 
+> **Status:** current · verified 2026-10-08 · owner hardware
+
 Parametric OpenSCAD case for the **2 W / 8 Ω, Ø40 mm × 20 mm deep** miniature
 speaker, split into **two FDM-printed parts that are glued together**. The
 driver itself is glued into the baffle (no screws), so the case has no visible

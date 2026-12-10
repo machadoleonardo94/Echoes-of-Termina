@@ -1,5 +1,7 @@
 # Telemetry log — format contract
 
+> **Status:** current · verified 2026-12-09 · owner firmware
+
 Reference for the opt-in event log. The design rationale is in
 [telemetry-logging.md](telemetry-logging.md); this file is what a reader (or a
 script) can rely on.

@@ -1,5 +1,7 @@
 # Two-button interface — evaluation
 
+> **Status:** historical · verified 2026-11-27 · owner firmware
+
 > **Historical from 2026-11-27 (build 26 onwards).** The shipped interface is the
 > single-input wall map in [`gesture-map-v3.md`](gesture-map-v3.md): TOUCH1 carries
 > the whole user interface and PROG is a service button. This note is kept because

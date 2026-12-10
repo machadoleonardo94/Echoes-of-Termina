@@ -1,5 +1,7 @@
 # Echoes Wi-Fi console — evaluation
 
+> **Status:** historical · verified 2026-11-25 · owner firmware
+
 **Status:** evaluation / proposal · 2026-11-25 · partially implemented through build 21
 
 **Firmware update scaffold:** the firmware card, `/api/info`, `/api/firmware`,
@@ -20,7 +22,7 @@ single console for every board. The console belongs on the device; the 4 MB
 This note evaluates the Lightpack console as a reference, audits what Echoes
 already has, and proposes a console shape, API additions, a four-image release
 manifest, and a realistic 4 MB update plan. It builds on the earlier analysis in
-[`Browser tool/README.md`](../../../Browser%20tool/README.md), which reached the
+[`Executable/browser/README.md`](../../../Executable/browser/README.md), which reached the
 same conclusion for the editor: a hosted HTTPS page cannot talk to
 `http://echoes.local`.
 
@@ -262,7 +264,7 @@ manifest**, not from a list of environments in JavaScript.
 ### 2.6 The prior documentation
 
 The Browser-tool README's section
-[“The part that bites: a hosted page cannot talk to `echoes.local`”](../../../Browser%20tool/README.md)
+[“The part that bites: a hosted page cannot talk to `echoes.local`”](../../../Executable/browser/README.md)
 already laid out the architecture:
 
 - hosted HTTPS → mixed content;
@@ -1324,7 +1326,7 @@ Test on a real phone at 360 px, not only desktop DevTools.
   `docs/four-mb-n4.md`, `partitions_4mb.csv`, `partitions_8mb.csv`,
   `partitions_16mb.csv`, `platformio.ini`.
 - Echoes release: `dist/v0.8.0-pre/RELEASE-NOTES.md`, `SHA256SUMS.txt`,
-  `Browser tool/README.md`, `Browser tool/js/app.js`.
+  `Executable/browser/README.md`, `Executable/browser/js/app.js`.
 - Desktop pairing: `Executable/echoes/core/device_discovery.py`,
   `core/device_media.py`, `ui/main_window.py`.
 

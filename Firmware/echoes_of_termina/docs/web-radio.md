@@ -1,5 +1,7 @@
 # Web radio — feasibility and implementation
 
+> **Status:** current · verified 2026-11-26 · owner firmware
+
 **Status:** implemented, experimental · 2026-11-26 · build 19  
 **Question:** can Echoes play an internet radio stream, and can the console hold a
 custom URL plus three favorites?  

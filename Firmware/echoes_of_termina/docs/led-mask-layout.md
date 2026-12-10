@@ -1,5 +1,7 @@
 # Mask layouts for the 28-LED face
 
+> **Status:** current · verified 2026-12-01 · owner firmware
+
 **Status:** implemented, build 52 · 2026-12-01
 **Source of truth:** [`src/services/led_layout.h`](../src/services/led_layout.h). This note
 explains why the tables are shaped the way they are and how to read them; the tables

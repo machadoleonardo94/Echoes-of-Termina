@@ -1,5 +1,7 @@
 # Power saving / standby
 
+> **Status:** current · verified 2026-11-27 · owner firmware
+
 **Status:** implemented and exercised on the N4 bench board (builds 23-32,
 2026-11-27). The stage transitions, the wake path and the on-demand standby have
 all been seen in a serial capture; the **current draw figures are still targets**,

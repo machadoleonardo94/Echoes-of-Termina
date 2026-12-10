@@ -1,5 +1,7 @@
 # Echoes V1 on a 4 MB (N4) module
 
+> **Status:** current · verified 2026-12-01 · owner firmware
+
 Status: **development-only target.** The N4 profile exists to debug the single
 N4 bench device and exercise test functions; it is not a production SKU.
 The production module is the 8 MB N8R2 part, which keeps the dual-slot OTA

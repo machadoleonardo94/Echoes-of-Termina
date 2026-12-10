@@ -1,5 +1,7 @@
 # Production review — Marajoara V3
 
+> **Status:** current · verified 2026-11-20 · owner hardware
+
 Written 2026-11-18, at the point where the schematic is closed, the board is routed and DRC-clean, and
 the fabrication outputs have been generated. This is the third and last of the design reports:
 

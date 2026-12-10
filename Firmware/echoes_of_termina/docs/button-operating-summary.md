@@ -1,5 +1,7 @@
 # Button interface — operating summary
 
+> **Status:** historical · verified 2026-11-27 · owner firmware
+
 > **Historical from 2026-11-27 (build 26 onwards).** The shipped interface is the
 > single-input wall map in [`gesture-map-v3.md`](gesture-map-v3.md). This note is kept
 > as the *gesture-recognition* reference, which did not change: debounce, the 50 ms

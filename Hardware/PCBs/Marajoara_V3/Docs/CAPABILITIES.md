@@ -1,5 +1,7 @@
 # Marajoara V3 — hardware capabilities
 
+> **Status:** current · verified 2026-11-20 · owner hardware
+
 **What this is:** the reference sheet for what the board *can do*, with the numbers the firmware and
 the bench are allowed to expect. It is written to be checked against the layout: §16 is a checklist of
 things that are real only once copper exists.

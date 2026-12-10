@@ -1,5 +1,7 @@
 # Marajoara V3 — layout review
 
+> **Status:** historical · verified 2026-11-20 · owner hardware
+
 > **Snapshot (2026-11-18), annotated 2026-11-20:** the counts in §1 describe that day's board (153
 > footprints, 755 tracks, 185 vias). The current files carry 155 footprints and 758 track segments.
 > [`CAPABILITIES.md`](CAPABILITIES.md) now lives in this folder too.

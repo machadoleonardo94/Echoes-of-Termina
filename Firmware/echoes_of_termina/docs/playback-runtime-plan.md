@@ -1,5 +1,7 @@
 # Measuring playback runtime on battery — telemetry plan
 
+> **Status:** draft · verified 2026-12-08 · owner firmware
+
 The question is one number: **how long does the board play music from a full
 charge?** To answer it after the fact, four facts have to survive a power cut.
 

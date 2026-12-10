@@ -1,5 +1,7 @@
 # Marajoara V3 — pinout and why it is what it is
 
+> **Status:** historical · verified 2026-11-20 · owner hardware
+
 > **Status (2026-11-20): historical.** This file was written before the board was routed; the counts
 > in the next paragraph (121 footprints, 0 tracks, 0 vias) are the pre-route state it analysed, and
 > several findings below (F1–F5, F9) were resolved or superseded by the 2026-11-18 routing revision.

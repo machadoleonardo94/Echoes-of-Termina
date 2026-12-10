@@ -1,5 +1,7 @@
 # Work order — battery run 12-02 → 12-08: what is already in the tree, what is not
 
+> **Status:** current · verified 2026-12-09 · owner firmware
+
 Handoff from the 2026-12-08 analysis. The items marked as built in §1 are in
 this release; the rest is still open. §3 lists what remains. §5 is how to prove
 each item on the bench.
