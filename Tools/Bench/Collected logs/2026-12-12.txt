@@ -1,0 +1,351 @@
+00:02:21,VOLT,mv=4184,pct=98,soc=100,st=full,win=16,up=108090
+00:03:21,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=108150
+00:04:12,HEAP,free=164,min=44,max=107,psram=0,up=108200
+00:04:12,ENV,temp_c=64,cpu=240,up=108200
+00:13:24,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=108753
+00:23:27,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=109356
+00:32:30,VOLT,mv=4184,pct=98,soc=100,st=full,win=28,up=109898
+00:33:30,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=109959
+00:43:33,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=110561
+00:53:35,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=111164
+01:02:38,VOLT,mv=4184,pct=98,soc=100,st=full,win=8,up=111707
+01:03:38,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=111767
+01:04:19,HEAP,free=164,min=44,max=107,psram=0,up=111807
+01:04:19,ENV,temp_c=64,cpu=240,up=111807
+01:13:41,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=112370
+01:23:44,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=112973
+01:32:47,VOLT,mv=4180,pct=97,soc=100,st=full,win=40,up=113515
+01:33:47,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=113575
+01:43:50,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=114178
+01:53:52,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=114781
+02:02:55,VOLT,mv=4176,pct=97,soc=100,st=full,win=20,up=115323
+02:03:55,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=115384
+02:04:25,HEAP,free=164,min=44,max=107,psram=0,up=115414
+02:04:25,ENV,temp_c=64,cpu=240,up=115414
+02:13:58,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=115987
+02:24:01,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=116589
+02:33:03,VOLT,mv=4168,pct=96,soc=100,st=full,win=36,up=117132
+02:34:04,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=117192
+02:44:07,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=117795
+02:54:09,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=118398
+03:03:12,VOLT,mv=4168,pct=96,soc=100,st=full,win=28,up=118940
+03:04:12,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=119001
+03:04:32,HEAP,free=164,min=44,max=107,psram=0,up=119021
+03:04:32,ENV,temp_c=63,cpu=240,up=119021
+03:14:15,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=119603
+03:24:18,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=120206
+03:33:20,VOLT,mv=4156,pct=95,soc=100,st=full,win=44,up=120749
+03:34:21,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=120809
+03:44:23,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=121412
+03:54:26,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=122014
+04:03:29,VOLT,mv=4164,pct=96,soc=100,st=full,win=28,up=122557
+04:04:29,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=122617
+04:04:39,HEAP,free=164,min=44,max=107,psram=0,up=122627
+04:04:39,ENV,temp_c=64,cpu=240,up=122627
+04:14:32,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=123220
+04:24:35,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=123823
+04:33:37,VOLT,mv=4156,pct=95,soc=100,st=full,win=24,up=124365
+04:34:37,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=124426
+04:44:40,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=125028
+04:54:43,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=125631
+05:03:46,VOLT,mv=4136,pct=92,soc=99,st=full,win=64,up=126174
+05:04:46,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=126234
+05:04:46,HEAP,free=164,min=44,max=107,psram=0,up=126234
+05:04:46,ENV,temp_c=64,cpu=240,up=126234
+05:14:49,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=126837
+05:24:52,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=127440
+05:33:54,VOLT,mv=4140,pct=93,soc=99,st=full,win=48,up=127982
+05:34:54,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=128042
+05:44:57,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=128645
+05:55:00,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=129248
+06:04:03,VOLT,mv=4140,pct=93,soc=99,st=full,win=72,up=129791
+06:04:53,HEAP,free=164,min=44,max=107,psram=0,up=129841
+06:04:53,ENV,temp_c=63,cpu=240,up=129841
+06:05:03,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=129851
+06:15:06,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=130454
+06:25:08,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=131056
+06:34:11,VOLT,mv=4232,pct=100,soc=100,st=full,win=8,up=131599
+06:35:11,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=131659
+06:45:14,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=132262
+06:55:17,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=132865
+07:04:19,VOLT,mv=4240,pct=100,soc=100,st=full,win=32,up=133407
+07:05:00,HEAP,free=164,min=44,max=107,psram=0,up=133447
+07:05:00,ENV,temp_c=64,cpu=240,up=133447
+07:05:20,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=133468
+07:15:23,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=134070
+07:25:25,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=134673
+07:34:28,VOLT,mv=4200,pct=100,soc=100,st=full,win=64,up=135216
+07:35:28,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=135276
+07:45:31,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=135879
+07:55:34,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=136482
+08:04:36,VOLT,mv=4196,pct=99,soc=100,st=full,win=40,up=137024
+08:05:06,HEAP,free=164,min=44,max=107,psram=0,up=137054
+08:05:06,ENV,temp_c=64,cpu=240,up=137054
+08:05:37,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=137084
+08:15:39,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=137687
+08:25:42,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=138290
+08:34:45,VOLT,mv=4184,pct=98,soc=100,st=full,win=20,up=138832
+08:35:45,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=138893
+08:45:48,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=139496
+08:55:51,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=140098
+09:04:53,VOLT,mv=4184,pct=98,soc=100,st=full,win=4,up=140641
+09:05:13,HEAP,free=164,min=44,max=107,psram=0,up=140661
+09:05:13,ENV,temp_c=64,cpu=240,up=140661
+09:05:54,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=140701
+09:15:56,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=141304
+09:25:59,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=141907
+09:35:02,VOLT,mv=4184,pct=98,soc=100,st=full,win=32,up=142449
+09:36:02,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=142510
+09:46:05,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=143112
+09:56:08,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=143715
+10:05:10,VOLT,mv=4140,pct=93,soc=99,st=full,win=44,up=144258
+10:05:20,HEAP,free=164,min=44,max=107,psram=0,up=144268
+10:05:20,ENV,temp_c=63,cpu=240,up=144268
+10:06:10,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=144318
+10:16:13,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=144921
+10:26:16,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=145523
+10:35:19,VOLT,mv=4180,pct=97,soc=100,st=full,win=12,up=146066
+10:36:19,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=146126
+10:46:22,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=146729
+10:56:24,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=147332
+11:05:27,VOLT,mv=4176,pct=97,soc=100,st=full,win=16,up=147874
+11:05:27,HEAP,free=164,min=44,max=107,psram=0,up=147874
+11:05:27,ENV,temp_c=53,cpu=240,up=147874
+11:06:27,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=147935
+11:16:30,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=148537
+11:26:33,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=149140
+11:35:35,VOLT,mv=4168,pct=96,soc=100,st=full,win=24,up=149683
+11:36:36,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=149743
+11:46:39,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=150346
+11:56:41,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=150949
+12:05:34,HEAP,free=164,min=44,max=107,psram=0,up=151481
+12:05:34,ENV,temp_c=64,cpu=240,up=151481
+12:05:44,VOLT,mv=4168,pct=96,soc=100,st=full,win=20,up=151491
+12:06:44,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=151551
+12:16:47,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=152154
+12:26:50,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=152757
+12:35:52,VOLT,mv=4168,pct=96,soc=100,st=full,win=80,up=153299
+12:36:53,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=153360
+12:46:55,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=153963
+12:56:58,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=154565
+13:05:41,HEAP,free=164,min=44,max=107,psram=0,up=155088
+13:05:41,ENV,temp_c=64,cpu=240,up=155088
+13:06:01,VOLT,mv=4164,pct=96,soc=100,st=full,win=16,up=155108
+13:07:01,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=155168
+13:17:04,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=155771
+13:27:07,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=156374
+13:36:09,VOLT,mv=4152,pct=94,soc=100,st=full,win=24,up=156916
+13:37:09,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=156977
+13:46:50,WAKE,cause=gpio,slept_s=577,cycles=58,heap=164,sd=1,up=157557
+13:46:50,VOLT,mv=4192,pct=99,soc=100,st=full,win=52,up=157557
+13:46:54,WIFI,ev=up,rssi=-28,ch=3,ip=192.168.2.105,up=157561
+13:46:46,WDT,stall_ms=10017,heap=119,up=157573
+13:48:31,VOLT,mv=4200,pct=100,soc=100,st=full,win=84,up=157678
+13:48:59,WIFI,ev=down,rssi_last=-25,up_s=145,up=157706
+13:49:00,SLEEP,reason=gesture,heap=163,up=157706
+13:49:33,WAKE,cause=gpio,slept_s=36,cycles=4,heap=163,sd=1,up=157743
+13:49:37,WIFI,ev=up,rssi=-28,ch=3,ip=192.168.2.105,up=157747
+13:49:52,WDT,stall_ms=10015,heap=119,up=157758
+13:49:37,BOOT,reason=POWERON,build=64,boot=373,src=ntp,synced=0,heap=142,sd=1,prev=-,downtime=-1,why=-,up=1
+13:49:37,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=1
+13:49:38,VOLT,mv=4128,pct=92,soc=98,st=unk,win=0,up=1
+13:49:38,HEAP,free=129,min=125,max=107,psram=0,up=1
+13:49:38,ENV,temp_c=69,cpu=240,up=1
+13:49:42,WIFI,ev=up,rssi=-31,ch=3,ip=192.168.2.105,up=5
+13:51:39,BOOT,reason=POWERON,build=64,boot=374,src=ntp,synced=0,heap=142,sd=1,prev=-,downtime=-1,why=-,up=2
+13:51:39,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=2
+13:51:40,VOLT,mv=4136,pct=92,soc=99,st=unk,win=0,up=2
+13:51:40,HEAP,free=129,min=127,max=107,psram=0,up=2
+13:51:40,ENV,temp_c=68,cpu=240,up=2
+13:51:44,WIFI,ev=up,rssi=-20,ch=3,ip=192.168.2.105,up=6
+14:00:13,TIME,ev=sync,src=ntp,jumped=509,up=7
+14:00:17,AUDIO,ev=start,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=12
+14:00:17,AUDIO,ev=state,running=1,rate=16000,ch=2,bits=16,vol=6,drop=0,frames=2048,t=0,rail=4076,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Ros,up=12
+14:02:08,VOLT,mv=4088,pct=87,soc=95,st=dis,win=96,up=123
+14:03:48,AUDIO,ev=eof,file=_ElectroSwing __ Jamie Berry - Peeping Tom Feat. Rosie Harte.mp3,up=223
+14:03:48,VOLT,mv=4088,pct=87,soc=95,st=dis,win=100,at=eof,up=223
+14:03:48,AUDIO,ev=start,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=223
+14:03:57,AUDIO,ev=state,running=1,rate=48000,ch=2,bits=16,vol=6,drop=0,frames=10278528,t=3,rail=4040,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=232
+14:04:09,VOLT,mv=4072,pct=85,soc=94,st=dis,win=100,up=244
+14:05:17,IDLE,after_s=300,heap=55,up=312
+14:05:17,WIFI,ev=down,rssi_last=-20,up_s=305,up=312
+14:07:02,AUDIO,ev=stop,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=417
+14:07:02,VOLT,mv=4100,pct=88,soc=96,st=dis,win=108,at=eof,up=417
+14:07:02,VOLT,mv=4084,pct=87,soc=95,st=dis,win=108,up=417
+14:07:06,WIFI,ev=up,rssi=-18,ch=3,ip=192.168.2.105,up=420
+14:07:06,AUDIO,ev=start,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=421
+14:07:09,AUDIO,ev=state,running=1,rate=16000,ch=2,bits=16,vol=6,drop=0,frames=2048,t=0,rail=4080,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=424
+14:07:39,AUDIO,ev=start,file=death_by_glamour.mp3,up=453
+14:07:39,AUDIO,ev=state,running=1,rate=48000,ch=2,bits=16,vol=6,drop=0,frames=1203328,t=0,rail=4080,file=death_by_glamour.mp3,up=454
+14:07:41,AUDIO,ev=start,file=lost_woods.mp3,up=456
+14:07:49,AUDIO,ev=state,running=1,rate=48000,ch=2,bits=16,vol=6,drop=0,frames=1678848,t=7,rail=4080,file=lost_woods.mp3,up=464
+14:09:03,VOLT,mv=4080,pct=86,soc=95,st=dis,win=124,up=538
+14:10:10,AUDIO,ev=eof,file=lost_woods.mp3,up=605
+14:10:10,VOLT,mv=4044,pct=82,soc=92,st=dis,win=56,at=eof,up=605
+14:10:11,AUDIO,ev=start,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=605
+14:10:19,AUDIO,ev=state,running=1,rate=44100,ch=2,bits=16,vol=6,drop=0,frames=8576512,t=2,rail=4080,file=Alice Francis - Katzenjammer (Bbop Future Swing R,up=614
+14:11:03,VOLT,mv=4052,pct=83,soc=93,st=dis,win=56,up=658
+14:12:26,AUDIO,ev=pause,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=741
+14:12:26,VOLT,mv=4028,pct=80,soc=91,st=dis,win=100,at=eof,up=741
+14:13:04,VOLT,mv=4052,pct=83,soc=93,st=dis,win=100,up=778
+14:13:12,AUDIO,ev=resume,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=787
+14:13:12,VOLT,mv=4048,pct=83,soc=93,st=dis,win=100,at=eof,up=787
+14:14:44,AUDIO,ev=eof,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=879
+14:14:44,VOLT,mv=4060,pct=84,soc=94,st=dis,win=84,at=eof,up=879
+14:14:44,AUDIO,ev=start,file=Astronomia 2K19 Radio Edit.mp3,up=879
+14:14:49,AUDIO,ev=state,running=1,rate=44100,ch=2,bits=16,vol=6,drop=0,frames=18408320,t=3,rail=4076,file=Astronomia 2K19 Radio Edit.mp3,up=884
+14:15:04,VOLT,mv=4064,pct=84,soc=94,st=dis,win=80,up=899
+14:15:45,AUDIO,ev=pause,file=Astronomia 2K19 Radio Edit.mp3,up=940
+14:15:45,VOLT,mv=4032,pct=81,soc=92,st=dis,win=80,at=eof,up=940
+14:16:24,AUDIO,ev=resume,file=Astronomia 2K19 Radio Edit.mp3,up=979
+14:16:24,VOLT,mv=4044,pct=82,soc=92,st=dis,win=76,at=eof,up=979
+14:16:53,AUDIO,ev=start,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1008
+14:17:00,AUDIO,ev=state,running=1,rate=48000,ch=2,bits=16,vol=6,drop=0,frames=22211968,t=1,rail=4040,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Elec,up=1014
+14:17:03,AUDIO,ev=pause,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1018
+14:17:03,VOLT,mv=4072,pct=85,soc=94,st=dis,win=76,at=eof,up=1018
+14:17:05,VOLT,mv=4048,pct=83,soc=93,st=dis,win=76,up=1020
+14:17:09,AUDIO,ev=stop,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1024
+14:17:09,VOLT,mv=4080,pct=86,soc=95,st=chg,win=52,at=eof,up=1024
+14:17:10,WIFI,ev=down,rssi_last=-50,up_s=603,up=1024
+14:17:10,SLEEP,reason=gesture,heap=164,up=1025
+14:17:12,WAKE,cause=gpio,slept_s=2,cycles=1,heap=164,sd=1,up=1027
+14:17:15,WIFI,ev=up,rssi=-47,ch=3,ip=192.168.2.105,up=1031
+14:17:22,AUDIO,ev=start,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1037
+14:17:22,AUDIO,ev=state,running=1,rate=16000,ch=2,bits=16,vol=6,drop=0,frames=2048,t=0,rail=4052,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro ,up=1037
+14:17:38,AUDIO,ev=start,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1053
+14:17:42,AUDIO,ev=state,running=1,rate=48000,ch=2,bits=16,vol=6,drop=0,frames=646912,t=1,rail=4024,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swin,up=1057
+14:17:47,AUDIO,ev=start,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=1062
+14:17:52,AUDIO,ev=state,running=1,rate=44100,ch=2,bits=16,vol=6,drop=0,frames=966912,t=1,rail=4044,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX),up=1067
+14:18:00,AUDIO,ev=pause,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=1075
+14:18:00,VOLT,mv=4036,pct=81,soc=92,st=chg,win=52,at=eof,up=1075
+14:18:10,AUDIO,ev=stop,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=1085
+14:18:10,VOLT,mv=4044,pct=82,soc=92,st=chg,win=48,at=eof,up=1085
+14:18:10,WIFI,ev=down,rssi_last=-47,up_s=53,up=1085
+14:18:10,SLEEP,reason=gesture,heap=164,up=1085
+14:28:13,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=1688
+14:38:15,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=2291
+14:44:38,WAKE,cause=gpio,slept_s=381,cycles=39,heap=164,sd=1,up=2674
+14:44:39,VOLT,mv=4080,pct=86,soc=95,st=dis,win=56,up=2674
+14:44:42,WIFI,ev=up,rssi=-57,ch=3,ip=192.168.2.105,up=2677
+14:46:39,VOLT,mv=4064,pct=84,soc=94,st=dis,win=72,up=2794
+14:48:39,VOLT,mv=4076,pct=86,soc=95,st=dis,win=72,up=2914
+14:49:39,IDLE,after_s=300,heap=120,up=2974
+14:49:39,WIFI,ev=down,rssi_last=-56,up_s=296,up=2974
+14:49:39,SLEEP,after_s=301,heap=164,up=2975
+14:59:41,WAKE,cause=timer,slept_s=600,cycles=60,heap=164,sd=1,up=3577
+15:00:11,HEAP,free=164,min=35,max=47,psram=0,up=3608
+15:00:11,ENV,temp_c=65,cpu=240,up=3608
+15:02:26,WAKE,cause=gpio,slept_s=163,cycles=17,heap=164,sd=1,up=3742
+15:02:26,VOLT,mv=4080,pct=86,soc=95,st=dis,win=68,up=3742
+15:02:29,WIFI,ev=up,rssi=-25,ch=3,ip=192.168.2.105,up=3746
+15:04:27,VOLT,mv=4032,pct=81,soc=92,st=dis,win=116,up=3862
+15:06:27,VOLT,mv=4060,pct=84,soc=94,st=dis,win=120,up=3982
+15:07:32,IDLE,after_s=300,heap=120,up=4047
+15:07:32,WIFI,ev=down,rssi_last=-29,up_s=301,up=4048
+15:07:32,SLEEP,after_s=301,heap=164,up=4048
+15:02:30,BOOT,reason=POWERON,build=64,boot=375,src=ntp,synced=0,heap=142,sd=1,prev=-,downtime=-1,why=-,up=2
+15:02:30,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=2
+15:02:31,VOLT,mv=4064,pct=84,soc=94,st=unk,win=0,up=2
+15:02:31,HEAP,free=129,min=127,max=107,psram=0,up=2
+15:02:31,ENV,temp_c=68,cpu=240,up=2
+15:02:35,WIFI,ev=up,rssi=-49,ch=3,ip=192.168.2.105,up=6
+15:11:26,TIME,ev=sync,src=ntp,jumped=528,up=11
+15:11:26,BOOT,reason=POWERON,build=64,boot=376,src=ntp,synced=0,heap=142,sd=1,prev=-,downtime=-1,why=-,up=1
+15:11:26,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=1
+15:11:27,VOLT,mv=4080,pct=86,soc=95,st=unk,win=0,up=2
+15:11:27,HEAP,free=129,min=127,max=107,psram=0,up=2
+15:11:27,ENV,temp_c=68,cpu=240,up=2
+15:11:31,WIFI,ev=up,rssi=-50,ch=3,ip=192.168.2.105,up=5
+15:11:32,AUDIO,ev=start,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).mp3,up=7
+15:13:13,AUDIO,ev=state,running=1,rate=16000,ch=2,bits=16,vol=6,drop=0,frames=2048,t=0,rail=4064,file=DJ Tiësto - Wave Rider Seavolution (KRAKEN REMIX).m,up=10
+15:13:13,TIME,ev=sync,src=ntp,jumped=99,up=10
+15:13:14,AUDIO,ev=start,file=Dirty Honkers - Old House _Pablo's Official_.mp3,up=11
+15:13:23,AUDIO,ev=state,running=1,rate=48000,ch=2,bits=16,vol=6,drop=0,frames=366976,t=6,rail=4096,file=Dirty Honkers - Old House _Pablo's Official_.mp3,up=20
+15:14:25,AUDIO,ev=pause,file=Dirty Honkers - Old House _Pablo's Official_.mp3,up=82
+15:14:25,VOLT,mv=4020,pct=80,soc=91,st=dis,win=116,at=eof,up=82
+15:15:05,VOLT,mv=4048,pct=83,soc=93,st=dis,win=116,up=122
+15:13:13,BOOT,reason=POWERON,build=64,boot=377,src=ntp,synced=0,heap=142,sd=1,prev=-,downtime=-1,why=-,up=2
+15:13:13,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=2
+15:13:14,VOLT,mv=4184,pct=98,soc=100,st=unk,win=0,up=2
+15:13:14,HEAP,free=129,min=127,max=107,psram=0,up=2
+15:13:14,ENV,temp_c=69,cpu=240,up=2
+15:13:14,BOOT,reason=POWERON,build=64,boot=378,src=ntp,synced=0,heap=142,sd=1,prev=-,downtime=-1,why=-,up=1
+15:13:14,SD,ev=mount,ok=1,mb=30000,free_mb=29602,up=1
+15:13:15,VOLT,mv=4216,pct=100,soc=100,st=unk,win=0,up=2
+15:13:15,HEAP,free=129,min=125,max=107,psram=0,up=2
+15:13:15,ENV,temp_c=70,cpu=240,up=2
+15:13:16,WIFI,ev=up,rssi=-43,ch=3,ip=192.168.2.105,up=3
+15:45:49,TIME,ev=sync,src=ntp,jumped=1952,up=5
+15:47:47,VOLT,mv=4184,pct=98,soc=100,st=dis,win=44,up=123
+15:49:47,VOLT,mv=4228,pct=100,soc=100,st=chg,win=44,up=243
+15:50:29,AUDIO,ev=start,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=285
+15:50:29,AUDIO,ev=state,running=1,rate=16000,ch=2,bits=16,vol=6,drop=0,frames=2048,t=0,rail=4216,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=285
+15:51:47,VOLT,mv=4184,pct=98,soc=100,st=dis,win=44,up=363
+15:53:48,VOLT,mv=4184,pct=98,soc=100,st=dis,win=88,up=484
+15:54:15,AUDIO,ev=eof,file=_Swing Hop_ Odd Chap - Outer Space.mp3,up=511
+15:54:15,VOLT,mv=4184,pct=98,soc=100,st=dis,win=88,at=eof,up=511
+15:54:15,AUDIO,ev=start,file=death_by_glamour.mp3,up=511
+15:54:19,AUDIO,ev=state,running=1,rate=48000,ch=2,bits=16,vol=6,drop=0,frames=10758912,t=3,rail=4184,file=death_by_glamour.mp3,up=515
+15:55:48,VOLT,mv=4184,pct=98,soc=100,st=dis,win=88,up=604
+15:56:32,AUDIO,ev=eof,file=death_by_glamour.mp3,up=648
+15:56:32,VOLT,mv=4184,pct=98,soc=100,st=dis,win=88,at=eof,up=648
+15:56:32,AUDIO,ev=start,file=lost_woods.mp3,up=648
+15:56:39,AUDIO,ev=state,running=1,rate=48000,ch=2,bits=16,vol=6,drop=0,frames=17472256,t=6,rail=4184,file=lost_woods.mp3,up=655
+15:57:49,VOLT,mv=4184,pct=98,soc=100,st=dis,win=88,up=725
+15:59:02,AUDIO,ev=eof,file=lost_woods.mp3,up=798
+15:59:02,VOLT,mv=4188,pct=98,soc=100,st=chg,win=48,at=eof,up=798
+15:59:02,AUDIO,ev=start,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=798
+15:59:09,AUDIO,ev=state,running=1,rate=44100,ch=2,bits=16,vol=6,drop=0,frames=24367616,t=1,rail=4172,file=Alice Francis - Katzenjammer (Bbop Future Swing ,up=805
+15:59:49,VOLT,mv=4180,pct=97,soc=100,st=chg,win=48,up=845
+16:01:49,VOLT,mv=4168,pct=96,soc=100,st=dis,win=20,up=965
+16:02:50,AUDIO,ev=eof,file=Alice Francis - Katzenjammer (Bbop Future Swing Remix) __ Electro Swing Thing EST215.mp3,up=1026
+16:02:50,VOLT,mv=4204,pct=100,soc=100,st=chg,win=52,at=eof,up=1026
+16:02:50,AUDIO,ev=start,file=Astronomia 2K19 Radio Edit.mp3,up=1026
+16:02:59,AUDIO,ev=state,running=1,rate=44100,ch=2,bits=16,vol=6,drop=0,frames=34435584,t=7,rail=4184,file=Astronomia 2K19 Radio Edit.mp3,up=1035
+16:03:50,VOLT,mv=4184,pct=98,soc=100,st=chg,win=52,up=1086
+16:04:07,IDLE,after_s=300,heap=51,up=1103
+16:04:07,WIFI,ev=down,rssi_last=-50,up_s=1099,up=1103
+16:06:03,AUDIO,ev=eof,file=Astronomia 2K19 Radio Edit.mp3,up=1219
+16:06:03,VOLT,mv=4228,pct=100,soc=100,st=chg,win=76,at=eof,up=1219
+16:06:03,AUDIO,ev=start,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1219
+16:06:10,AUDIO,ev=state,running=1,rate=48000,ch=2,bits=16,vol=6,drop=0,frames=42780160,t=5,rail=4224,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Elec,up=1226
+16:06:48,AUDIO,ev=stop,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1264
+16:06:48,VOLT,mv=4224,pct=100,soc=100,st=chg,win=76,at=eof,up=1264
+16:06:48,VOLT,mv=4224,pct=100,soc=100,st=chg,win=76,up=1264
+16:06:52,WIFI,ev=up,rssi=-49,ch=3,ip=192.168.2.105,up=1268
+16:07:03,WDT,stall_ms=10013,heap=113,up=1279
+16:08:15,AUDIO,ev=start,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro Swing).mp3,up=1351
+16:08:15,AUDIO,ev=state,running=1,rate=16000,ch=2,bits=16,vol=6,drop=0,frames=2048,t=0,rail=4200,file=Balduin feat. Kate Thomas - Hep Cat Boogie (Electro ,up=1351
+16:08:16,AUDIO,ev=start,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1352
+16:08:23,AUDIO,ev=pause,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1359
+16:08:23,VOLT,mv=4184,pct=98,soc=100,st=chg,win=76,at=eof,up=1359
+16:08:25,AUDIO,ev=state,running=0,rate=48000,ch=2,bits=16,vol=6,drop=0,frames=226432,t=4,rail=4160,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swin,up=1361
+16:08:31,AUDIO,ev=resume,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1367
+16:08:31,VOLT,mv=4148,pct=94,soc=99,st=dis,win=80,at=eof,up=1367
+16:08:48,VOLT,mv=4112,pct=90,soc=97,st=dis,win=116,up=1384
+16:18:03,WDT,stall_ms=476683,heap=50,up=1939
+16:18:03,VOLT,mv=4060,pct=84,soc=94,st=dis,win=124,up=1939
+16:18:37,AUDIO,ev=stop,file=DELADAP _ Wolfgang Lohr - Easy Kiss __ Future Swing.mp3,up=1973
+16:18:37,VOLT,mv=4060,pct=84,soc=94,st=dis,win=60,at=eof,up=1973
+16:18:37,AUDIO,ev=start,file=PARABAINS Completo (128kbit_AAC).mp3,up=1973
+16:18:43,AUDIO,ev=state,running=1,rate=44100,ch=2,bits=16,vol=6,drop=0,frames=276224,t=6,rail=4060,file=PARABAINS Completo (128kbit_AAC).mp3,up=1979
+16:18:44,AUDIO,ev=pause,file=PARABAINS Completo (128kbit_AAC).mp3,up=1980
+16:18:44,VOLT,mv=4080,pct=86,soc=95,st=dis,win=60,at=eof,up=1980
+16:19:03,AUDIO,ev=start,file=PARABAINS Completo (128kbit_AAC).mp3,up=1999
+16:19:03,AUDIO,ev=state,running=1,rate=16000,ch=2,bits=16,vol=6,drop=0,frames=2048,t=0,rail=4060,file=PARABAINS Completo (128kbit_AAC).mp3,up=1999
+16:19:33,AUDIO,ev=start,file=PARABAINS Completo (128kbit_AAC).mp3,up=2029
+16:19:33,AUDIO,ev=state,running=1,rate=44100,ch=2,bits=16,vol=6,drop=0,frames=21632,t=0,rail=4064,file=PARABAINS Completo (128kbit_AAC).mp3,up=2029
+16:20:04,VOLT,mv=4076,pct=86,soc=95,st=dis,win=28,up=2060
+16:20:16,AUDIO,ev=eof,file=PARABAINS Completo (128kbit_AAC).mp3,up=2072
+16:20:16,VOLT,mv=4076,pct=86,soc=95,st=dis,win=28,at=eof,up=2072
+16:20:16,AUDIO,ev=start,file=Retronic - Again __ Electro Swing Thing 151.mp3,up=2072
+16:20:24,AUDIO,ev=state,running=1,rate=48000,ch=2,bits=16,vol=6,drop=0,frames=2140800,t=5,rail=4076,file=Retronic - Again __ Electro Swing Thing 151.mp3,up=2079
+16:22:04,VOLT,mv=4060,pct=84,soc=94,st=dis,win=36,up=2180
+16:23:01,AUDIO,ev=eof,file=Retronic - Again __ Electro Swing Thing 151.mp3,up=2237
+16:23:01,VOLT,mv=4076,pct=86,soc=95,st=dis,win=36,at=eof,up=2237
+16:23:01,AUDIO,ev=start,file=Stung by a Bee (The Soulmate Project Remix) [TubeRipper.com].mp3,up=2237
+16:23:04,AUDIO,ev=state,running=1,rate=48000,ch=2,bits=16,vol=10,drop=0,frames=9808000,t=2,rail=4032,file=Stung by a Bee (The Soulmate Project Remix) [Tub,up=2240
+16:24:05,VOLT,mv=4040,pct=82,soc=92,st=dis,win=44,up=2301
+16:24:46,ALARM,ev=armed,hour=13,minute=53,up=2341
+16:25:31,AUDIO,ev=eof,file=Stung by a Bee (The Soulmate Project Remix) [TubeRipper.com].mp3,up=2387
+16:25:31,VOLT,mv=4060,pct=84,soc=94,st=dis,win=44,at=eof,up=2387
