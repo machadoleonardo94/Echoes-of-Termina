@@ -33,6 +33,7 @@
 |  - System supply draws from TP4056 output. Missing battery limits the system to 500mA |
 |  - Power mux and SS14 diode limit speakers to 1 A when USB present.                   |
 |  - D4 SS14 diode should be bypassed, otherwise brownouts at 3.7V.                     |
+|  - When the Touch module is present, BT3 cannot be detected.                          |
 | V2 improvements:                                                                      |
 |  - Power traces are thicker                                                           |
 |  - Power path blocks battery drain when USB is present so charger reaches EoC         |
