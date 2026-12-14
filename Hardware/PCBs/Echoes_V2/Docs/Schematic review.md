@@ -107,7 +107,7 @@ module footprint and the placement/routing.
 | Power mux | `U10` LM66200, VIN1=`VUSB`, VIN2=`V_EN`, VOUT=`VCC`, `!ON` via 10 k to GND, ST→`PWR_SRC` | identical | same |
 | Latch | `Q1` AO3401 S=`+BATT` D=`V_EN` G=`Q2`D+`R41` 100 k; button `BT5`→`R38`→`D7`; hold via `R42` 330→`D11` | identical | same |
 | 3.3 V | `U2` AP2112K, EN 100 k+100 n, `L1` 22 n to `3V3MCU` | identical | same |
-| microSD | 1-bit; 10 k on CMD/D1–D3, **10 k on D0**; 22 Ω series on CLK; Schottky `D8` from D0 to `PROG` | 10 k on CMD/D1–D3, **220 k on D0**, no diode | differs (E5) |
+| microSD | 1-bit; 10 k on CMD/D1–D3, **10 k on D0**; 22 Ω series on CLK; Schottky `D8` from D0 to `PROG` | same, mirrored into V3 on 10 Dec | same (E5) |
 | Audio | `U4`/`U7` MAX98357A TQFN on one I²S bus; SD_MODE 10 k (left) / 220 k (right); JP1/JP2 gain straps | same, plus two DNP module alternates | same |
 | Mic | `U6` INMP441, VDD `+3.3V`, 25/26/34, `R10` 10 k on L/R + 2-pad `JP3` | same part, same strap | same (E2) |
 | LED out | `J5` mask via `R14` 330, `J2` strip via `R21` 330, both from `VCC` | `J5` strip + onboard chain + five DF13 chains | same electrical pattern |
@@ -228,8 +228,8 @@ goes low on the way to the 4 s power-off. That removes the last interaction betw
 the card.
 
 **If the diode is ever dropped:** the alternative is 220 k and the module's weak pull-down
-(0.56 V at reset, no parts, but outside the SD pull-up range). V3 ships that today (`R23`), so the
-two boards disagree in the meantime — pick one for both.
+(0.56 V at reset, no parts, but outside the SD pull-up range). V3 now carries the same `D8`/`R54`
+trigger (10 Dec), so the two boards agree.
 
 **A permanent IO0–IO2 link is still the wrong shape for this board.** The
 [ESP-IDF SD pull-up page](https://docs.espressif.com/projects/esp-idf/en/v4.2/esp32/api-reference/peripherals/sd_pullup_requirements.html)
