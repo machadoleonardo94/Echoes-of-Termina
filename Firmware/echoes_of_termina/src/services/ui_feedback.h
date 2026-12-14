@@ -96,12 +96,11 @@ void ui_preview(uint32_t color, uint32_t duration_ms)
     ui_fb_last_frame_ms = 0;
 }
 
-// Walk the 14 mirror pairs of the selected mask layout, one pair every 300 ms.
-// Non-blocking on purpose: the pump advances it, so the HTTP handler returns at
-// once and neither the decoder nor a show is held for the ~4 s the walk takes.
+// Walk the mirror pairs of the selected mask layout, one pair every 300 ms:
+// 14 pairs at 28 LEDs, 6 at 12. Non-blocking on purpose: the pump advances it, so
+// the HTTP handler returns at once and neither the decoder nor a show is held.
 // The caller is expected to check that a mask layout is actually active.
 #define UI_LAYOUT_TEST_STEP_MS 300
-#define UI_LAYOUT_TEST_TOTAL_MS (LED_LAYOUT_MASK_BANDS * UI_LAYOUT_TEST_STEP_MS + 100)
 
 void ui_layout_test_start()
 {
@@ -110,7 +109,8 @@ void ui_layout_test_start()
     ui_fb_mode = UI_FB_LAYOUT;
     ui_fb_layout_step = 0;
     ui_fb_layout_next_ms = millis();
-    ui_fb_until_ms = millis() + UI_LAYOUT_TEST_TOTAL_MS;
+    ui_fb_until_ms = millis() +
+                     (uint32_t)(majora_led_count / 2) * UI_LAYOUT_TEST_STEP_MS + 100;
     ui_fb_last_frame_ms = 0;
 }
 
@@ -130,9 +130,9 @@ static void _ui_fb_clear()
     _ui_fb_fill(0);
 }
 
-// One band pair per step, in band order 0..13. table[b] and table[27-b] are exactly
-// the two zones the FFT lights for that band, so a correct walk shows two physically
-// mirrored LEDs at a time and a wrong table shows it immediately.
+// One band pair per step. table[b] and table[count-1-b] are exactly the two zones
+// the FFT lights for that band, so a correct walk shows two physically mirrored
+// LEDs at a time and a wrong table shows it immediately.
 static void _ui_fb_draw_layout(uint32_t now)
 {
     if ((int32_t)(now - ui_fb_layout_next_ms) < 0)
@@ -140,14 +140,14 @@ static void _ui_fb_draw_layout(uint32_t now)
     ui_fb_layout_next_ms = now + UI_LAYOUT_TEST_STEP_MS;
 
     const uint8_t *table = led_layout_table();
-    if (table == nullptr || ui_fb_layout_step >= LED_LAYOUT_MASK_BANDS)
+    if (table == nullptr || ui_fb_layout_step >= majora_led_count / 2)
     {
         _ui_fb_clear();
         return;
     }
 
     uint16_t a = (uint16_t)(table[ui_fb_layout_step] - 1);
-    uint16_t b = (uint16_t)(table[27 - ui_fb_layout_step] - 1);
+    uint16_t b = (uint16_t)(table[majora_led_count - 1 - ui_fb_layout_step] - 1);
     majora.clear();
     if (a < majora_led_count)
         majora.setPixelColor(a, majora.Color(255, 255, 255));

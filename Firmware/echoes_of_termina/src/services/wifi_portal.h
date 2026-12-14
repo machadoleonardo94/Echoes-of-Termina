@@ -31,7 +31,7 @@
 //*!                          (all persisted; count/anim/layout applied live,
 //*!                          brightness applied live even mid-show)
 //*!    POST /api/leds/test → light the strip at the saved brightness for 1.5 s
-//*!    POST /api/leds/layout-test → walk the 14 mirror pairs of Mask A/B
+//*!    POST /api/leds/layout-test → walk the 6 or 14 mirror pairs of Mask A/B
 //*!    POST /api/delete    → body: path=<file under /Echoes/>
 //*!    POST /api/rmdir     → body: path=<empty dir under /Echoes/>
 //*!    POST /api/mkdir     → body: path=<new dir under /Echoes/>
@@ -1741,13 +1741,14 @@ details[open] summary{margin-bottom:10px}
       frequency from the centre out, level bar from bottom to top.</div>
   </details>
 
-  <label style="margin-top:10px">Mask layout (28-LED mask only)</label>
+  <label style="margin-top:10px">Mask layout (12- or 28-LED mask)</label>
   <select id="layout">
-    <option value="1">Mask A (eyes on mid frequencies)</option>
-    <option value="2">Mask B (eyes on bass)</option>
+    <option value="1">Mask A (28: eyes mid; 12: height envelope)</option>
+    <option value="2">Mask B (28: eyes bass; 12: FFT envelope)</option>
     <option value="0" selected>Strip (no mask)</option>
   </select>
-  <div class="note">Generated animations only. A .echoes lightshow always uses its own addresses.</div>
+  <div class="note">Generated animations only. A .echoes lightshow always uses its own addresses.
+    On a 12-LED mask both presets use the same FFT path; A/B choose the envelope order.</div>
   <div class="ctl" style="margin-top:8px">
     <button class="btn" id="led-layout-test" disabled>Test layout</button>
     <span class="note" style="margin:0;align-self:center">Lights each band pair in turn.</span>
@@ -2218,13 +2219,13 @@ function refreshStatus(){
     if(d.anim!==undefined) document.getElementById('anim').value=d.anim;
 
     // Mask layout is a preference; it is only visible in the FFT and only meaningful
-    // on the 28-LED mask. The select stays usable (a 28-LED strip is a funny edge
-    // case), but the pair walk is pointless unless a mask table is selected.
+    // on a 12- or 28-LED mask. The select stays usable at other lengths, but the pair
+    // walk is pointless unless a mask table is selected.
     var layout=(d.layout===undefined?0:Number(d.layout));
     var lsel=document.getElementById('layout');
     if(lsel && d.layout!==undefined) lsel.value=layout;
     var lt=document.getElementById('led-layout-test');
-    if(lt) lt.disabled=!(d.leds===28 && layout!==0);
+    if(lt) lt.disabled=!((d.leds===12 || d.leds===28) && layout!==0);
   }).catch(function(){
     if(!stopPolling){
       document.getElementById('linkstate').textContent=
@@ -4948,9 +4949,9 @@ static void _portal_leds()
             portal_server.send(400, "text/plain", "layout must be 0..2");
             return;
         }
-        // Safe mid-show and safe on a non-28 strip: the setter only records the
+        // Safe mid-show and safe on a non-mask strip: the setter only records the
         // preference. The FFT asks for the table each frame and gets nullptr unless
-        // the strip is 28 LEDs, so a 28-LED strip is the only "funny" case.
+        // the strip is a 12- or 28-LED mask.
         set_led_layout((uint8_t)l);
         changed = true;
     }
@@ -5003,18 +5004,18 @@ static void _portal_leds_test()
     portal_server.send(200, "text/plain", "OK");
 }
 
-// POST /api/leds/layout-test — walk the 14 mirror pairs of the selected mask.
+// POST /api/leds/layout-test — walk the 6 or 14 mirror pairs of the selected mask.
 //
 // A request, not a setting. It returns immediately; the pair walk runs in the
 // ui_feedback overlay at 300 ms per pair, so the HTTP handler is not blocked for
-// four seconds and the show/animation renderers stand down while it runs.
+// the whole walk and the show/animation renderers stand down while it runs.
 static void _portal_led_layout_test()
 {
     power_saving_note_http();
     if (led_layout_table() == nullptr)
     {
         portal_server.send(400, "text/plain",
-                           "select Mask A or Mask B on a 28-LED mask first");
+                           "select Mask A or Mask B on a 12- or 28-LED mask first");
         return;
     }
     ui_layout_test_start();

@@ -405,9 +405,9 @@ static void _anim_level_colour(float t, uint8_t *r, uint8_t *g, uint8_t *b)
 }
 
 // Fills from the centre outward, mirrored, so the bar grows symmetrically about
-// the middle of the strip — the same centre the FFT spread uses. On a 28-LED mask
-// with a layout selected, the table re-orders the same pairs by physical height so
-// the bar fills bottom-to-top instead.
+// the middle of the strip — the same centre the FFT spread uses. On a mask (28 or
+// 12 LEDs) with a layout selected, the table re-orders the same pairs by physical
+// height so the bar fills bottom-to-top instead.
 static void led_anim_render_envelope()
 {
     uint16_t total = majora_led_count;
@@ -417,10 +417,10 @@ static void led_anim_render_envelope()
     uint16_t half = total / 2; // LEDs on each side of the centre
     float lit_f = led_env_level * (float)half;
 
-    // A mask layout gives the envelope its own height-sorted order: step 0 is the
-    // bottom spikes, step 13 the top horns. It is deliberately not the FFT band
-    // table, which would make the bar jump from the top of the centre column to the
-    // eyes and then to the bottom spikes.
+    // A 28-LED mask gives the envelope its own height-sorted order: step 0 is the
+    // bottom spikes, step 13 the top horns. At 12 LEDs A selects that height order
+    // and B selects the FFT order instead. Both are deliberately separate from the
+    // band table.
     const uint8_t *env = led_envelope_table();
 
     for (uint16_t k = 0; k < half; k++)
@@ -443,7 +443,7 @@ static void led_anim_render_envelope()
         {
             _anim_set((uint16_t)(env[k] - 1),
                       (uint8_t)(r * frac), (uint8_t)(g * frac), (uint8_t)(b * frac));
-            _anim_set((uint16_t)(env[27 - k] - 1),
+            _anim_set((uint16_t)(env[majora_led_count - 1 - k] - 1),
                       (uint8_t)(r * frac), (uint8_t)(g * frac), (uint8_t)(b * frac));
         }
         else
@@ -478,7 +478,7 @@ static void led_anim_render_envelope()
         if (env != nullptr)
         {
             _anim_set((uint16_t)(env[k] - 1), 255, 255, 255);
-            _anim_set((uint16_t)(env[27 - k] - 1), 255, 255, 255);
+            _anim_set((uint16_t)(env[majora_led_count - 1 - k] - 1), 255, 255, 255);
         }
         else
         {
@@ -856,8 +856,8 @@ static void _anim_fft_colour(float t, uint8_t *r, uint8_t *g, uint8_t *b)
 // One band per LED position, band 0 at the centre. The position -> band mapping is
 // nearest-neighbour, so every LED always gets a value even in the one case where
 // there are fewer bands than positions (bands caps at 96 while a 200-LED strip has
-// 100 positions per side). A 28-LED mask with a layout preset replaces the position
-// mapping with that preset's band table; see services/led_layout.h.
+// 100 positions per side). A mask (28 or 12 LEDs) with a layout preset replaces the
+// position mapping with that preset's band table; see services/led_layout.h.
 static void led_anim_render_fft()
 {
     uint16_t total = majora_led_count;
@@ -868,12 +868,12 @@ static void led_anim_render_fft()
     if (half == 0)
         return;
 
-    // A 28-LED mask preset is a BAND table, not a pixel map: band b is the mirror
-    // pair (layout[b], layout[27-b]). It is only valid where the band plan has
-    // exactly 14 bands, which is the 28-LED case. Anything else keeps the normal
+    // A mask preset is a BAND table, not a pixel map: band b is the mirror pair
+    // (layout[b], layout[count-1-b]). It is only valid where the band plan has one
+    // band per pair (14 at 28 LEDs, 6 at 12); a 200-LED strip keeps the normal
     // centre-out position mapping.
     const uint8_t *layout = led_layout_table();
-    if (layout != nullptr && fft_band_count != LED_LAYOUT_MASK_BANDS)
+    if (layout != nullptr && fft_band_count != half)
         layout = nullptr;
 
     for (uint16_t k = 0; k < half; k++)
@@ -898,7 +898,7 @@ static void led_anim_render_fft()
             // same band level and colour, which is what makes the face symmetric.
             _anim_set((uint16_t)(layout[b] - 1),
                       (uint8_t)(r * lvl), (uint8_t)(g * lvl), (uint8_t)(bl * lvl));
-            _anim_set((uint16_t)(layout[27 - b] - 1),
+            _anim_set((uint16_t)(layout[majora_led_count - 1 - b] - 1),
                       (uint8_t)(r * lvl), (uint8_t)(g * lvl), (uint8_t)(bl * lvl));
         }
         else
