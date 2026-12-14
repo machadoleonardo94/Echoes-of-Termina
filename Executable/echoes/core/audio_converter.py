@@ -4,7 +4,7 @@ Audio → MP3 conversion for the Echoes editor.
 Transcodes the project audio into .mp3 so the firmware's SD card player
 (ESP32-audioI2S, which has no OPUS/OGG-Vorbis decoder) can play it. This
 mirrors the reference CLI helper in
-Tools/Opus to MP3/opus_to_mp3.py, but writes the .mp3 next to
+Tools/Audio to MP3/audio_to_mp3.py, but writes the .mp3 next to
 the source file and reports progress back to the GUI.
 
 Projects may hold several audio stems (e.g. guitar/bass/drums/vocals …); these

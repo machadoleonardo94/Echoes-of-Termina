@@ -72,7 +72,7 @@ Each of these has a document of its own:
 | `Firmware/` | PlatformIO firmware under `echoes_of_termina/`, an ESPHome port under `esphome/` |
 | `Executable/` | Desktop editor under `echoes/`, browser prototype under `browser/` |
 | `Media/` | Photos and demo clips, the Blender scene and build script under `renders/`, brochure assets under `brochure/` |
-| `Tools/` | Bench reports, the Opus→MP3 converter, the documentation indexer |
+| `Tools/` | Bench reports, the audio→MP3 converter (Opus, Ogg, M4A), the documentation indexer |
 | `Docs/` | The documentation index, specs, dated reports and vendor datasheets |
 
 ## Demo

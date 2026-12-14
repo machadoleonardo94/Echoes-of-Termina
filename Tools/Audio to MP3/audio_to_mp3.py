@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-opus_to_mp3.py - Convert .opus / .ogg audio files to .mp3 using ffmpeg.
+audio_to_mp3.py - Convert .opus / .ogg / .m4a audio files to .mp3 using ffmpeg.
 
-Drag one or more .opus (or .ogg) files onto `opus_to_mp3.bat` (or this script).
+Drag one or more .opus, .ogg or .m4a files onto `audio_to_mp3.bat` (or this script).
 The resulting .mp3 files are written next to this script, ready to be uploaded
 to the SD card over the web UI.
 
@@ -13,7 +13,8 @@ Requirements:
     shows elapsed time instead of a percentage.
 
 Why .mp3: the ESP32-audioI2S decoder has no OPUS/OGG-Vorbis decoder, so .opus
-files must be transcoded first. MP3 keeps file sizes small for the SD card.
+and .ogg files must be transcoded first; .m4a is converted too so the card carries
+one predictable format. MP3 keeps file sizes small for the SD card.
 
 The bar is written to the console with a carriage return, so it works in the
 window the .bat opens. When the output is piped or redirected (a log file, CI),
@@ -27,11 +28,12 @@ import sys
 # The directory containing this script: where the .mp3 files are written.
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# Opus and Ogg-Vorbis both need transcoding.
-SOURCE_EXTS = {".opus", ".ogg"}
+# Inputs this tool transcodes to MP3.
+SOURCE_EXTS = {".opus", ".ogg", ".m4a"}
 
 # MP3 bitrate (kbps). 128k is a good size/quality balance when re-encoding an
-# already-lossy Opus source (higher just grows the file without recovering quality).
+# already-lossy source (Opus, M4A); higher just grows the file without recovering
+# quality.
 MP3_BITRATE = "128k"
 
 BAR_WIDTH = 28
@@ -134,7 +136,7 @@ def convert(path):
         return False
 
     if os.path.splitext(path)[1].lower() not in SOURCE_EXTS:
-        print(f"[skip] not an .opus/.ogg file: {os.path.basename(path)}")
+        print(f"[skip] not an .opus/.ogg/.m4a file: {os.path.basename(path)}")
         return False
 
     name = os.path.basename(path)
@@ -194,7 +196,7 @@ def convert(path):
 
 def main():
     if len(sys.argv) < 2:
-        print("Drag one or more .opus/.ogg files onto opus_to_mp3.bat to convert them.")
+        print("Drag one or more .opus/.ogg/.m4a files onto audio_to_mp3.bat to convert them.")
         print(f"The .mp3 files are written next to this script: {SCRIPT_DIR}")
         _pause_if_interactive()
         return

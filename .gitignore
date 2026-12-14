@@ -136,5 +136,5 @@ Hardware/**/*Assembly*.step
 # a vendor reference kept local, not vendored.
 Docs/Datasheets/*CH340*.pdf
 
-# Converted audio from Tools/**/opus_to_mp3.py: upload artifacts, never source.
+# Converted audio from Tools/**/audio_to_mp3.py: upload artifacts, never source.
 Tools/**/*.mp3
