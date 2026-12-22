@@ -1,5 +1,7 @@
 # V3 staleness check — 2026-12-10
 
+> **Status:** historical · verified 2026-12-10 · owner hardware
+
 V3 was written up as fabrication-ready on 2026-11-18. On 2026-12-10 18:43 its schematic was updated
 with the fixes that came out of the V2 review. Nothing downstream of the schematic was regenerated:
 the PCB is from 2026-11-20 23:32, the production package from the same minute, and the PDF from
