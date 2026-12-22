@@ -190,7 +190,7 @@ details[open] summary{margin-bottom:10px}
 
 <div class="card">
   <h2>SD Card</h2>
-  <div id="crumb" class="crumb">/Echoes</div>
+  <div id="crumb" class="crumb">/</div>
   <div class="ctl" style="margin:8px 0">
     <button class="btn" id="nav-music">Music</button>
     <button class="btn" id="nav-lightshows">Lightshows</button>
@@ -212,9 +212,15 @@ details[open] summary{margin-bottom:10px}
     <button class="btn" id="mkdirbtn">New folder</button>
   </div>
   <div id="files" style="margin-top:10px"><span class="empty">Loading&hellip;</span></div>
-  <div class="note">Pick several files for a full song pack: audio, .chart, .echoes, .ini and art.
-    Add a folder name to keep them together; otherwise audio goes to /Echoes/Music and
-    .echoes files to /Echoes/Lightshows.</div>
+  <div id="movebox" class="note" hidden style="margin-top:10px">
+    Moving <b id="movename"></b>. Open the destination folder, then
+    <button class="btn" id="movehere">Move here</button>
+    <button class="btn" id="movecancel">Cancel</button>
+  </div>
+  <div class="note">The card root opens first; use Music or Lightshows for your content and
+    open Echoes for the rest. Firmware files live at the root. Pick several files for a
+    full song pack: audio, .chart, .echoes, .ini and art. Add a folder name to keep them
+    together; otherwise audio goes to /Echoes/Music and .echoes files to /Echoes/Lightshows.</div>
 </div>
 
 <!-- PREVIEW ONLY: mock API for file:// viewing. tools/build_web.py strips this line and mock.js from the firmware payload. -->
@@ -222,6 +228,7 @@ details[open] summary{margin-bottom:10px}
 <script>
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 function base(p){return p.split('/').pop();}
+function joinPath(dir,name){return (dir==='/'?'':dir)+'/'+name;}
 // Display-only cut. The file keeps its real name on the card - a lightshow's
 // .echoes, a saved alarm path, or your own copy of the card may reference it - and
 // only the page shows a shorter label. The marker goes before the extension so the
@@ -239,7 +246,8 @@ function shortName(n){
 function fmt(b){if(b<1024)return b+'B';if(b<1048576)return(b/1024).toFixed(1)+'KB';return(b/1048576).toFixed(1)+'MB';}
 function post(path,body){return fetch(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});}
 
-var curPath='/Echoes';
+var curPath='/';
+var movePath='';
 // Set once a Play request has been accepted: the device drops Wi-Fi to free the
 // RAM the decoder needs, so polling would only produce failed requests.
 var stopPolling=false;
@@ -629,7 +637,7 @@ function refreshStatus(){
 function loadFiles(){
   fetch('/api/files?path='+encodeURIComponent(curPath)).then(r=>r.json()).then(function(d){
     var el=document.getElementById('files');
-    document.getElementById('crumb').textContent=d.path||'/Echoes';
+    document.getElementById('crumb').textContent=d.path||'/';
     var html='';
     if(d.parent && d.parent!==d.path){
       html+='<div class="row"><span class="fname dirname" data-path="'+esc(d.parent)+'">&uarr; ..</span><span></span></div>';
@@ -645,12 +653,16 @@ function loadFiles(){
     es.forEach(function(f){
       if(f.isDir){
         html+='<div class="row"><span class="fname dirname" data-path="'+esc(f.path)+'" title="'+esc(f.name)+'">&#128193; '+esc(shortName(f.name))+'</span>'+
-          '<span><button class="btn" data-act="rn" data-path="'+esc(f.path)+'">Rename</button>'+
-          '<button class="btn del" data-act="rmdir" data-path="'+esc(f.path)+'">Del</button></span></div>';
+          (f.locked?'<span class="fsize">system</span>':
+            '<span><button class="btn" data-act="move" data-path="'+esc(f.path)+'">Move</button>'+
+            '<button class="btn" data-act="rn" data-path="'+esc(f.path)+'">Rename</button>'+
+            '<button class="btn del" data-act="rmdir" data-path="'+esc(f.path)+'">Del</button></span>')+
+          '</div>';
       } else {
         html+='<div class="row"><span><span class="fname" title="'+esc(f.name)+'">'+esc(shortName(f.name))+'</span><span class="fsize">'+fmt(f.size)+'</span></span>'+
           '<span>'+(f.playable?'<button class="btn play" data-act="play" data-path="'+esc(f.path)+'">Play</button>':'')+
           '<button class="btn" data-act="down" data-path="'+esc(f.path)+'">Save</button>'+
+          '<button class="btn" data-act="move" data-path="'+esc(f.path)+'">Move</button>'+
           '<button class="btn" data-act="rn" data-path="'+esc(f.path)+'">Rename</button>'+
           '<button class="btn del" data-act="del" data-path="'+esc(f.path)+'">Del</button></span></div>';
       }
@@ -669,6 +681,7 @@ document.getElementById('files').addEventListener('click',function(e){
   else if(t.getAttribute('data-act')==='del'){del(path,false);}
   else if(t.getAttribute('data-act')==='rmdir'){del(path,true);}
   else if(t.getAttribute('data-act')==='rn'){ren(path);}
+  else if(t.getAttribute('data-act')==='move'){startMove(path);}
   else if(t.getAttribute('data-act')==='down'){window.location.href='/api/download?path='+encodeURIComponent(path);}
 });
 
@@ -710,6 +723,30 @@ function ren(path){
     else r.text().then(function(t){alert('Error: '+t);});
   });
 }
+
+function startMove(path){
+  movePath=path;
+  document.getElementById('movename').textContent=base(path);
+  document.getElementById('movebox').hidden=false;
+}
+
+function cancelMove(){
+  movePath='';
+  document.getElementById('movebox').hidden=true;
+}
+
+function moveHere(){
+  if(!movePath)return;
+  var to=joinPath(curPath,base(movePath));
+  if(to===movePath){cancelMove();return;}
+  post('/api/rename','from='+encodeURIComponent(movePath)+'&to='+encodeURIComponent(to)).then(function(r){
+    if(r.ok){cancelMove();loadFiles();refreshStatus();}
+    else r.text().then(function(t){alert('Error: '+t);});
+  });
+}
+
+document.getElementById('movehere').addEventListener('click',moveHere);
+document.getElementById('movecancel').addEventListener('click',cancelMove);
 
 document.getElementById('prev').addEventListener('click',function(){post('/api/prev','').then(ok);});
 document.getElementById('pp').addEventListener('click',deckToggle);
@@ -831,7 +868,9 @@ document.getElementById('upbtn').addEventListener('click',function(){
   if(!files.length){alert('Choose files first');return;}
   var folder=document.getElementById('upfolder').value.trim();
   if(folder){
-    var target=curPath+'/'+folder;
+    // A song pack belongs under /Echoes; from the card root a typed folder name
+    // goes under the collection root rather than creating an unplayable /<name>.
+    var target=joinPath(curPath==='/'?'/Echoes':curPath,folder);
     post('/api/mkdir','path='+encodeURIComponent(target)).then(function(r){
       if(!r.ok){alert('Could not create folder "'+folder+'"');return;}
       uploadFiles(files,target,0);
@@ -844,7 +883,7 @@ document.getElementById('upbtn').addEventListener('click',function(){
 document.getElementById('mkdirbtn').addEventListener('click',function(){
   var n=document.getElementById('newdir').value.trim();
   if(!n){alert('Enter a folder name');return;}
-  post('/api/mkdir','path='+encodeURIComponent(curPath+'/'+n)).then(function(r){
+  post('/api/mkdir','path='+encodeURIComponent(joinPath(curPath,n))).then(function(r){
     if(r.ok){document.getElementById('newdir').value='';loadFiles();}
     else r.text().then(function(t){alert('Error: '+t);});
   });

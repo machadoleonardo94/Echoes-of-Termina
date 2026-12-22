@@ -404,22 +404,59 @@ static void _radio_telem_error(const String &error)
 
 static String _parent_path(const String &path)
 {
-    if (path == "/Echoes" || path == "/")
-        return "/Echoes";
+    if (path == "/" || path == "/Echoes")
+        return "/";
     int slash = path.lastIndexOf('/');
     if (slash <= 0)
-        return "/Echoes";
+        return "/";
     return path.substring(0, slash);
+}
+
+// A child of the SD card root (never the root itself).
+static bool _valid_sd_child(const String &path)
+{
+    return path.length() > 1 && path.startsWith("/") &&
+           path.indexOf("..") < 0 && path.indexOf("//") < 0;
+}
+
+static bool _valid_sd_path(const String &path)
+{
+    return path == "/" || _valid_sd_child(path);
+}
+
+static String _path_child(const String &dir, const String &name)
+{
+    return (dir == "/" ? String("/") : dir + "/") + name;
+}
+
+// True when `path` is `base` or inside it. Used to protect the app's folders and
+// to find the played file when its folder is moved.
+static bool _path_under(const String &path, const String &base)
+{
+    return path == base || path.startsWith(base + "/");
+}
+
+static String _path_moved(const String &path, const String &from, const String &to)
+{
+    if (path == from)
+        return to;
+    if (path.startsWith(from + "/"))
+        return to + path.substring(from.length());
+    return path;
+}
+
+// The app writes into these folders, so they cannot be deleted, renamed or moved
+// away from the file browser.
+static bool _protected_sd_path(const String &path)
+{
+    return path == "/Echoes" || path == "/Echoes/Music" ||
+           path == "/Echoes/Lightshows" || path == "/Echoes/logs";
 }
 
 // Strictly a child of /Echoes (a file/dir inside it, never /Echoes itself).
 static bool _valid_echoes_child(const String &path)
 {
-    if (!path.startsWith("/Echoes/"))
-        return false;
-    if (path.indexOf("..") >= 0)
-        return false;
-    return true;
+    return _valid_sd_child(path) && path.startsWith("/Echoes/");
 }
 
 // /Echoes or anything inside it (for directory navigation).
@@ -2272,11 +2309,11 @@ static void _portal_files()
         // Answer in the shape the page expects; a VFS open() with no mounted
         // filesystem only floods the log and tells the browser nothing.
         portal_server.send(503, "application/json",
-                           "{\"path\":\"/Echoes\",\"entries\":[],\"error\":\"no_sd\"}");
+                           "{\"path\":\"/\",\"entries\":[],\"error\":\"no_sd\"}");
         return;
     }
-    String path = portal_server.hasArg("path") ? portal_server.arg("path") : String("/Echoes");
-    if (!_valid_echoes_path(path))
+    String path = portal_server.hasArg("path") ? portal_server.arg("path") : String("/");
+    if (!_valid_sd_path(path))
     {
         portal_server.send(403, "text/plain", "Forbidden");
         return;
@@ -2313,7 +2350,9 @@ static void _portal_files()
         json += ",\"path\":\"" + _json_escape(fpath) + "\"";
         json += ",\"isDir\":" + String(isDir ? "true" : "false");
         json += ",\"size\":" + String(isDir ? 0 : f.size());
-        json += ",\"playable\":" + String((!isDir && _is_playable(name)) ? "true" : "false");
+        bool playable = !isDir && _valid_echoes_child(fpath) && _is_playable(name);
+        json += ",\"playable\":" + String(playable ? "true" : "false");
+        json += ",\"locked\":" + String(_protected_sd_path(fpath) ? "true" : "false");
         json += "}";
         first = false;
         f = root.openNextFile();
@@ -3309,6 +3348,22 @@ static bool _portal_sd_ready()
     return false;
 }
 
+// A move or delete below the currently playing file must stop it first: the
+// decoder holds the path open, and its lightshow is attached to that path.
+static void _sd_stop_playback_for(const String &path)
+{
+    if (_path_under(current_track, path))
+    {
+        if (player != nullptr)
+            player->stopSong();
+        current_track = "";
+        portal_paused = false;
+        lightshow_stop();
+    }
+    if (_path_under(pending_play_path, path))
+        pending_play_path = "";
+}
+
 static void _portal_delete()
 {
     power_saving_note_http();
@@ -3320,19 +3375,14 @@ static void _portal_delete()
         return;
     }
     String path = portal_server.arg("path");
-    if (!_valid_echoes_child(path))
+    if (!_valid_sd_child(path) || _protected_sd_path(path))
     {
         portal_server.send(403, "text/plain", "Forbidden");
         return;
     }
+    _sd_stop_playback_for(path);
     if (SD_MMC.remove(path.c_str()))
     {
-        if (current_track == path)
-        {
-            if (player != nullptr)
-                player->stopSong();
-            current_track = "";
-        }
         LOG("[PORTAL] Deleted: %s\n", path.c_str());
         portal_server.send(200, "text/plain", "OK");
     }
@@ -3353,11 +3403,12 @@ static void _portal_rmdir()
         return;
     }
     String path = portal_server.arg("path");
-    if (!_valid_echoes_child(path))
+    if (!_valid_sd_child(path) || _protected_sd_path(path))
     {
         portal_server.send(403, "text/plain", "Forbidden");
         return;
     }
+    _sd_stop_playback_for(path);
     if (SD_MMC.rmdir(path.c_str()))
     {
         LOG("[PORTAL] Removed dir: %s\n", path.c_str());
@@ -3380,7 +3431,7 @@ static void _portal_mkdir()
         return;
     }
     String path = portal_server.arg("path");
-    if (!_valid_echoes_child(path))
+    if (!_valid_sd_child(path))
     {
         portal_server.send(403, "text/plain", "Forbidden");
         return;
@@ -3396,6 +3447,8 @@ static void _portal_mkdir()
     }
 }
 
+static void _alarm_sd_path_moved(const String &from, const String &to);
+
 static void _portal_rename()
 {
     power_saving_note_http();
@@ -3408,16 +3461,54 @@ static void _portal_rename()
     }
     String from = portal_server.arg("from");
     String to = portal_server.arg("to");
-    if (!_valid_echoes_child(from) || !_valid_echoes_child(to))
+    if (!_valid_sd_child(from) || !_valid_sd_child(to) ||
+        _protected_sd_path(from) || _protected_sd_path(to))
     {
         portal_server.send(403, "text/plain", "Forbidden");
         return;
     }
+    if (from == to)
+    {
+        portal_server.send(200, "text/plain", "OK");
+        return;
+    }
+    if (to.startsWith(from + "/"))
+    {
+        portal_server.send(400, "text/plain", "Cannot move a folder into itself");
+        return;
+    }
+    if (!SD_MMC.exists(from.c_str()))
+    {
+        portal_server.send(404, "text/plain", "Source not found");
+        return;
+    }
+    if (SD_MMC.exists(to.c_str()) && !to.equalsIgnoreCase(from))
+    {
+        portal_server.send(409, "text/plain", "Destination already exists");
+        return;
+    }
+    File dest_dir = SD_MMC.open(_parent_path(to).c_str());
+    const bool dest_ok = dest_dir && dest_dir.isDirectory();
+    if (dest_dir)
+        dest_dir.close();
+    if (!dest_ok)
+    {
+        portal_server.send(409, "text/plain", "Destination folder not found");
+        return;
+    }
+    _sd_stop_playback_for(from);
     if (SD_MMC.rename(from.c_str(), to.c_str()))
     {
-        if (current_track == from)
-            current_track = to;
-        LOG("[PORTAL] Renamed %s -> %s\n", from.c_str(), to.c_str());
+        _last_source_kind_load();
+        if (_path_under(_last_sd_path, from))
+        {
+            _last_sd_path = _path_moved(_last_sd_path, from, to);
+            internal_storage.begin("audio", false);
+            internal_storage.putString("path", _last_sd_path);
+            internal_storage.end();
+        }
+        _alarm_sd_path_moved(from, to);
+        LOG("[PORTAL] Moved %s -> %s\n", from.c_str(), to.c_str());
         portal_server.send(200, "text/plain", "OK");
     }
     else
@@ -3440,7 +3531,7 @@ static void _portal_download()
         return;
     }
     String path = portal_server.arg("path");
-    if (!_valid_echoes_child(path))
+    if (!_valid_sd_child(path))
     {
         portal_server.send(403, "text/plain", "Forbidden");
         return;
@@ -3575,9 +3666,9 @@ static void _portal_upload_handler()
 
     if (upload.status == UPLOAD_FILE_START)
     {
-        String dir = portal_server.hasArg("dir") ? portal_server.arg("dir") : String("/Echoes");
-        if (!_valid_echoes_path(dir))
-            dir = "/Echoes";
+        String dir = portal_server.hasArg("dir") ? portal_server.arg("dir") : String("/");
+        if (!_valid_sd_path(dir))
+            dir = "/";
 
         String fname = upload.filename;
         if (fname.length() == 0 && portal_server.hasArg("name"))
@@ -3594,9 +3685,9 @@ static void _portal_upload_handler()
         if (fname.length() == 0 || fname.indexOf("..") >= 0)
             fname = "upload.bin";
 
-        // Route files into dedicated folders when uploading from the top level.
-        // (When browsing a subfolder, the file is placed there as-is.)
-        if (dir == "/Echoes")
+        // Route files into dedicated folders when uploading from the top level
+        // or the collection root. (In a subfolder, the file stays there.)
+        if (dir == "/" || dir == "/Echoes")
         {
             if (_is_lightshow(fname))
                 dir = "/Echoes/Lightshows";
@@ -3629,7 +3720,7 @@ static void _portal_upload_handler()
         // (shortName() in webpage2/portal.html): a .echoes or a saved alarm path
         // can reference the real name, and renaming a file on arrival would break
         // that reference for nothing the page cannot do with a label.
-        _upload_path = dir + "/" + fname;
+        _upload_path = _path_child(dir, fname);
         _upload_part = _upload_path + ".part";
 
         uint64_t free_bytes = 0;
@@ -3645,6 +3736,10 @@ static void _portal_upload_handler()
         if (!sdcard)
         {
             _upload_fail("no SD card");
+        }
+        else if (player != nullptr && player->isRunning())
+        {
+            _upload_fail("stop playback before writing to the card");
         }
         else if (_upload_declared > 0 && free_bytes < (uint64_t)_upload_declared + UPLOAD_SPACE_SLACK)
         {
@@ -4346,6 +4441,15 @@ static void _alarm_store()
     internal_storage.putULong("repeat", alarm_repeat_epoch);
     internal_storage.putUChar("ringing", alarm_ringing ? 1 : 0);
     internal_storage.end();
+}
+
+static void _alarm_sd_path_moved(const String &from, const String &to)
+{
+    if (!_path_under(alarm_source, from))
+        return;
+    alarm_source = _path_moved(alarm_source, from, to);
+    _alarm_store();
+    LOG("[PORTAL] Alarm source moved to %s\n", alarm_source.c_str());
 }
 
 // Start-of-ring write only: the handled minute must NOT go to NVS here, or a
