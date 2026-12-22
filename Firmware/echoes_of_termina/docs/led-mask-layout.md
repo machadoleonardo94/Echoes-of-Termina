@@ -1,6 +1,6 @@
 # Mask layouts for the 28- and 12-LED faces
 
-> **Status:** current · implemented 2026-12-12 · owner firmware
+> **Status:** current · verified 2026-12-12 · owner firmware
 
 **Status:** implemented 2026-12-12 · bench verification pending
 **Source of truth:** [`src/services/led_layout.h`](../src/services/led_layout.h). This note

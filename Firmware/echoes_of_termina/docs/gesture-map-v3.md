@@ -527,7 +527,7 @@ Two design points the implementation settled:
 ### 6.8 N4 heap budget (must be measured)
 
 The N4 is a 4 MB module with **no PSRAM** and a 12-LED bench strip; the
-`echoes-v1-n4` env also sets `-DSTRESS_TEST=1` and `-DECHOES_WIFI_TX_DBM=11`
+`echoes-v1-n4` env also sets `-DECHOES_WIFI_TX_DBM=11`
 (bench-only). The AP console adds `softAP` + WebServer + mDNS on top of the
 portal, so AP+STA is the first thing to measure; AP-only is the accepted
 fallback.

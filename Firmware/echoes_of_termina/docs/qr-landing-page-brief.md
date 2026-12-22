@@ -1,6 +1,7 @@
 # Echoes QR landing page — build brief
 
-> **Status:** draft · 2026-12-11 · owner web
+> **Status:** draft · verified 2026-12-11 · owner docs
+>
 > **Audience:** the web builder (Astrobot). This is the whole specification.
 > **Deliverable:** one static page at `https://go-horse.dev/echoes`.
 

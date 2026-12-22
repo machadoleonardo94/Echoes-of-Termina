@@ -2,19 +2,9 @@
 
 > **Status:** current · verified 2026-12-05 · owner firmware
 
-**Status:** implemented in the `echoes-v1-n4` build (the 12-LED dev/bench unit, which
-sets `-DSTRESS_TEST=1`). The same card can go on an 8 MB N8 for one build **without
-adding an environment** — the board matrix in `platformio.ini` forbids spin-off envs
-for the same board:
-
-```powershell
-$env:PLATFORMIO_BUILD_FLAGS = "-DSTRESS_TEST=1"
-python -m platformio run -e echoes-v1 -t upload
-Remove-Item Env:PLATFORMIO_BUILD_FLAGS   # rebuild echoes-v1 for the product image
-```
-
-`PLATFORMIO_BUILD_FLAGS` is appended to that env's `build_flags`, so it is a temporary
-one-off, not a second env. Nothing measured yet. The results doc this feeds is
+**Status:** implemented. Since build 66 the shared flags in `platformio.ini` set
+`-DSTRESS_TEST=1`, so the Power bench card is in every image and needs no special
+build. Nothing measured yet. The results doc this feeds is
 `docs/power-characterisation-v1.md`, written after the runs.
 **Rig:** Echoes V1 (N8R2/N16) and the N4 low-budget unit.
 **Fitted load:** the device's LED setting is authoritative — **28** on a full mask, **12**

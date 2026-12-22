@@ -3253,12 +3253,12 @@ static void _portal_sdbench()
 }
 
 // ---------------------------------------------------------------------------
-// Power stress test (/api/stress) — bench build only
+// Power stress test (/api/stress)
 // ---------------------------------------------------------------------------
 // The run lives in services/stress_test.h. POST only queues it: the loop starts it
 // ~300 ms later, after this reply has drained, because the run closes the portal when
 // it drops WiFi. GET is what the card polls after the reconnect; it is also how a
-// release image tells the page to hide the card.
+// build without -DSTRESS_TEST=1 tells the page to hide the card.
 static void _portal_stress()
 {
     if (portal_server.method() == HTTP_POST)
@@ -3266,7 +3266,7 @@ static void _portal_stress()
         power_saving_note_http();
         if (!stress_test_available())
         {
-            portal_server.send(404, "application/json", "{\"ok\":false,\"error\":\"bench build only\"}");
+            portal_server.send(404, "application/json", "{\"ok\":false,\"error\":\"not in this build\"}");
             return;
         }
         if (!portal_server.hasArg("mode"))

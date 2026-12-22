@@ -62,7 +62,7 @@ Implemented now:
 | `VOLT` | `mv`, `pct`, `soc`, `st`, `win`; `at=eof` on a track-boundary sample; `ev=low\|wake_block,rail` on a guard trip | Every 120 s, plus one early sample so a fresh file has a baseline, plus one at every track boundary. The awake-floor guard records `ev=low,rail` when it suspends, and `ev=wake_block,rail` when a wake is refused below the floor |
 | `WIFI` | `ev=up`, `rssi`, `ch`, `ip`; `ev=down`, `rssi_last`, `up_s` | `up` once per association (portal start or a reconnect detected in `clock_poll`); `down` when the radio goes away (idle timeout, local playback, power off), with the last RSSI and the seconds since association |
 | `FW` | `ev=start\|applied\|failed\|refused\|rejected\|ota_start\|ota_end\|ota_error`, `from`, `bytes`, `step`, `err`, `why`, `code` | Staged image, SD apply, and OTA, each flushed before the reboot it precedes |
-| `STRESS` | `mode, supply, leds, tone, v_off, v_min, sag, r, last, result, end` | One line per power-bench run (`-DSTRESS_TEST=1` only); flushed after the result and before WiFi is restored |
+| `STRESS` | `mode, supply, leds, tone, v_off, v_min, sag, r, last, result, end` | One line per power-bench run; flushed after the result and before WiFi is restored |
 
 `soc` is the console gauge's instant value on the cell reading (V1: V_REG; V2/V3:
 the cell divider) (`docs/battery-run-2026-12-08-findings.md` §3.5). `pct` is

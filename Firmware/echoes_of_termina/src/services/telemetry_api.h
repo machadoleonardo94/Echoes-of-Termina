@@ -56,7 +56,7 @@ enum TelemetryEvent : uint8_t
     TELEM_WDT,
     TELEM_CRASHLOOP,
     TELEM_NTP,
-    TELEM_STRESS, // one power-bench summary line per run (bench build only)
+    TELEM_STRESS, // one power-bench summary line per run
     TELEM_COUNT
 };
 

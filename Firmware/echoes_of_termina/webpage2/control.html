@@ -254,7 +254,7 @@ details[open] summary{margin-bottom:8px}
 </div>
 
 <div class="card" id="stress-card" style="display:none">
-  <h2>Power bench <span class="tag">bench build</span></h2>
+  <h2>Power bench</h2>
   <div class="note">Ramps one load at a time and records where V_REG drops out. The board
     drops Wi-Fi for the run; this page reconnects and shows the result. Measures
     V_REG only, not the 3V3 rail.</div>
@@ -961,9 +961,9 @@ function refreshTechnical(){
 }
 
 // ── Power bench ────────────────────────────────────────────────────────────
-// GET /api/stress is always present; `enabled` is false in a release image and the
-// card stays hidden. A run drops Wi-Fi, so every poll before the reconnect fails and
-// is ignored on purpose.
+// GET /api/stress is always present; `enabled` is false in a build without
+// -DSTRESS_TEST=1 and the card stays hidden. A run drops Wi-Fi, so every poll before
+// the reconnect fails and is ignored on purpose.
 var stressTimer = null;
 
 function stressRender(d) {

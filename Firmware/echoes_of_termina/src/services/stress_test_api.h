@@ -19,8 +19,8 @@
 //*!  A run is a blocking sequence: the console POST replies, then the run drops WiFi,
 //*!  blanks the load, waits for the unplug window, ramps, stores the result, writes the
 //*!  SD report and the daily STRESS line, and finally reconnects WiFi. The page polls
-//*!  after the reconnect. It is compiled only with -DSTRESS_TEST=1 (the
-//*!  echoes-v1-bench env); a release build gets the stubs below and no card.
+//*!  after the reconnect. Every environment sets -DSTRESS_TEST=1 (platformio.ini);
+//*!  a build without the flag gets stubs and no card.
 //? ------------------------------------------------------------------------------------------
 
 #include <stdint.h>
@@ -182,7 +182,7 @@ inline const char *stress_end_name(uint8_t code)
     }
 }
 
-// True only in the -DSTRESS_TEST=1 build. A release image has no card.
+// True when built with -DSTRESS_TEST=1, which every environment sets.
 bool stress_test_available();
 
 // Queue a run. Returns false when a run is already pending or in flight, or the

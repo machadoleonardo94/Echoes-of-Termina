@@ -4,24 +4,25 @@
 
 Read this first; the detail lives in the documents each row points at. Everything here
 was checked against the tree on the date above. "Proven on hardware" means a person
-measured it, not that the code exists.
+measured it, not that the code exists. The build and board rows, and the lines that
+mention builds 65 and 66, were updated on 2026-12-22; the rest keeps the date above.
 
 ## Build
 
 | | |
 |---|---|
-| Version | `0.9.1-pre`, build 64, generated 2026-12-09 |
-| Targets | `echoes-v1` (N8, dual-slot), `echoes-v2` (PSRAM target, no board yet), `echoes-v1-n4` (4 MB, UART only, dev) |
-| Released images | V1 N8 and N4, in [`releases/`](../Firmware/echoes_of_termina/releases/README.md) |
-| Not in build 64 | The console battery tile change of 2026-12-10 (drop the charge state) |
+| Version | `0.9.1-pre`, build 66 in the tree |
+| Targets | `echoes-v1` (N8, dual-slot), `echoes-v2` (PSRAM target, no board yet), `echoes-v1-n4` (4 MB, UART only, dev), `echoes-v1-n4-lite` (4 MB, console/card updates) |
+| Released images | V1 N8 and N4, build 65, in [`releases/`](../Firmware/echoes_of_termina/releases/README.md) |
+| Hardware testing | Build 65: no major problems reported (2026-12-22). Build 66: compiled, not yet run on a board |
 
 ## Boards
 
 | Board | State | Next |
 |---|---|---|
 | Echoes V1 — `PCBs/Echoes_of_Termina` | Fabricated, the bench board. Pin map 4 / 13 / 25 / 27 / 26. | Regenerate its production package; it predates the pin revert. |
-| Echoes V2 — `PCBs/Echoes_V2` | Schematic and layout revised 2026-12-10; not fabricated; `production/` is empty; the review predates the new layout. | Decide whether the revision closes the PSRAM gap, then review it. |
-| Marajoara V3 — `PCBs/Marajoara_V3` | Routed and DRC-clean; production package 2026-11-20. | Close the order package before anything is manufactured. |
+| Echoes V2 — `PCBs/Echoes_V2` | Work in progress: trimmed 2026-12-14 (no microphone, second amplifier or CH340; IMU added), layout unfinished; not fabricated; `production/` is empty. | On hold until V3 has proven PSRAM and its capabilities. |
+| Marajoara V3 — `PCBs/Marajoara_V3` | Pending review before fabrication. Routed; production package 2026-12-14. The schematic has an HDC1080 (`U14`, `C47`, `C48`) that is not on the PCB. | Decide on the HDC1080, then close the order package. |
 | Marajoara_PCB, Marajoara_V2 | Retired; kept for reference. | — |
 
 ## Proven on hardware
@@ -55,6 +56,13 @@ measured it, not that the code exists.
 
 ## Recently changed
 
+- **2026-12-22** — build 66: the Power bench card ships in every image; the 20-day
+  scheduled restart no longer waits for the network update service.
+- **2026-12-15** — build 65: `webpage2/` is the only console page source, the SD browser
+  opens at `/` with Move, firmware images carry a board marker, the N4 LITE target, and
+  fixes from the [2026-12-14 audit](reports/2026/2026-12-14-firmware-and-v2-audit.md).
+- **2026-12-14** — V2 trimmed; V3 `D10` changed to a 1N4148W and its production package
+  regenerated.
 - **2026-12-10** — documentation reorganised around the six roots; the README cut to a
   front door; V2 schematic and layout revised; console battery tile simplified.
 - **2026-12-09** — ESPHome port of V1; update and release notes brought to build 64.
