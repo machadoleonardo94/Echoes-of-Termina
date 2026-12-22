@@ -1,28 +1,31 @@
 # Webpage 2
 
-> **Status:** current · verified 2026-12-10 · owner firmware
+> **Status:** current · verified 2026-12-15 · owner firmware
 
-New console pages, installed in the firmware. `src/services/wifi_portal.h` serves
-this copy at `/` and `/control`. The pages it served before are archived in
-`src/services/webpage_old.h`.
+The console pages. `webpage2/portal.html` and `webpage2/control.html` are the
+canonical source for every firmware variant; `tools/build_web.py` generates the
+compressed assets served at `/` and `/control`. The pages served before are
+archived in `src/services/webpage_old.h`.
 
 ## What is in the tree
 
 | Path | Role |
 |---|---|
-| `src/services/wifi_portal.h` | installed pages and the console server |
+| `src/services/wifi_portal.h` | the console server and the include of the generated pages |
 | `src/services/webpage_old.h` | the legacy pages, not compiled, kept for comparison |
 | `src/services/battery_gauge.h` | held state of charge for the Battery metric |
 | `src/generated/web_pages.h` | regenerated gzip arrays and ETags |
-| `webpage2/portal.html` | source draft of the main window, with a preview mock |
-| `webpage2/control.html` | source draft of the control panel, with a preview mock |
-| `webpage2/build_draft.py` | legacy pages -> drafts, one before/after pair per string |
-| `webpage2/install_firmware.py` | drafts -> the two literals in the header |
+| `webpage2/portal.html` | canonical source of the main window, with a preview mock |
+| `webpage2/control.html` | canonical source of the control panel, with a preview mock |
 
-`build_draft.py` reads the legacy file, not the live header, so it can regenerate the
-drafts at any time. `install_firmware.py` writes the legacy archive only when it is
-missing, so a later install updates the pages without touching `webpage_old.h`. It
-prints `already installed` when the header already matches the drafts.
+The build strips the preview block and the full-line JavaScript comments, then gzips
+the pages into `src/generated/web_pages.h`. There is no merge step and no second copy
+of the page in the firmware source.
+
+The SD card card starts at `/` and manages the whole card, including the firmware
+files at the root. **Move** uses the existing `/api/rename` endpoint with a
+destination folder; playback still accepts only `/Echoes/...`. The Updates card
+shows **Force recovery** on every board that can stage an image.
 
 ## Flashing
 
@@ -73,16 +76,14 @@ console reads only the first two.
 
 ## Going back
 
-Copy the body of `WEBPAGE_OLD_PORTAL_HTML` and `WEBPAGE_OLD_CONTROL_HTML` back over
-the matching literals in `wifi_portal.h`, then rerun `python tools/build_web.py`. Or
-`git checkout -- src/services/wifi_portal.h src/generated/web_pages.h` if the committed
-versions are the ones you want.
+`webpage_old.h` is an archive of the pre-redesign pages, not a build input. Restore an
+old page from git history rather than copying the archive back into the build.
 
 ## Opening the drafts
 
 Double-click `webpage2/portal.html` or `control.html`. `mock.js` answers the `/api/*`
-calls with sample data, so the cards render as they do on the board. The installed
-header does not contain the mock; the marker line is stripped by `install_firmware.py`.
+calls with sample data, so the cards render as they do on the board. The firmware
+payload does not contain the mock; the preview block is stripped by `tools/build_web.py`.
 
 ## Dropdowns
 

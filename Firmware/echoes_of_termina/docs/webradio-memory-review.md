@@ -454,10 +454,11 @@ free with no SD card. The mode switch already ends in `ESP.restart()`, so the
 "cannot use Bluetooth until reboot" restriction costs nothing.
 
 The page payload is now generated, not shipped verbatim: `tools/build_web.py`
-strips full-line JS comments and indentation and gzips both pages into
-`src/generated/web_pages.h`. The firmware serves the gzip bytes with an explicit
+reads the canonical `webpage2/*.html`, strips the preview block, full-line JS
+comments and indentation, and gzips both pages into `src/generated/web_pages.h`.
+The firmware serves the gzip bytes with an explicit
 length and content-hash ETag (`Cache-Control: no-cache`, `304` on revalidation).
-The raw literals remain the readable source and are discarded by the linker;
+There are no page literals left in `wifi_portal.h`;
 `echoes-v1` flash dropped by ~67 KB while the transfer size fell from ~90 KB per
 page to about 9.7 KB (`/`) and 14.1 KB (`/control`). This is a flash and
 loop-time win, not a heap win — the old `send_P` path was already zero-copy.

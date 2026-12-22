@@ -3,8 +3,7 @@
 // portal.html and control.html talk to the board through /api/*. When they are
 // opened from disk there is no board, so this file answers those calls with
 // plausible sample data and leaves the page fully rendered for copy review.
-// Delete this file, and the marked <script src="mock.js"> line in each page,
-// before merging into wifi_portal.h.
+// The marked <script src="mock.js"> line is stripped by tools/build_web.py.
 
 (function () {
   if (location.protocol !== 'file:') return;
