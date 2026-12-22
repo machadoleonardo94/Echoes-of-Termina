@@ -4605,6 +4605,20 @@ static void _portal_play()
         portal_server.send(403, "text/plain", "Forbidden");
         return;
     }
+    if (!sdcard)
+    {
+        portal_server.send(503, "text/plain", "SD card not mounted");
+        return;
+    }
+    File probe = SD_MMC.open(path.c_str(), FILE_READ);
+    if (!probe || probe.isDirectory())
+    {
+        if (probe)
+            probe.close();
+        portal_server.send(404, "text/plain", "Audio file not found");
+        return;
+    }
+    probe.close();
 
     pending_play_path = path;
     pending_play_at_ms = millis() + PENDING_PLAY_DELAY_MS;
@@ -5087,10 +5101,11 @@ static bool _net_args_valid(bool require_ssid)
         portal_server.send(400, "text/plain", "the network name must be 1..32 characters");
         return false;
     }
-    if (pass.length() > 0 && pass.length() < 8)
+    if (!net_pass_valid(pass.c_str()))
     {
         portal_server.send(400, "text/plain",
-                           "the password must be at least 8 characters (or empty for an open network)");
+                           "the password must be 8..63 printable characters, a 64-digit hex key, "
+                           "or empty for an open network");
         return false;
     }
     return true;
@@ -5173,10 +5188,18 @@ static void _portal_net_ap()
         pass = cur_pass;
     }
 
+    String old_ssid, old_pass;
+    net_ap_credentials(old_ssid, old_pass);
     net_ap_credentials_set(ssid.c_str(), pass.c_str());
+    if (!net_ap_restart())
+    {
+        net_ap_credentials_set(old_ssid.c_str(), old_pass.c_str());
+        net_ap_restart();
+        portal_server.send(409, "text/plain",
+                           "the hotspot could not start with those credentials; the previous ones were restored");
+        return;
+    }
     portal_server.send(200, "text/plain", "OK");
-    delay(250); // let the reply reach the browser before its socket disappears
-    net_ap_restart();
 }
 
 static void _portal_net_scan()
@@ -6364,6 +6387,8 @@ static void _portal_stage_fw_done()
 #endif // ECHOES_OTA
 }
 
+void clock_store_now();
+
 // Restarts the board. A staged image is only applied when it was armed through
 // POST /api/firmware/apply; a plain reboot leaves it on the card.
 static void _portal_reboot()
@@ -6378,6 +6403,8 @@ static void _portal_reboot()
     portal_server.send(200, "text/plain",
                        "Rebooting - this 4 MB build has no OTA slot, so /firmware.bin is ignored");
 #endif
+    telemetry_flush_now();
+    clock_store_now();
     delay(750); // let the reply drain; the reset is about to kill the radio
     ESP.restart();
 }
@@ -6890,7 +6917,11 @@ static void _portal_alarm_test()
     String source = portal_server.hasArg("source") ? portal_server.arg("source") : "";
     if (source.length() > 0)
     {
-        if (!_alarm_source_ok(source) || !SD_MMC.exists(source.c_str()))
+        File probe = SD_MMC.open(source.c_str(), FILE_READ);
+        const bool is_file = probe && !probe.isDirectory();
+        if (probe)
+            probe.close();
+        if (!_alarm_source_ok(source) || !is_file)
         {
             portal_server.send(400, "text/plain", "Selected file is not playable");
             return;
@@ -8093,6 +8124,7 @@ static bool _play_standalone(const String &path, const char *show_path)
     // already drawn frames at that length, so `free_kb` excludes it — the figure
     // below is the one the player will really see.
     const bool keep_wifi = (free_kb >= need_kb);
+    bool wifi_dropped = false;
 
     if (keep_wifi)
     {
@@ -8106,7 +8138,9 @@ static bool _play_standalone(const String &path, const char *show_path)
         LOG("[PLAY] Wi-Fi off: free %u KB (need %u, %s), %u LEDs\n",
             (unsigned)free_kb, (unsigned)need_kb,
             show_expected ? "show" : "audio only", (unsigned)majora_led_count);
+        const bool had_radio = net_sta_up() || net_ap_up();
         wifi_disable_for_show();
+        wifi_dropped = had_radio;
     }
 
     // A ring that starts on a timer wake has been silent on this board while every
@@ -8119,6 +8153,8 @@ static bool _play_standalone(const String &path, const char *show_path)
     if (player == nullptr)
     {
         LOG("%s\n", "[PLAY] could not allocate the audio player");
+        if (wifi_dropped)
+            net_restore();
         return false;
     }
 
@@ -8132,7 +8168,11 @@ static bool _play_standalone(const String &path, const char *show_path)
         _save_last_source("show", path);
 
     if (!_play_path(path))
+    {
+        if (wifi_dropped)
+            net_restore();
         return false;
+    }
 
     if (explicit_show && !is_lightshow_playing())
     {
@@ -8198,7 +8238,12 @@ static void _service_pending_play()
 
     String path = pending_play_path;
     pending_play_path = "";
-    _play_standalone(path, nullptr);
+    if (!_play_standalone(path, nullptr))
+    {
+        LOG("[PLAY] queued playback failed: %s\n", path.c_str());
+        if (alarm_ringing)
+            _alarm_finish(false, true);
+    }
 }
 
 // Runs a queued POST /api/play-last for the SD branch once its HTTP reply has

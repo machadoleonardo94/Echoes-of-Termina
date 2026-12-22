@@ -74,6 +74,26 @@ static uint32_t net_backoff_ms = NET_RETRY_MIN_MS;
 static char net_ap_ssid[33] = NET_AP_SSID_DEFAULT;
 static char net_ap_pass[65] = NET_AP_PASS_DEFAULT;
 
+bool net_pass_valid(const char *pass)
+{
+    if (pass == nullptr || pass[0] == '\0')
+        return true; // open network, or "keep the current AP password"
+    const size_t n = strlen(pass);
+    if (n == 64)
+    {
+        for (size_t i = 0; i < 64; i++)
+            if (!isxdigit((unsigned char)pass[i]))
+                return false;
+        return true;
+    }
+    if (n < 8 || n > 63)
+        return false;
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)pass[i] < 0x20 || (unsigned char)pass[i] > 0x7e)
+            return false;
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // NVS
 // ---------------------------------------------------------------------------
@@ -113,6 +133,13 @@ static void _net_load_ap_creds()
     strlcpy(net_ap_ssid, _net_get("ap_ssid", NET_AP_SSID_DEFAULT).c_str(), sizeof(net_ap_ssid));
     strlcpy(net_ap_pass, _net_get("ap_pass", NET_AP_PASS_DEFAULT).c_str(), sizeof(net_ap_pass));
     internal_storage.end();
+    if (net_ap_ssid[0] == '\0')
+        strlcpy(net_ap_ssid, NET_AP_SSID_DEFAULT, sizeof(net_ap_ssid));
+    if (!net_pass_valid(net_ap_pass))
+    {
+        LOG("[NET] stored AP password is invalid; using the default\n");
+        strlcpy(net_ap_pass, NET_AP_PASS_DEFAULT, sizeof(net_ap_pass));
+    }
 }
 
 // One-time import of the pre-net_manager credentials. Written only when the old key
@@ -595,17 +622,20 @@ uint8_t net_ap_clients()
 
 // Applies the stored AP credentials now. This drops every client on the hotspot —
 // it is a deliberate user action from the console, so the page says so first.
-void net_ap_restart()
+bool net_ap_restart()
 {
-    if (!net_ap_running)
-        return;
-    LOG("[NET] restarting the AP with the saved credentials: %s\n", net_ap_ssid);
-    WiFi.softAPdisconnect(true);
-    net_ap_running = false;
-    if (!_net_ap_start() && net_state == NET_AP)
+    if (net_ap_running)
+    {
+        LOG("[NET] restarting the AP with the saved credentials: %s\n", net_ap_ssid);
+        WiFi.softAPdisconnect(true);
+        net_ap_running = false;
+    }
+    const bool started = _net_ap_start();
+    if (!started && net_state == NET_AP)
         net_state = NET_DOWN;
-    else if (net_state == NET_DOWN && net_ap_running)
+    else if (started && net_state == NET_DOWN)
         net_state = NET_AP;
+    return started;
 }
 
 // One scan, as JSON: [{"ssid":"…","rssi":-55,"enc":true}, …]

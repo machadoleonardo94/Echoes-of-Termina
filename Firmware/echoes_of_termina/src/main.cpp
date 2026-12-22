@@ -77,6 +77,8 @@ void setup()
   LOG("\n---------------------------------------------------\n");
   LOG("------------------ Void Setup  --------------------\n");
   LOG("---------------------------------------------------\n");
+  LOG("[FW] board=%s fw=%s build=%d layout=%s\n",
+      ECHOES_BOARD_ID, ECHOES_FW_VERSION, FIRMWARE_BUILD, ECHOES_PARTITION_LAYOUT);
 
   //* Rail settle, bounded, so a held button cannot block the boot.
   delay(150);
@@ -161,6 +163,31 @@ void setup()
 // `exclude_ms` subtracts a deliberate CPU stop (the 10 s light sleep) from it.
 #define LOOP_STAGE_WARN_MS 1000UL
 
+// The 32-bit guard deadlines flip active at the 0x80000000 half-wrap of
+// millis(), 24.85 days. A scheduled restart clears them without widening every
+// guard: from day 20 at the first moment nothing is playing, from day 24 even
+// over playback. A ringing alarm always finishes first.
+//
+// There is no OTA or upload check on purpose: both transfers block the loop
+// task until they end, so this line cannot run in the middle of one.
+// ota_running() only says the server is listening, which on a networked N8 is
+// all the time the radio is up.
+#ifndef UPTIME_REBOOT_MS
+#define UPTIME_REBOOT_MS (20UL * 24UL * 60UL * 60UL * 1000UL)
+#endif
+#ifndef UPTIME_REBOOT_MAX_MS
+#define UPTIME_REBOOT_MAX_MS (24UL * 24UL * 60UL * 60UL * 1000UL)
+#endif
+
+// Audible or visible playback from any source: card, web radio, authored show, or
+// a phone streaming over Bluetooth.
+static bool playback_active()
+{
+  if (active_mode == MODE_BLUETOOTH)
+    return a2dp_sink.get_audio_state() == ESP_A2D_AUDIO_STATE_STARTED;
+  return audio_is_playing() || is_lightshow_playing();
+}
+
 static void loop_stage(const char *name, uint32_t t0, uint32_t exclude_ms = 0)
 {
   uint32_t dt = millis() - t0;
@@ -192,7 +219,7 @@ void loop()
     net_poll();
   loop_stage("net", t_stage);
 
-  //* Bench stress run; blocks until over. No-op in a release build.
+  //* Power bench run; blocks until over.
   t_stage = millis();
   stress_test_loop();
   loop_stage("stress", t_stage);
@@ -230,5 +257,17 @@ void loop()
   power_saving();
   //* power_saving() may light-sleep for 10 s; that is the design, not a block.
   loop_stage("power", t_stage, power_saving_last_sleep_ms());
+  const uint32_t uptime_ms = millis();
+  if (uptime_ms >= UPTIME_REBOOT_MS && !alarm_is_ringing() &&
+      (uptime_ms >= UPTIME_REBOOT_MAX_MS || !playback_active()))
+  {
+    LOG("[POWER] uptime %lu s — scheduled reboot before the 32-bit deadline wrap\n",
+        (unsigned long)(uptime_ms / 1000UL));
+    telemetry_event(TELEM_FW, "ev=uptime_reboot");
+    telemetry_flush_now();
+    clock_store_now();
+    delay(100);
+    ESP.restart();
+  }
   esp_task_wdt_reset();
 }

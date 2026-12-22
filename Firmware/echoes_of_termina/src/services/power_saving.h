@@ -729,8 +729,11 @@ static void _power_low_battery()
     // is the reason to stop drawing, so there is nothing to wait for.
     LOG("[POWER] rail recovered to %u mV — standby\n", (unsigned)adcVoltage);
     _power_networks_off();
-    power_last_activity_ms = millis();
-    _power_sleep();
+    // A 10 s timer wake must not leave the idle anchor only 10 s old: the quiet
+    // gate would then keep the board at 240 MHz for the whole five-minute window.
+    power_idle_since_ms = millis() - POWER_SAVING_RADIO_IDLE_MS;
+    power_last_activity_ms = power_idle_since_ms;
+    _power_sleep("low-battery");
 }
 
 // ---------------------------------------------------------------------------

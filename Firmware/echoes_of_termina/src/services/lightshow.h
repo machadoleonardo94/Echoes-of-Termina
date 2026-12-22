@@ -42,6 +42,7 @@
 //? ------------------------------------------------------------------------------------------
 
 #include "shared/dependencies.h"
+#include <errno.h>
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -143,7 +144,7 @@ uint16_t lightshow_frame_duty_x10()
 #define LIGHTSHOW_SEEK_BACK_MS 1000
 
 #define MAX_ADDR_PER_INSTR 8     // explicit addresses per line (wildcard uses the all flag)
-#define LIGHTSHOW_LINE_LEN 160   // max parsed line length (long lines are truncated)
+#define LIGHTSHOW_LINE_LEN 160   // max parsed line length (long lines are refused)
 // How far a timestamp may go backwards before the file counts as unsorted.
 // The export is an exact merge, so this only absorbs hand-edited jitter; the
 // legacy per-track layout breaks order by whole tracks (seconds), not by ms.
@@ -239,6 +240,7 @@ static uint16_t w_pixels_count = 0; // LEDs the buffer was sized for
 static uint8_t show_read_chunk[256];
 static size_t show_read_len = 0;
 static size_t show_read_pos = 0;
+static bool show_line_truncated = false;
 
 static void _lightshow_buf_reset()
 {
@@ -259,6 +261,7 @@ static bool _lightshow_read_line(char *buf, size_t buflen)
 {
     size_t i = 0;
     bool any = false;
+    show_line_truncated = false;
     for (;;)
     {
         if (show_read_pos >= show_read_len)
@@ -276,28 +279,56 @@ static bool _lightshow_read_line(char *buf, size_t buflen)
         char c = (char)show_read_chunk[show_read_pos++];
         if (c == '\n')
             break;
-        // Over-long lines are truncated (LIGHTSHOW_LINE_LEN), not split into a
-        // second bogus line: keep consuming to the newline and drop the tail.
-        if (c != '\r' && i + 1 < buflen)
-            buf[i++] = c;
+        // Over-long lines are still consumed to the newline, but they are
+        // refused by the parser instead of being silently truncated.
+        if (c != '\r')
+        {
+            if (i + 1 < buflen)
+                buf[i++] = c;
+            else
+                show_line_truncated = true;
+        }
     }
     buf[i] = '\0';
     return any;
 }
 
-// Parses "M:SS[.mmm]" into milliseconds
-static uint32_t _lightshow_parse_time_ms(const char *s)
+static bool _lightshow_parse_long(const char *s, long min, long max, long &out)
 {
-    char *end;
-    uint32_t min = strtoul(s, &end, 10);
-    if (*end != ':')
-        return 0;
-    uint32_t sec = strtoul(end + 1, &end, 10);
-    uint32_t ms = 0;
+    if (s == nullptr || *s == '\0')
+        return false;
+    char *end = nullptr;
+    errno = 0;
+    long v = strtol(s, &end, 10);
+    if (end == s || *end != '\0' || errno == ERANGE || v < min || v > max)
+        return false;
+    out = v;
+    return true;
+}
+
+// Parses "M:SS[.mmm]" into milliseconds, requiring the whole token.
+static bool _lightshow_parse_time_ms(const char *s, uint32_t &out)
+{
+    if (s == nullptr)
+        return false;
+    char *end = nullptr;
+    errno = 0;
+    unsigned long min = strtoul(s, &end, 10);
+    if (end == s || *end != ':' || errno == ERANGE || min > 1000000UL)
+        return false;
+    const char *sec_start = end + 1;
+    errno = 0;
+    unsigned long sec = strtoul(sec_start, &end, 10);
+    if (end == sec_start || errno == ERANGE || sec > 59)
+        return false;
+    unsigned long ms = 0;
     if (*end == '.')
     {
         const char *ms_start = end + 1;
+        errno = 0;
         ms = strtoul(ms_start, &end, 10);
+        if (end == ms_start || errno == ERANGE)
+            return false;
         // Normalise to exactly 3 digits (milliseconds)
         size_t digits = (size_t)(end - ms_start);
         while (digits < 3)
@@ -311,7 +342,13 @@ static uint32_t _lightshow_parse_time_ms(const char *s)
             digits--;
         }
     }
-    return min * 60000UL + sec * 1000UL + ms;
+    if (*end != '\0')
+        return false;
+    const uint64_t total = (uint64_t)min * 60000ULL + (uint64_t)sec * 1000ULL + ms;
+    if (total > 0xFFFFFFFFULL)
+        return false;
+    out = (uint32_t)total;
+    return true;
 }
 
 // Parses an LED-SPEC token into 0-indexed addresses; returns the count.
@@ -323,59 +360,72 @@ static uint32_t _lightshow_parse_time_ms(const char *s)
 // the missing LEDs. The wildcard is the case that must NOT be filtered here — it
 // is expanded against majora_led_count at apply time, so "*" always covers exactly
 // the strip that is attached.
-static uint8_t _lightshow_parse_addrs(const char *addr_str, lightshow_instr_t *out)
+static bool _lightshow_parse_addrs(const char *addr_str, lightshow_instr_t *out)
 {
+    out->all = false;
+    out->addr_count = 0;
     if (strcmp(addr_str, "*") == 0)
     {
         out->all = true;
-        out->addr_count = 0;
-        return 0;
+        return true;
     }
-    out->all = false;
 
     uint8_t count = 0;
     char buf[64];
+    if (strlen(addr_str) >= sizeof(buf))
+        return false;
     strncpy(buf, addr_str, sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = '\0';
 
     char *tok = strtok(buf, ",");
-    while (tok && count < MAX_ADDR_PER_INSTR)
+    while (tok)
     {
         char *dash = strchr(tok, '-');
         if (dash)
         {
             // Range notation: "7-8" -> physical LEDs 7 through 8 (1-indexed)
-            int first = atoi(tok);
-            int last = atoi(dash + 1);
+            *dash = '\0';
+            long first = 0, last = 0;
+            if (!_lightshow_parse_long(tok, 0, 1000000000L, first) ||
+                !_lightshow_parse_long(dash + 1, 0, 1000000000L, last))
+                return false;
             if (first > last)
             {
-                int tmp = first;
+                long tmp = first;
                 first = last;
                 last = tmp;
             }
-            for (int i = first; i <= last && count < MAX_ADDR_PER_INSTR; i++)
+            const long max_addr = (long)majora_led_count;
+            if (first < 1)
+                first = 1;
+            if (last > max_addr)
+                last = max_addr;
+            for (long i = first; i <= last && count < MAX_ADDR_PER_INSTR; i++)
             {
-                int idx = i - 1; // 1-indexed -> 0-indexed
-                if (idx >= 0 && idx < (int)majora_led_count)
-                    out->addr[count++] = (uint8_t)idx;
+                out->addr[count++] = (uint8_t)(i - 1);
             }
         }
         else
         {
-            int addr = atoi(tok) - 1; // 1-indexed file -> 0-indexed array
-            if (addr >= 0 && addr < (int)majora_led_count)
+            long addr = 0;
+            if (!_lightshow_parse_long(tok, 0, 1000000000L, addr))
+                return false;
+            addr--;
+            if (addr >= 0 && addr < (long)majora_led_count && count < MAX_ADDR_PER_INSTR)
                 out->addr[count++] = (uint8_t)addr;
         }
         tok = strtok(NULL, ",");
     }
     out->addr_count = count;
-    return count;
+    return count > 0;
 }
 
 // Parses a single text line into a lightshow_instr_t.
 // Returns true if the line is a valid command.
 static bool _lightshow_parse_line(const char *line, lightshow_instr_t *out)
 {
+    if (show_line_truncated)
+        return false;
     char buf[LIGHTSHOW_LINE_LEN];
     strncpy(buf, line, sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = '\0';
@@ -421,17 +471,28 @@ static bool _lightshow_parse_line(const char *line, lightshow_instr_t *out)
         char *addr_tok = strtok(NULL, " \t");
         if (!dur_tok || !r0 || !g0 || !b0 || !r1 || !g1 || !b1 || !addr_tok)
             return false;
-        out->dur_ms = _lightshow_parse_time_ms(dur_tok);
-        out->r0 = (uint8_t)atoi(r0);
-        out->g0 = (uint8_t)atoi(g0);
-        out->b0 = (uint8_t)atoi(b0);
-        out->r1 = (uint8_t)atoi(r1);
-        out->g1 = (uint8_t)atoi(g1);
-        out->b1 = (uint8_t)atoi(b1);
+        if (!_lightshow_parse_time_ms(dur_tok, out->dur_ms))
+            return false;
+        long v0 = 0, v1 = 0, v2 = 0;
+        if (!_lightshow_parse_long(r0, 0, 255, v0) ||
+            !_lightshow_parse_long(g0, 0, 255, v1) ||
+            !_lightshow_parse_long(b0, 0, 255, v2))
+            return false;
+        out->r0 = (uint8_t)v0;
+        out->g0 = (uint8_t)v1;
+        out->b0 = (uint8_t)v2;
+        if (!_lightshow_parse_long(r1, 0, 255, v0) ||
+            !_lightshow_parse_long(g1, 0, 255, v1) ||
+            !_lightshow_parse_long(b1, 0, 255, v2))
+            return false;
+        out->r1 = (uint8_t)v0;
+        out->g1 = (uint8_t)v1;
+        out->b1 = (uint8_t)v2;
         out->r = out->r0;
         out->g = out->g0;
         out->b = out->b0;
-        _lightshow_parse_addrs(addr_tok, out);
+        if (!_lightshow_parse_addrs(addr_tok, out))
+            return false;
     }
     else
     {
@@ -441,16 +502,24 @@ static bool _lightshow_parse_line(const char *line, lightshow_instr_t *out)
         char *b_tok = strtok(NULL, " \t");
         if (!r_tok || !g_tok || !b_tok)
             return false;
-        out->r = (uint8_t)atoi(r_tok);
-        out->g = (uint8_t)atoi(g_tok);
-        out->b = (uint8_t)atoi(b_tok);
+        long rv = 0, gv = 0, bv = 0;
+        if (!_lightshow_parse_long(r_tok, 0, 255, rv) ||
+            !_lightshow_parse_long(g_tok, 0, 255, gv) ||
+            !_lightshow_parse_long(b_tok, 0, 255, bv))
+            return false;
+        out->r = (uint8_t)rv;
+        out->g = (uint8_t)gv;
+        out->b = (uint8_t)bv;
 
         char *next_tok = strtok(NULL, " \t");
         if (!next_tok)
             return false;
         if (out->type == INSTR_FADE)
         {
-            out->fade = (uint8_t)atoi(next_tok);
+            long fade = 0;
+            if (!_lightshow_parse_long(next_tok, 0, 99, fade))
+                return false;
+            out->fade = (uint8_t)fade;
             next_tok = strtok(NULL, " \t");
             if (!next_tok)
                 return false;
@@ -459,11 +528,11 @@ static bool _lightshow_parse_line(const char *line, lightshow_instr_t *out)
         {
             out->fade = 0;
         }
-        _lightshow_parse_addrs(next_tok, out);
+        if (!_lightshow_parse_addrs(next_tok, out))
+            return false;
     }
 
-    out->time_ms = _lightshow_parse_time_ms(time_tok);
-    return out->all || out->addr_count > 0;
+    return _lightshow_parse_time_ms(time_tok, out->time_ms);
 }
 
 // Reads ahead to the next valid command; stores it in show_next.

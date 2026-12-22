@@ -865,6 +865,11 @@ static bool cue_asset_play(CueKind kind)
 
     while (true)
     {
+        if (!cue_wire_free())
+        {
+            LOG("[CUE] %s stopped — the audio path became busy\n", name);
+            break;
+        }
         size_t got = f.read((uint8_t *)mono, sizeof(mono));
         if (got < 2)
             break;
@@ -948,6 +953,12 @@ bool cue_play_now(CueKind kind)
     uint32_t deadline = millis() + CUE_WIRE_MAX_MS;
     while (!cue_voice_idle(cue_wire_voice))
     {
+        if (!cue_wire_free())
+        {
+            LOG("[CUE] %s stopped — the audio path became busy\n", name);
+            cue_voice_stop(cue_wire_voice);
+            break;
+        }
         cue_wire_write_chunk(cue_wire_voice, portMAX_DELAY);
         if ((int32_t)(millis() - deadline) >= 0)
         {

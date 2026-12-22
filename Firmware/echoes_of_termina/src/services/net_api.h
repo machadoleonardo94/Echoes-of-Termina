@@ -54,10 +54,12 @@ uint8_t net_active_slot();
 // AP credentials. The setter stores them; the caller restarts the AP to apply.
 void net_ap_credentials(String &ssid, String &pass);
 void net_ap_credentials_set(const char *ssid, const char *pass);
+// WPA passphrase: empty (open), 8..63 printable ASCII, or exactly 64 hex digits.
+bool net_pass_valid(const char *pass);
 // Clients currently on the hotspot, for the console's Network card.
 uint8_t net_ap_clients();
 // Re-open the hotspot with the stored credentials. Drops every client.
-void net_ap_restart();
+bool net_ap_restart();
 // One blocking scan as JSON: [{"ssid":"…","rssi":-55,"enc":true}, …]. Button-only.
 void net_scan(String &json);
 
