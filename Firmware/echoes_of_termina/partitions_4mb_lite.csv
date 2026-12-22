@@ -1,0 +1,24 @@
+# Name,   Type, SubType, Offset,   Size,     Flags
+# ESP32-WROOM-32 N4 (4 MB flash, no PSRAM) — Echoes V1 N4 LITE.
+#
+# Two unequal OTA slots, no network OTA:
+#   ota_0  main app, 3.4375 MiB
+#   ota_1  SD updater, 512 KiB
+#
+# Why this order: Arduino's generated boot_app0.bin selects ota_0, which is the
+# normal PlatformIO upload target (0x10000). A fresh flash therefore bootstraps
+# the main app, not the updater. The main app asks for an update by selecting
+# ota_1 (and rebooting); the updater runs from ota_1 and uses Update to write the
+# inactive ota_0, exactly like the 8 MB build writes its inactive slot.
+#
+# Both slots are ordinary app partitions, so the prebuilt bootloader handles
+# selection and Update.end() validates/switches ota_0. There is no factory
+# partition because it would not be the default target for boot_app0 and would
+# not be written by the 8 MB-style Update path.
+#
+# No coredump: the N4 is the LITE field/debug target and a panic still prints to
+# UART. Keeping it would cost 64 KiB of the main slot.
+nvs,      data, nvs,     0x9000,   0x5000,
+otadata,  data, ota,     0xE000,   0x2000,
+ota_0,    app,  ota_0,   0x10000,  0x370000,
+ota_1,    app,  ota_1,   0x380000, 0x80000,

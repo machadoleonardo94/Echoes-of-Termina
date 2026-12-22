@@ -41,6 +41,7 @@ from pathlib import Path
 BOARD_NAMES = {
     "echoes-v1-n8": "Echoes V1 (N8)",
     "echoes-v1-n4": "Echoes V1 (N4)",
+    "echoes-v1-n4-lite": "Echoes V1 (N4 LITE)",
     "echoes-v2": "Echoes V2",
 }
 
@@ -59,6 +60,7 @@ class Target:
     flash_mb: int
     psram: bool
     ota: bool
+    sd_update: bool
     partition: str
     build_dir: Path
 
@@ -186,6 +188,7 @@ def collect_targets(sections: dict[str, dict[str, str]], root: Path, env_filter:
                 flash_mb=flash_mb,
                 psram=as_bool(defines.get("ECHOES_HAS_PSRAM")),
                 ota=not as_bool(defines.get("ECHOES_NO_OTA")),
+                sd_update=as_bool(defines.get("ECHOES_SD_RECOVERY")),
                 partition=defines["ECHOES_PARTITION_LAYOUT"],
                 build_dir=root / ".pio" / "build" / env,
             )
@@ -279,17 +282,18 @@ def main() -> int:
             "flash_mb": target.flash_mb,
             "psram": target.psram,
             "ota": target.ota,
+            "sd_update": target.sd_update,
             "partition": target.partition,
             "version": target.version,
             "build": target.build,
             "file": f"{version}/{target.board}/firmware.bin",
             "size": app_size,
             "sha256": app_sha,
-            "install": ["stage"] if target.ota else ["uart"],
+            "install": ["stage"] if (target.ota or target.sd_update) else ["uart"],
         }
         sums.append((app_sha, f"{target.board}/firmware.bin"))
 
-        if not target.ota:
+        if not target.ota and not target.sd_update:
             merged = find_merged_image(root, target)
             if merged is None:
                 print(f"warning: {target.env}: UART-only board has no merged image", file=sys.stderr)

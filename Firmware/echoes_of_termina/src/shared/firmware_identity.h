@@ -55,6 +55,33 @@
 #define ECHOES_OTA 1
 #endif
 
+// LITE builds keep network OTA off but still want an SD-card update path. The
+// main app can stage an upload on the SD card and then hands the request to a
+// small updater in ota_1; it never writes the running ota_0 image itself. Those
+// capabilities are separate: an N4 dev build has neither, while an N8 build
+// still keeps its own dual-slot OTA path.
+#ifndef ECHOES_SD_RECOVERY
+#define ECHOES_SD_RECOVERY 0
+#endif
+
+#if ECHOES_OTA && ECHOES_SD_RECOVERY
+#error "ECHOES_OTA and ECHOES_SD_RECOVERY are mutually exclusive: one build owns only one update path"
+#endif
+
+// Every app image carries this literal. The boot check looks for it even when
+// /firmware.force skips the metadata sidecar, so a wrong-board image cannot be
+// installed from a card just because its metadata was bypassed.
+#define ECHOES_FW_BOARD_MARKER "ECHOES_SD_BOARD=" ECHOES_BOARD_ID
+
+// The portal can stage an image on the SD card when the board has either the
+// network-OTA path (N8/V2) or the LITE hand-off (N4). The apply endpoints only
+// write the marker; the actual flash stays in updatefromSD()/the updater.
+#if ECHOES_OTA || ECHOES_SD_RECOVERY
+#define ECHOES_FW_STAGE 1
+#else
+#define ECHOES_FW_STAGE 0
+#endif
+
 // If the build flags ever omit the human-readable name, show the ID rather than an empty
 // field. The mapping is deliberately explicit: the board ID is the stable contract.
 static inline const char *echoes_board_name()
@@ -63,6 +90,8 @@ static inline const char *echoes_board_name()
         return "Echoes V1 (N8)";
     if (strcmp(ECHOES_BOARD_ID, "echoes-v1-n4") == 0)
         return "Echoes V1 (N4)";
+    if (strcmp(ECHOES_BOARD_ID, "echoes-v1-n4-lite") == 0)
+        return "Echoes V1 (N4 LITE)";
     if (strcmp(ECHOES_BOARD_ID, "echoes-v2") == 0)
         return "Echoes V2";
     return ECHOES_BOARD_ID;

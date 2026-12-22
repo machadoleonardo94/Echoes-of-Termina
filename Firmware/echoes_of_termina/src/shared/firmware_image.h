@@ -25,9 +25,12 @@
 #include <FS.h>
 #include <esp_task_wdt.h>
 #include <mbedtls/sha256.h>
+#include "firmware_identity.h"
 
 #define ECHOES_FW_IMAGE_PATH "/firmware.bin"
+#define ECHOES_FW_PART_PATH "/firmware.part"
 #define ECHOES_FW_META_PATH "/firmware.meta"
+#define ECHOES_FW_META_PART_PATH "/firmware.meta.part"
 #define ECHOES_FW_ARM_PATH "/firmware.apply"
 #define ECHOES_FW_FORCE_PATH "/firmware.force"
 #define ECHOES_FW_BACKUP_PATH "/firmware.bak"
@@ -131,7 +134,7 @@ static bool echoes_fw_meta_load(fs::FS &fs, EchoesFwMeta &meta)
     return meta.valid;
 }
 
-static bool echoes_fw_meta_save(fs::FS &fs, const EchoesFwMeta &meta)
+static bool echoes_fw_meta_save_to(fs::FS &fs, const char *path, const EchoesFwMeta &meta)
 {
     char buf[320];
     int n = snprintf(buf, sizeof(buf),
@@ -142,12 +145,17 @@ static bool echoes_fw_meta_save(fs::FS &fs, const EchoesFwMeta &meta)
     if (n <= 0 || (size_t)n >= sizeof(buf))
         return false;
 
-    File file = fs.open(ECHOES_FW_META_PATH, FILE_WRITE);
+    File file = fs.open(path, FILE_WRITE);
     if (!file)
         return false;
     size_t written = file.write((const uint8_t *)buf, (size_t)n);
     file.close();
     return written == (size_t)n;
+}
+
+static bool echoes_fw_meta_save(fs::FS &fs, const EchoesFwMeta &meta)
+{
+    return echoes_fw_meta_save_to(fs, ECHOES_FW_META_PATH, meta);
 }
 
 // Incremental SHA-256 for the upload handler and the boot-time verifier. The ESP32
@@ -242,9 +250,10 @@ static bool echoes_fw_sha256_file(fs::FS &fs, const char *path, char out[65])
     return total > 0 && sha.finish(out);
 }
 
-// An ESP32 app-only image starts with the 0xE9 magic and carries the application
-// descriptor at 0x20 (magic 0xABCD5432, little-endian). A merged image starts with the
-// bootloader instead, so rejecting it here prevents installing it into an app slot.
+// An ESP32 app-only image starts with the 0xE9 magic, names the ESP32 chip at
+// offset 12, and carries the application descriptor at 0x20 (magic 0xABCD5432,
+// little-endian). A merged image starts with the bootloader instead, so rejecting
+// it here prevents installing it into an app slot.
 static bool echoes_fw_is_app_image(fs::FS &fs, const char *path)
 {
     File file = fs.open(path, FILE_READ);
@@ -256,8 +265,52 @@ static bool echoes_fw_is_app_image(fs::FS &fs, const char *path)
     if (n < sizeof(header))
         return false;
     return header[0] == 0xE9 &&
+           header[12] == 0x00 && header[13] == 0x00 &&
            header[0x20] == 0x32 && header[0x21] == 0x54 &&
            header[0x22] == 0xCD && header[0x23] == 0xAB;
+}
+
+// The app image carries its board ID as a literal, so recovery can verify the
+// target without trusting /firmware.meta (which came from the browser).
+static bool echoes_fw_has_board_marker(fs::FS &fs, const char *path)
+{
+    static const char kMarker[] = ECHOES_FW_BOARD_MARKER;
+    const size_t marker_len = sizeof(kMarker) - 1;
+    File image = fs.open(path, FILE_READ);
+    if (!image)
+        return false;
+
+    char buf[1024 + sizeof(kMarker) - 1];
+    size_t carry = 0;
+    bool found = false;
+    for (;;)
+    {
+        const size_t n = image.read((uint8_t *)buf + carry, sizeof(buf) - carry);
+        if (n == 0)
+            break;
+
+        const size_t total = carry + n;
+        for (size_t i = 0; i + marker_len <= total; i++)
+        {
+            if (memcmp(buf + i, kMarker, marker_len) == 0)
+            {
+                found = true;
+                break;
+            }
+        }
+        if (found)
+            break;
+
+        if (total < marker_len - 1)
+        {
+            carry = total;
+            continue;
+        }
+        carry = marker_len - 1;
+        memmove(buf, buf + total - carry, carry);
+    }
+    image.close();
+    return found;
 }
 
 // Keep a metadata token safe for the fixed JSON writer: version strings come from a

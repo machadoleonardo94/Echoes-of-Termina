@@ -2,10 +2,17 @@
 
 > **Status:** current · verified 2026-12-01 · owner firmware
 
-Status: **development-only target.** The N4 profile exists to debug the single
-N4 bench device and exercise test functions; it is not a production SKU.
-The production module is the 8 MB N8R2 part, which keeps the dual-slot OTA
-path. This build is updated over UART only.
+> **2026-12-14 LITE update:** the original single-slot `echoes-v1-n4` dev target
+> in this note is still UART-only. The **N4 LITE** field variant
+> (`echoes-v1-n4-lite`) adds a 512 KiB SD updater in `ota_1` and a console/card
+> update path; see §10. Statements below about
+> “no SD update” and “not implemented” describe the original dev target.
+
+Status: **two N4 targets.** `echoes-v1-n4` is the development-only target that
+debugs the single N4 bench device and exercises test functions; it is updated
+over UART only. `echoes-v1-n4-lite` is the field variant for the N4 modules in
+stock: no network OTA, console/card staging and a 512 KiB SD updater (§10). The
+8 MB N8R2 production module keeps the dual-slot OTA path.
 
 The low-budget Echoes V1 replaces the 8 MB module with an **N4** part — 4 MB of
 flash, no PSRAM. This note records why the current firmware does not fit a 4 MB
@@ -247,7 +254,8 @@ exactly like a firmware crash to the user.
 
 ## 9. Can the N4 update without UART?
 
-**Not with the current single-slot layout.** `Update` needs an inactive app
+**Not with the original single-slot dev layout; yes for the LITE variant in §10.**
+`Update` needs an inactive app
 partition to write; the N4 has one running `factory` partition and no `otadata` /
 `ota_0`. You cannot erase and rewrite the partition the CPU is executing from, and
 the ESP32 ROM bootloader cannot boot an image from the SD card. The USB-C port is
@@ -306,3 +314,149 @@ field unit must update without a cable, change the module to N8/N16; only fund
 the recovery/updater partition if N4 becomes a shipping SKU and the cost is
 accepted. The console already reports `"ota": false` for N4 and refuses to stage
 or install over Wi-Fi.
+
+---
+
+## 10. N4 LITE — SD updater (implemented 2026-12-14)
+
+**Status:** compiles and size-checks; **not yet bench-tested**. This is the
+field-lite target for the N4 modules already in stock. It is deliberately not a
+field-proof release: updates can be staged to the SD card from the console or
+prepared by hand, but there is no authentication or signed manifest, and
+changing the updater itself still needs UART.
+
+### Layout
+
+`partitions_4mb_lite.csv` uses two unequal OTA slots with **no network OTA**:
+
+```csv
+nvs,      data, nvs,     0x9000,   0x5000,
+otadata,  data, ota,     0xE000,   0x2000,
+ota_0,    app,  ota_0,   0x10000,  0x370000,   # main app, 3.4375 MiB
+ota_1,    app,  ota_1,   0x380000, 0x80000,    # SD updater, 512 KiB
+```
+
+The main app is in `ota_0`, not `factory`. Arduino's generated `boot_app0.bin`
+selects `ota_0`, so a normal PlatformIO upload of the main target (0x10000)
+lands on the main app and boots it. The main app asks for an update by selecting
+`ota_1` and rebooting; the updater runs from `ota_1` and uses the usual
+`Update` library to write the inactive `ota_0`. `Update.end()` validates the
+new image and selects `ota_0` for the next boot.
+
+Measured 2026-12-15 (PlatformIO/espressif32 6.12.0, Arduino 3.20017, with
+`STRESS_TEST=1` as the current LITE environment sets it):
+
+- main app image: 2,232,432 B; 1,372,048 B (~1.31 MiB) free in `ota_0`;
+- updater image: 364,320 B; 159,968 B free in `ota_1` (the updater build has a
+  `board_build.app_partition_name = ota_1` size check);
+- main IRAM free: 5,048 B; main RAM used: 84,060 B.
+
+Since build 66 `STRESS_TEST=1` is set for every environment (2026-12-22), so the
+Power bench card ships in the field image too.
+
+### Build and initial UART install
+
+Run from `Firmware/echoes_of_termina`:
+
+```powershell
+pio run -e echoes-v1-n4-lite
+pio run -e echoes-v1-n4-lite -t upload --upload-port COM7
+
+cd updater
+pio run -e echoes-n4-lite-updater
+pio run -e echoes-n4-lite-updater -t upload --upload-port COM7
+```
+
+Flash the **main first, then the updater**. Both uploads write the same
+bootloader, partition table and `boot_app0.bin`; the final `boot_app0.bin`
+selects `ota_0` (the main app). The updater uploader is configured for
+`0x380000`, not the normal 0x10000 app offset.
+
+The usual COM-port caveats from §7 apply. In particular, on the FT232 bench
+adapter with DTR/RTS not wired to EN/GPIO0, use the manual BOOT/EN sequence and
+`--before no_reset --after no_reset` esptool commands from §7.
+
+The app prints `[FW] board=echoes-v1-n4-lite fw=... build=... layout=4mb-lite`
+immediately after the Void Setup banner. Check the bootloader table too: it must
+list `nvs 0x9000`, `otadata 0xE000`, `ota_0 0x10000` and `ota_1 0x380000`, and
+load the app from `0x10000`. An app loaded from `0x100000` under an AT-style
+table (with `at_customize`) is an older image, not this build.
+
+### Updating from the console
+
+The main app has the staging/apply code enabled, but **Install update** only writes
+`/firmware.apply`; the flash write stays in the `ota_1` updater.
+
+1. Open `/control` → **Updates**.
+2. **Provide .bin…** (or **Check for updates** → **Download & stage**) writes
+   `/firmware.bin` and `/firmware.meta` to the SD card.
+3. **Install update** verifies the metadata and writes `/firmware.apply`, then
+   reboots. The main app hands off to the updater; the updater validates the
+   image and writes `ota_0`.
+4. **Force recovery** is available whenever `/firmware.bin` is present, even
+   without a valid `/firmware.meta`. It writes `/firmware.force` and reboots.
+   This skips the metadata checks; the boot path still requires an app-only
+   image, the size fit and the board marker. `POST /api/firmware/force` works on
+   every staging board; the console shows the same button on N8/V2.
+
+### Updating from the card
+
+1. Build the main target: `pio run -e echoes-v1-n4-lite`.
+2. Copy `.pio/build/echoes-v1-n4-lite/firmware.bin` to the **root** of the SD
+   card as `/firmware.bin`. This is the app-only image, not a merged bootloader
+   image.
+3. Create an empty file `/firmware.force` at the card root.
+4. Power-cycle the board.
+
+The main app sees `/firmware.bin` + `/firmware.force`, clears the LED strip,
+selects `ota_1`, holds the power latch through reset and reboots. The updater
+then validates the image and writes `ota_0`. On success it removes the markers,
+renames the image to `/firmware.bak` and reboots into the new main app.
+
+`/firmware.force` bypasses the metadata sidecar (board/size/SHA). It can be
+written by the console's **Force recovery** button or placed on the card by
+hand. The updater still requires an app-only ESP image that fits `ota_0`, and it
+requires the image to contain the compiled board marker
+(`ECHOES_SD_BOARD=echoes-v1-n4-lite`). A `/firmware.meta` + `/firmware.apply`
+pair is also accepted when no force marker is present; that path additionally
+checks the board ID, byte count and SHA-256.
+
+Failure behaviour:
+
+- invalid image, metadata or board marker **before** the erase → image moved to
+  `/firmware.bad`, markers removed, old `ota_0` main boots;
+- SD read/`Update` failure after the erase → board stays in `ota_1`; power-cycle
+  to retry from the still-present card image. UART is the recovery path.
+
+### Console and API
+
+`/api/info` reports `"ota": false` and `"sd_update": true` for LITE, with
+`"partition": "4mb-lite"`. The Firmware card enables **Provide .bin**,
+**Install update** and **Force recovery**; the first two use the same
+`/api/stage-firmware` and `/api/firmware/apply` flow as the OTA boards, while
+force uses `POST /api/firmware/force`, which every staging board now has. The release/manifest tooling
+tags this board with `install: ["stage"]` and `sd_update: true`; it does not yet
+package the updater or an initial-flash image.
+
+### Porting notes
+
+The updater is a separate PlatformIO project at
+`Firmware/echoes_of_termina/updater/`. Its V1 pin assumptions are overridable
+compile-time macros (`ECHOES_LITE_LATCH_PIN`, `ECHOES_LITE_SD_CLK`,
+`ECHOES_LITE_SD_CMD`, `ECHOES_LITE_SD_D0`). Another product needs its own board
+ID, partition table and updater environment; the image/metadata helpers come
+from the shared `src/shared/firmware_image.h`.
+
+### Bench checklist
+
+1. Flash main, then updater, over UART; confirm the main boot log appears and
+   `/api/info` reports the LITE board ID, `sd_update: true`, `ota: false`.
+2. Upload a matching image from `/control` with **Provide .bin**; confirm
+   `/api/firmware` shows it ready, then **Install update** and confirm the
+   `[SD-UPDATE] LITE` hand-off, the `[N4-UPDATER]` log and the new build.
+3. Put `/firmware.bin` on the card without metadata and press **Force recovery**;
+   confirm `.force` is written and the updater applies the image.
+4. Try a wrong-board image (force path), a truncated image, a missing card, and a
+   bad metadata/SHA image; each must leave the old main bootable.
+5. Cut power during the `ota_0` write; verify the next boot re-enters `ota_1`
+   and retries, then complete over UART if the card is gone.

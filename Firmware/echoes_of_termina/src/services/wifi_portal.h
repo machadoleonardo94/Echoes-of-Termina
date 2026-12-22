@@ -44,7 +44,10 @@
 //*!                           Staging never flashes and never reboots.
 //*!    POST /api/firmware/apply → verify the staged image, write /firmware.apply and
 //*!                           reboot; updatefromSD() flashes it before WiFi starts.
-//*!                           (N4: 501, no inactive slot.)
+//*!                           (N4 LITE: updatefromSD() hands it to the ota_1 updater.)
+//*!    POST /api/firmware/force → write /firmware.force and reboot; skips metadata
+//*!                           skips the metadata sidecar, still requires the image
+//*!                           and board marker.
 //*!    POST /api/reboot    → restart the board; does NOT apply a staged image
 //*!    POST /api/power/sleep → quiet light sleep, touch to wake
 //*!    POST /api/power/off → drive the 3V3 latch LOW (true off; external power to return)
@@ -1822,6 +1825,7 @@ static String _firmware_identity_fields()
     json += ",\"flash_mb\":" + String((unsigned)ECHOES_FLASH_MB);
     json += ",\"psram\":" + String(ESP.getPsramSize() > 0 ? "true" : "false");
     json += ",\"ota\":" + String(ECHOES_OTA ? "true" : "false");
+    json += ",\"sd_update\":" + String(ECHOES_SD_RECOVERY ? "true" : "false");
     json += ",\"partition\":\"" + _json_escape(ECHOES_PARTITION_LAYOUT) + "\"";
     json += ",\"fw\":\"" + _json_escape(ECHOES_FW_VERSION) + "\"";
     json += ",\"build\":" + String(FIRMWARE_BUILD);
@@ -1862,9 +1866,10 @@ static void _portal_firmware()
         json += ",\"sd_free_kb\":" + String((unsigned long)(free_bytes / 1024));
     }
 
-#if ECHOES_OTA
+#if ECHOES_FW_STAGE
     bool present = sdcard && SD_MMC.exists(ECHOES_FW_IMAGE_PATH);
-    bool armed = present && SD_MMC.exists(ECHOES_FW_ARM_PATH);
+    bool armed = present &&
+                 (SD_MMC.exists(ECHOES_FW_ARM_PATH) || SD_MMC.exists(ECHOES_FW_FORCE_PATH));
     EchoesFwMeta meta = EchoesFwMeta{};
     bool meta_ok = false;
     if (sdcard)
@@ -1921,7 +1926,7 @@ static void _portal_firmware()
 static void _portal_firmware_apply()
 {
     power_saving_note_http();
-#if ECHOES_OTA
+#if ECHOES_FW_STAGE
     if (!sdcard)
     {
         portal_server.send(503, "application/json",
@@ -1966,6 +1971,13 @@ static void _portal_firmware_apply()
                            "{\"ok\":false,\"error\":\"not_app_image\",\"detail\":\"Not an app-only ESP32 image\"}");
         return;
     }
+    if (!echoes_fw_has_board_marker(SD_MMC, ECHOES_FW_IMAGE_PATH))
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"wrong_board\",\"detail\":"
+                           "\"Image does not carry this board's marker\"}");
+        return;
+    }
 
     File image = SD_MMC.open(ECHOES_FW_IMAGE_PATH, FILE_READ);
     if (!image)
@@ -1992,6 +2004,9 @@ static void _portal_firmware_apply()
         return;
     }
 
+    // Normal install is a metadata-gated action; a leftover manual force marker
+    // must not silently turn it into a metadata-skipping flash.
+    SD_MMC.remove(ECHOES_FW_FORCE_PATH);
     File arm = SD_MMC.open(ECHOES_FW_ARM_PATH, FILE_WRITE);
     if (!arm)
     {
@@ -2033,6 +2048,79 @@ static void _portal_firmware_apply()
     portal_server.send(501, "application/json",
                        "{\"ok\":false,\"error\":\"no_ota_slot\",\"detail\":"
                        "\"This build has one app partition; use UART\"}");
+#endif
+}
+
+// POST /api/firmware/force — recovery for every staging board. Writes
+// /firmware.force so the boot update skips /firmware.meta (board/size/SHA).
+// The boot path still requires an app-only image that fits the slot and carries
+// this board's compiled marker.
+static void _portal_firmware_force()
+{
+    power_saving_note_http();
+#if ECHOES_FW_STAGE
+    if (!sdcard)
+    {
+        portal_server.send(503, "application/json",
+                           "{\"ok\":false,\"error\":\"no_sd\",\"detail\":\"SD card is not mounted\"}");
+        return;
+    }
+    if (player != nullptr && player->isRunning())
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"playing\",\"detail\":\"Stop playback before forcing an update\"}");
+        return;
+    }
+    if (!SD_MMC.exists(ECHOES_FW_IMAGE_PATH))
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"not_staged\",\"detail\":\"No /firmware.bin on the card\"}");
+        return;
+    }
+    if (!echoes_fw_is_app_image(SD_MMC, ECHOES_FW_IMAGE_PATH) ||
+        !echoes_fw_has_board_marker(SD_MMC, ECHOES_FW_IMAGE_PATH))
+    {
+        portal_server.send(409, "application/json",
+                           "{\"ok\":false,\"error\":\"wrong_image\",\"detail\":"
+                           "\"Not an app image for this board\"}");
+        return;
+    }
+
+    File marker = SD_MMC.open(ECHOES_FW_FORCE_PATH, FILE_WRITE);
+    if (!marker)
+    {
+        portal_server.send(500, "application/json",
+                           "{\"ok\":false,\"error\":\"force_failed\",\"detail\":\"Could not write /firmware.force\"}");
+        return;
+    }
+    char line[96];
+    const int n = snprintf(line, sizeof(line), "force %s build %d\n",
+                           ECHOES_BOARD_ID, FIRMWARE_BUILD);
+    const size_t written = marker.write((const uint8_t *)line, (size_t)n);
+    marker.close();
+    if (written != (size_t)n)
+    {
+        SD_MMC.remove(ECHOES_FW_FORCE_PATH);
+        portal_server.send(500, "application/json",
+                           "{\"ok\":false,\"error\":\"force_failed\",\"detail\":\"Could not write /firmware.force\"}");
+        return;
+    }
+    // Force owns the next boot; drop a prior normal-arm marker.
+    SD_MMC.remove(ECHOES_FW_ARM_PATH);
+
+    LOG("[PORTAL] Forced recovery armed for /firmware.bin\n");
+    telemetry_event(TELEM_FW, "ev=force");
+    telemetry_flush_now();
+    portal_server.send(200, "application/json",
+                       "{\"ok\":true,\"force\":true,\"reboot\":true}");
+    delay(800); // let the reply drain before the reset kills the radio
+    ESP.restart();
+#else
+    telemetry_event(TELEM_FW, "ev=refused,why=no_force");
+    telemetry_flush_now();
+    portal_server.send(501, "application/json",
+                       "{\"ok\":false,\"error\":\"no_force\",\"detail\":"
+                       "\"Force recovery is not available on this build\"}");
 #endif
 }
 
@@ -3751,7 +3839,7 @@ static char _stage_sha_expected[65] = {0};
 static uint32_t _stage_build = 0;
 static uint32_t _stage_size_expected = 0;
 static uint8_t _stage_first_byte = 0;
-#if ECHOES_OTA
+#if ECHOES_FW_STAGE
 static EchoesFwSha256 _stage_sha;
 
 static void _stage_refuse(const char *reason)
@@ -3770,9 +3858,8 @@ static void _stage_discard_partial()
     }
     if (_stage_opened)
     {
-        SD_MMC.remove(ECHOES_FW_IMAGE_PATH);
-        SD_MMC.remove(ECHOES_FW_META_PATH);
-        SD_MMC.remove(ECHOES_FW_ARM_PATH);
+        SD_MMC.remove(ECHOES_FW_PART_PATH);
+        SD_MMC.remove(ECHOES_FW_META_PART_PATH);
     }
     _stage_opened = false;
 }
@@ -3783,7 +3870,7 @@ static void _portal_stage_fw_handler()
     power_saving_note_http();
     HTTPUpload &upload = portal_server.upload();
 
-#if ECHOES_OTA
+#if ECHOES_FW_STAGE
     if (upload.status == UPLOAD_FILE_START)
     {
         _stage_bytes = 0;
@@ -3850,12 +3937,12 @@ static void _portal_stage_fw_handler()
 
         if (!_stage_refused)
         {
-            // A new upload cancels any previous "armed" state, and removes the old
-            // metadata so a crash mid-upload cannot leave a bin that looks verified.
+            // A new upload cancels any previous "armed" state. The current image and
+            // metadata stay until the new upload has been verified and swapped in.
             SD_MMC.remove(ECHOES_FW_ARM_PATH);
-            SD_MMC.remove(ECHOES_FW_META_PATH);
-            SD_MMC.remove(ECHOES_FW_BAD_PATH);
-            _stage_file = SD_MMC.open(ECHOES_FW_IMAGE_PATH, FILE_WRITE);
+            SD_MMC.remove(ECHOES_FW_FORCE_PATH);
+            SD_MMC.remove(ECHOES_FW_META_PART_PATH);
+            _stage_file = SD_MMC.open(ECHOES_FW_PART_PATH, FILE_WRITE);
             if (!_stage_file)
             {
                 _stage_refuse("open_failed");
@@ -3923,13 +4010,13 @@ static void _portal_stage_fw_handler()
     // drained (the handler still runs) and the refusal is sent in ..._done().
     if (upload.status == UPLOAD_FILE_START)
         LOG("%s\n", "[PORTAL] Firmware staging refused — 4 MB build has no OTA slot");
-#endif // ECHOES_OTA
+#endif // ECHOES_FW_STAGE
 }
 
 static void _portal_stage_fw_done()
 {
     power_saving_note_http();
-#if ECHOES_OTA
+#if ECHOES_FW_STAGE
     // A refusal before the file was opened (wrong board, no SD, bad query) leaves
     // any previously staged image untouched.
     if (!_stage_opened)
@@ -3975,8 +4062,10 @@ static void _portal_stage_fw_done()
     if (_stage_sha_expected[0] != '\0' && !echoes_fw_sha256_equal(actual, _stage_sha_expected))
         _stage_refuse("sha_mismatch");
 
-    if (!_stage_refused && !echoes_fw_is_app_image(SD_MMC, ECHOES_FW_IMAGE_PATH))
+    if (!_stage_refused && !echoes_fw_is_app_image(SD_MMC, ECHOES_FW_PART_PATH))
         _stage_refuse("not_app_image");
+    if (!_stage_refused && !echoes_fw_has_board_marker(SD_MMC, ECHOES_FW_PART_PATH))
+        _stage_refuse("wrong_board_marker");
 
     if (_stage_refused)
     {
@@ -4002,15 +4091,38 @@ static void _portal_stage_fw_done()
     meta.bytes = (uint32_t)_stage_bytes;
     strncpy(meta.sha256, actual, sizeof(meta.sha256) - 1);
 
-    if (!echoes_fw_meta_save(SD_MMC, meta))
+    if (!echoes_fw_meta_save_to(SD_MMC, ECHOES_FW_META_PART_PATH, meta))
     {
         _stage_refuse("meta_failed");
         _stage_discard_partial();
-        LOG("[PORTAL] Firmware staged but metadata could not be written\n");
+        LOG("[PORTAL] Firmware staged but metadata could not be written; the old image stays\n");
         portal_server.send(500, "application/json",
                            "{\"ok\":false,\"error\":\"meta_failed\",\"detail\":\"Image removed\"}");
         return;
     }
+    if (!SD_MMC.rename(ECHOES_FW_PART_PATH, ECHOES_FW_IMAGE_PATH))
+    {
+        _stage_refuse("swap_failed");
+        _stage_discard_partial();
+        LOG("[PORTAL] Firmware staged but the image swap failed; the old image stays\n");
+        portal_server.send(500, "application/json",
+                           "{\"ok\":false,\"error\":\"swap_failed\",\"detail\":\"Image removed\"}");
+        return;
+    }
+    _stage_opened = false;
+    SD_MMC.remove(ECHOES_FW_META_PATH);
+    if (!SD_MMC.rename(ECHOES_FW_META_PART_PATH, ECHOES_FW_META_PATH) &&
+        !echoes_fw_meta_save(SD_MMC, meta))
+    {
+        SD_MMC.remove(ECHOES_FW_IMAGE_PATH);
+        SD_MMC.remove(ECHOES_FW_META_PART_PATH);
+        LOG("[PORTAL] Firmware meta swap failed; the staged image was removed\n");
+        portal_server.send(500, "application/json",
+                           "{\"ok\":false,\"error\":\"meta_failed\",\"detail\":\"Image removed\"}");
+        return;
+    }
+    SD_MMC.remove(ECHOES_FW_META_PART_PATH);
+    SD_MMC.remove(ECHOES_FW_BAD_PATH);
 
     char kv[96];
     snprintf(kv, sizeof(kv), "ev=staged,board=%s,build=%lu,bytes=%lu",
@@ -4027,7 +4139,7 @@ static void _portal_stage_fw_done()
     LOG("[PORTAL] Firmware staged: %u bytes, sha256=%s\n",
         (unsigned)_stage_bytes, actual);
     portal_server.send(200, "application/json", reply);
-    _stage_opened = false; // the image is now the verified staged one
+    _stage_opened = false;
 #else
     telemetry_event(TELEM_FW, "ev=refused,why=no_ota_slot");
     telemetry_flush_now();
@@ -4035,7 +4147,7 @@ static void _portal_stage_fw_done()
                        "{\"ok\":false,\"error\":\"no_ota_slot\",\"detail\":"
                        "\"This build has one app partition (4 MB flash) and no OTA slot. "
                        "Flash over UART instead — see docs/four-mb-n4.md.\"}");
-#endif // ECHOES_OTA
+#endif // ECHOES_FW_STAGE
 }
 
 void clock_store_now();
@@ -4046,7 +4158,7 @@ static void _portal_reboot()
 {
     power_saving_note_http();
     LOG("%s\n", "[PORTAL] Reboot requested");
-#if ECHOES_OTA
+#if ECHOES_FW_STAGE
     portal_server.send(200, "text/plain",
                        "Rebooting - staged images are only applied when armed via "
                        "POST /api/firmware/apply");
@@ -5161,6 +5273,7 @@ void start_wifi_portal()
         portal_server.on("/api/info", HTTP_GET, _portal_info);
         portal_server.on("/api/firmware", HTTP_GET, _portal_firmware);
         portal_server.on("/api/firmware/apply", HTTP_POST, _portal_firmware_apply);
+        portal_server.on("/api/firmware/force", HTTP_POST, _portal_firmware_force);
         portal_server.on("/api/files", HTTP_GET, _portal_files);
         portal_server.on("/api/play", HTTP_POST, _portal_play);
         portal_server.on("/api/play-last", HTTP_POST, _portal_play_last);

@@ -1,11 +1,28 @@
 # Firmware updates for Echoes V1 (8 MB) — scaffold
 
-> **Status:** current · verified 2026-12-09 · owner firmware
+> **Status:** current · verified 2026-12-15 · owner firmware
 
-**Status:** implemented scaffold, build 64 · 2026-12-09  
+> **2026-12-14:** the separate N4 LITE target now stages uploads on the SD card
+> from the console and hands them to its own updater; it still has no network
+> OTA. See [`four-mb-n4.md`](four-mb-n4.md) §10. The N4 development target in
+> this document remains UART-only; the N8/V2 changes are in the note below.
+
+> **2026-12-15:** build 65 makes `webpage2/` the single page source, opens the
+> SD card browser at `/` with Move/rename, enables Force recovery on every
+> staging board, stages firmware to `/firmware.part` before swapping, and adds
+> the board marker check to both normal and forced installs. No major problems
+> were reported on hardware (2026-12-22).
+
+> **2026-12-22:** build 66 puts the Power bench card in every image and lets the
+> 20-day scheduled restart run on a networked board. The examples below still show
+> the build 65 files. It has not been run on hardware yet.
+
+**Status:** implemented scaffold, build 65 · 2026-12-15
 **Scope:** Echoes V1 with the **N8** module (8 MB flash, dual-slot OTA) and the
-other OTA-capable board (V2). The N4 development board stays
-on UART.  
+other OTA-capable board (V2). The N4 development board stays on UART; the N4
+LITE target has its own SD staging/updater flow in
+[`four-mb-n4.md`](four-mb-n4.md) §10.
+
 **Question:** how does a user who has a configured Echoes install a compiled
 `.bin` without a cable, and how do we publish that `.bin`?
 
@@ -28,7 +45,7 @@ device has no authentication yet.
 | Apply gate | `/firmware.apply`, written only by “Install update” | Staging a file must not change firmware on an accidental reboot |
 | Image checks | board ID, byte count, SHA-256, app-image header | A wrong/truncated/merged image is refused before `Update.begin()` |
 | UART | Development and recovery only | the 8 MB builds are production; N4 is dev-only |
-| N4 (4 MB) | UART only; console says so | One app slot, no inactive partition |
+| N4 dev (4 MB) | UART only; console says so | One app slot, no inactive partition |
 
 The product sentence:
 
@@ -202,6 +219,7 @@ with different modules.
 |---|---|---|---|---|---|---|
 | `echoes-v1` | `echoes-v1-n8` | Echoes V1 (N8) | 8 MB | no (I2S owns GPIO16/17) | yes | `8mb-dual` |
 | `echoes-v1-n4` | `echoes-v1-n4` | Echoes V1 (N4) | 4 MB | no | **no** | `4mb-single` |
+| `echoes-v1-n4-lite` | `echoes-v1-n4-lite` | Echoes V1 (N4 LITE) | 4 MB | no | no (SD staging + updater) | `4mb-lite` |
 | `echoes-v2` | `echoes-v2` | Echoes V2 (N8R2) | 8 MB | yes | yes | `8mb-dual` |
 
 There is no N16 environment today: `boards/esp32-n16.json` is kept for a module that
@@ -211,7 +229,7 @@ The flags live in [`platformio.ini`](../platformio.ini):
 
 ```ini
 -DECHOES_FW_VERSION=\"0.9.1-pre\"
--DECHOES_BUILD_ID=64
+-DECHOES_BUILD_ID=65
 -DECHOES_BOARD_ID=\"echoes-v1-n8\"
 -DECHOES_FLASH_MB=8
 -DECHOES_HAS_PSRAM=0
@@ -235,9 +253,10 @@ Example `/api/info`:
   "flash_mb": 8,
   "psram": false,
   "ota": true,
+  "sd_update": false,
   "partition": "8mb-dual",
   "fw": "0.9.1-pre",
-  "build": 64,
+  "build": 65,
   "built": "Dec  9 2026 14:24:00",
   "mac": "AA:BB:CC:DD:EE:FF",
   "hostname": "echoes",
@@ -260,8 +279,9 @@ can never use.
 |---|---|---|
 | `/api/info` | GET | Board/version/OTA identity; polled after a reboot |
 | `/api/firmware` | GET | Identity + SD free space + staged image state |
-| `/api/stage-firmware` | POST | Multipart `file` + query `board`, `build`, `version`, `size`, `sha256`; writes `/firmware.bin` and `/firmware.meta` |
+| `/api/stage-firmware` | POST | Multipart `file` + query `board`, `build`, `version`, `size`, `sha256`; stages `/firmware.part` and swaps it in with `/firmware.meta` only after verification |
 | `/api/firmware/apply` | POST | Re-verify, write `/firmware.apply`, reply, reboot |
+| `/api/firmware/force` | POST | Every staging board: write `/firmware.force` and reboot; the boot path still checks the app image and board marker |
 | `/api/reboot` | POST | Plain reboot; does **not** apply a staged image |
 
 `/api/firmware` staged object:
@@ -272,7 +292,7 @@ can never use.
   "ready": true,
   "armed": false,
   "bytes": 2230816,
-  "build": 64,
+  "build": 65,
   "version": "0.9.1-pre",
   "sha256": "1bd22ba4…",
   "reason": ""
@@ -288,9 +308,12 @@ offering an install that cannot work.
 - `board` is required and must equal `ECHOES_BOARD_ID`;
 - `size`, when present, must equal the uploaded byte count;
 - `sha256`, when present, is compared to a SHA-256 computed while writing;
-- the first byte must be `0xE9` and the application descriptor at `0x20` must be
-  present, so a merged factory image is refused;
-- a partial upload is deleted, not left as a trap.
+- the image must be an ESP32 app image (`0xE9`, chip ID at 12) with the app
+  descriptor at `0x20`, so a merged factory image is refused;
+- the image must contain `ECHOES_SD_BOARD=<board>`; this is the check that still
+  holds when force recovery skips `/firmware.meta`;
+- the upload is written to `/firmware.part`; a failed or interrupted upload
+  removes the part and leaves an existing verified image and metadata untouched.
 
 ---
 
@@ -299,16 +322,19 @@ offering an install that cannot work.
 | Path | Written by | Meaning |
 |---|---|---|
 | `/firmware.bin` | console upload | app-only image; ignored unless armed |
+| `/firmware.part` | console upload in progress | temporary stage; removed on failure |
 | `/firmware.meta` | device, at upload end | board, version, build, bytes, device-computed SHA-256 |
+| `/firmware.meta.part` | device, during staging | temporary metadata; swapped with the image |
 | `/firmware.apply` | `POST /api/firmware/apply` | user intent; the next boot flashes |
-| `/firmware.force` | hand-placed | recovery override: apply without metadata; also counts as armed |
+| `/firmware.force` | console Force recovery or hand-placed | recovery override: apply without metadata; also counts as armed |
 | `/firmware.bak` | boot updater, on success | previous image, one generation |
 | `/firmware.bad` | boot updater, on failure | quarantined image; ignored |
 
-`/firmware.force` is the cable-less recovery for a bench: put an app `bin` plus an
-empty `firmware.force` on the card, power-cycle, and the board skips the metadata
-checks. It is deliberately a file on the card, not a button, so it cannot be
-pressed by accident.
+`/firmware.force` is the cable-less recovery: put an app `bin` plus a
+`firmware.force` on the card, or press **Force recovery** in the console, and the
+board skips the metadata checks. The boot path still checks the app image and the
+board marker. The SD card card can now browse `/` and move/delete these files
+without removing the card.
 
 ---
 
@@ -323,7 +349,7 @@ pressed by accident.
   "schema": 1,
   "product": "echoes-of-termina",
   "version": "0.9.1-pre",
-  "build": 64,
+  "build": 65,
   "generated": "2026-12-09T18:26:05Z",
   "source": "local build, no VCS",
   "notes": "Echoes V1 N8 and N4 pre-release",
@@ -337,9 +363,9 @@ pressed by accident.
       "ota": true,
       "partition": "8mb-dual",
       "version": "0.9.1-pre",
-      "build": 64,
-      "file": "https://pub-758fbb0c0c8d4b1aba2a21dd83aa909e.r2.dev/Echoes/Echoes_V1_N8_B64.bin",
-      "size": 2230816,
+      "build": 65,
+      "file": "https://pub-758fbb0c0c8d4b1aba2a21dd83aa909e.r2.dev/Echoes/Echoes_V1_N8_B65.bin",
+      "size": 2239312,
       "sha256": "1bd22ba4…",
       "install": ["stage"]
     },
@@ -352,9 +378,9 @@ pressed by accident.
       "ota": false,
       "partition": "4mb-single",
       "version": "0.9.1-pre",
-      "build": 64,
-      "file": "https://pub-758fbb0c0c8d4b1aba2a21dd83aa909e.r2.dev/Echoes/Echoes_V1_N4_B64.bin",
-      "size": 2213520,
+      "build": 65,
+      "file": "https://pub-758fbb0c0c8d4b1aba2a21dd83aa909e.r2.dev/Echoes/Echoes_V1_N4_B65.bin",
+      "size": 2219776,
       "sha256": "bfdd23b3…",
       "install": ["uart"]
     }
@@ -366,7 +392,8 @@ Rules:
 
 - `images[]` is a list; the console finds this board by `board`, never by index
   or label.
-- `install` is `["stage"]` for OTA boards and `["uart"]` for N4; a UART-only
+- `install` is `["stage"]` for OTA boards and for N4 LITE, and `["uart"]` for
+  the plain N4 dev target; LITE also carries `sd_update: true`. A UART-only
   image also carries a `merged` object when a merged image exists.
 - `file` is either an absolute `https://` URL (the flat R2 collector) or a path
   relative to `latest.json` (the versioned catalog). The console resolves it with
@@ -386,8 +413,8 @@ flags, maps each env to `.pio/build/<env>/firmware.bin`, and copies it into
 `releases/` with a build-numbered name:
 
 ```text
-releases/Echoes_V1_N8_B64.bin
-releases/Echoes_V1_N4_B64.bin
+releases/Echoes_V1_N8_B65.bin
+releases/Echoes_V1_N4_B65.bin
 releases/latest.json
 releases/SHA256SUMS.txt
 ```
@@ -440,8 +467,8 @@ pio run -e echoes-v1
 python tools/make_firmware_manifest.py --env echoes-v1 --notes "Console firmware card"
 ```
 
-A full release builds every release target first (the N4 is included so the
-catalog is complete, but it is UART-only):
+A full release builds every release target first (the N4 dev target is included
+so the catalog is complete, but it is UART-only):
 
 ```powershell
 pio run -e echoes-v1 -e echoes-v1-n4 -e echoes-v2
@@ -520,11 +547,12 @@ python tools/serve_firmware.py
 
 | Event | What happens |
 |---|---|
-| Upload interrupted | No `/firmware.meta`; the next boot ignores the bin; the console shows `missing_meta` |
-| Wrong board | `stage` refuses at START if the query says another board; boot refuses if the metadata disagrees |
+| Upload interrupted | `/firmware.part` is removed; an existing verified `/firmware.bin` and `/firmware.meta` stay in place |
+| Wrong board | `stage` refuses the query and the image marker; boot refuses if the marker disagrees |
 | Truncated image | `size` mismatch removes the file; a short `Update.writeStream` quarantines it |
 | SHA mismatch | Stage rejects before metadata; apply rejects before arming; boot rejects before `Update.begin()` |
 | Merged image | `0x20` app-descriptor check rejects it; it belongs at `0x0` over UART |
+| Force recovery with wrong image | `/firmware.meta` is skipped, but the app-image check and board marker still refuse it |
 | Power loss while armed | The inactive slot is incomplete; the bootloader still has the old active slot |
 | Power loss after `Update.end()` | The new slot is bootable; `/firmware.bin` is already renamed |
 | Bad image boots but portal never returns | Console times out after 90 s and tells the user to power-cycle / recover over UART |
@@ -554,7 +582,7 @@ button without a tested image would be worse than an honest recovery note.
 
 ---
 
-## 8. N4 (4 MB) is still UART
+## 8. The N4 dev target (4 MB) is still UART
 
 `echoes-v1-n4` compiles with `-DECHOES_NO_OTA=1`; `ECHOES_OTA` is 0, so
 `Update.h`, ArduinoOTA, `/api/stage-firmware`'s write path and
@@ -579,17 +607,16 @@ partition sketch, costs and risks are in
 
 Done in this scaffold:
 
-- `pio run -e echoes-v1` succeeds: flash 2,257,653 B (54.7 % of the 3.94 MB
-  slot), RAM 76,692 B (23.4 %), IRAM 5,128 B free.
-- `pio run -e echoes-v1-n4` succeeds: flash 2,234,505 B (55.0 % of the 3.875 MB
-  slot), RAM 74,692 B (22.8 %), IRAM 5,128 B free.
-- `pio run -e echoes-v2` also succeeds. The N8R2 board profile
-  keeps its existing 340 B IRAM headroom (the guard warns;
-  the update code itself did not move the number).
-- `tools/collect_firmware.py --no-build` produced the flat `…_B64.bin` files for
-  `echoes-v1` and `echoes-v1-n4` with the expected names, board IDs, absolute R2
-  URLs and verifiable `SHA256SUMS.txt`. A rerun reports `keep`;
-  `--production-only` omits the N4; `--dry-run` writes nothing.
+- `pio run -e echoes-v1` succeeds: flash 2,232,609 B (54.1 % of the 3.94 MB
+  slot), RAM 83,740 B (25.6 %), IRAM 5,048 B free.
+- `pio run -e echoes-v1-n4` succeeds: flash 2,213,073 B (53.6 % of the 3.875 MB
+  slot), RAM 83,756 B (25.6 %), IRAM 5,048 B free.
+- `pio run -e echoes-v1-n4-lite` and the `updater/` project both build; the
+  shared page and image-marker changes did not break the 4 MB layout.
+- `tools/collect_firmware.py --env echoes-v1 --env echoes-v1-n4` produced
+  `Echoes_V1_N8_B65.bin` and `Echoes_V1_N4_B65.bin` with the expected board IDs,
+  absolute R2 URLs and `SHA256SUMS.txt`. The N8 image contains
+  `ECHOES_SD_BOARD=echoes-v1-n8`.
 - `tools/make_firmware_manifest.py` still produces the versioned layout.
 - Embedded page JavaScript passes `node --check`.
 - `tools/serve_firmware.py` serves the release folder with CORS.
@@ -602,14 +629,15 @@ Still needed on hardware:
    reboots once into the new build, and `/api/info` changes.
 3. Repeat with a wrong-board image, a truncated upload, a corrupted SHA, a merged
    image, and a power cut during the stage/armed window.
-4. Confirm N4 shows the UART-only message and never offers an install.
+4. Confirm the N4 dev target shows the UART-only message and never offers an install.
 5. Measure stage upload time and heap on a phone at 2.4 GHz.
+6. Check root browsing, Move, firmware-file deletion/cleanup, and Force recovery on N8.
 
 ---
 
 ## 10. Next steps
 
-1. **Publish the first `releases/` batch** to R2, configure bucket CORS, upload
+1. **Publish the build 65 release** to R2, configure bucket CORS, upload
    `latest.json` last, and confirm the console can read both the manifest and a
    `.bin` from `http://echoes.local`.
 2. **Bench the flow** on the V1 N8 with a real SD card and a real browser. The
@@ -618,8 +646,8 @@ Still needed on hardware:
    remote bricking easier, so the trust boundary has to move with it.
 4. **Sign the manifest** (or pin a public key) when there is a release key. SHA-256
    alone is integrity, not provenance.
-5. **Add a staged-image discard button** if users need to clear a bad upload
-   without uploading another file. Today `/firmware.bad` and a re-stage cover it.
+5. **Add a staged-image discard button** if users need a one-click clear; the root
+   SD browser can already delete the firmware files from the console.
 6. **Consider a device-side check** only if the console must work from a browser
    with no internet. That costs TLS RAM and a CA store; it is not needed for the
    current product.

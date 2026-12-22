@@ -171,19 +171,22 @@ details[open] summary{margin-bottom:8px}
     <button class="btn" id="fw-provide">Provide .bin&hellip;</button>
     <input type="file" id="fw-file" accept=".bin,application/octet-stream" hidden>
     <button class="btn play" id="fw-apply" disabled>Install update</button>
+    <button class="btn" id="fw-force" disabled title="Write /firmware.force and reboot; skips /firmware.meta">Force recovery</button>
   </div>
   <div class="pbar" id="fw-pbar" hidden><div class="pfill" id="fw-pfill"></div></div>
   <div class="note" id="fw-status">Idle</div>
   <div id="fw-result" class="note" style="margin-top:6px"></div>
   <div class="note" style="margin-top:8px">Check reads the manifest in this browser, so
     the browser does the TLS work. Provide .bin uploads a file from this device.
-    Neither installs anything; <b>Install update</b> does.</div>
+    Neither installs anything; <b>Install update</b> and <b>Force recovery</b> do.</div>
   <details>
     <summary>How the update is checked</summary>
     <div class="note">The browser passes board, build, size and SHA-256 with the
       upload. The board checks board, size and SHA-256 before it writes the
-      inactive slot, so a bad download never boots. Keep this page open while an
-      upload runs.</div>
+      image. On N8/V2 the new image goes to the inactive slot; on N4 LITE the
+      main app hands it to the SD updater. <b>Force recovery</b> skips the
+      metadata sidecar but still requires an app image and the board marker.
+      Keep this page open while an upload runs.</div>
   </details>
 </div>
 
@@ -410,7 +413,7 @@ function fwRender(d){
     (d.flash_mb?d.flash_mb+' MB flash':'flash ?')+
     (d.psram?' &middot; PSRAM':'')+
     '<br>Layout: '+esc(d.partition||'?')+' &middot; '+
-    (d.ota?'<span class="ok">OTA: stage + reboot</span>':'<span class="err">OTA: UART only</span>')+
+    (d.ota?'<span class="ok">OTA: stage + reboot</span>':(d.sd_update?'<span class="ok">SD update: stage + reboot</span>':'<span class="err">OTA: UART only</span>'))+
     ((d.sd!==undefined)?'<br>SD: '+(d.sd?'<span class="ok">mounted</span>':'<span class="err">not mounted</span>'):'');
   document.getElementById('fw-identity').innerHTML=html;
 
@@ -429,20 +432,23 @@ function fwRender(d){
   }
   document.getElementById('fw-staged').innerHTML=staged;
 
-  var canStage=!!(d.ota && d.sd);
+  var canStage=!!((d.ota||d.sd_update) && d.sd);
   document.getElementById('fw-provide').disabled=!canStage;
   document.getElementById('fw-file').disabled=!canStage;
-  var canApply=!!(d.ota && st.present && st.ready);
+  var canApply=!!((d.ota||d.sd_update) && st.present && st.ready);
   var apply=document.getElementById('fw-apply');
   apply.disabled=!canApply;
   apply.textContent=st.armed?'Reboot and apply':'Install update';
+  var force=document.getElementById('fw-force');
+  force.disabled=!(canStage && st.present);
 
-  if(!d.ota){
+  if(!(d.ota||d.sd_update)){
     fwSetStatus('This build has one app partition; firmware is installed over UART. See docs/four-mb-n4.md.');
   } else if(!d.sd){
     fwSetStatus('No SD card: staging is unavailable.',true);
   } else if(st.present && !st.ready){
-    fwSetStatus('A staged image is present but incomplete; stage it again.',true);
+    if(st.armed) fwSetStatus('Force recovery armed; reboot to apply.');
+    else fwSetStatus('Image present but metadata is incomplete. Use Force recovery or stage it again.',true);
   } else if(st.ready && st.armed){
     fwSetStatus('Update armed; reboot to apply.');
   } else if(st.ready){
@@ -528,7 +534,7 @@ function checkFirmware(){
       fwSetStatus('Manifest image has no build number; cannot compare safely.',true);
       return;
     }
-    if(!fwInfo.ota){
+    if(!(fwInfo.ota || fwInfo.sd_update)){
       fwSetStatus('Update '+version+' (build '+build+') exists, but this board has one app slot; install it over UART.',true);
       return;
     }
@@ -595,9 +601,9 @@ function downloadAndStage(){
 }
 
 function stageFirmwareBlob(blob,meta){
-  if(!fwInfo || !fwInfo.ota){
+  if(!fwInfo || !(fwInfo.ota || fwInfo.sd_update)){
     fwBusy=false;
-    fwSetStatus('This build cannot install over Wi-Fi.',true);
+    fwSetStatus('This build cannot stage an update.',true);
     return;
   }
   var name=(meta.board||fwInfo.board)+'-firmware.bin';
@@ -643,8 +649,8 @@ function stageFirmwareBlob(blob,meta){
 function provideFirmware(file){
   if(!file) return;
   if(fwBusy) return;
-  if(!fwInfo || !fwInfo.ota){
-    fwSetStatus('This build cannot install over Wi-Fi; use UART.',true);
+  if(!fwInfo || !(fwInfo.ota || fwInfo.sd_update)){
+    fwSetStatus('This build cannot stage an update; use UART.',true);
     return;
   }
   if(!/\.bin$/i.test(file.name)){
@@ -671,7 +677,7 @@ function installFirmware(){
   }
   var st=fwInfo.staged;
   var label=(st.version||'staged image')+(st.build?(' build '+st.build):'');
-  if(!confirm('Install '+label+'?\n\nThe board will reboot and flash the inactive slot. Do not remove power until it comes back.')) return;
+  if(!confirm('Install '+label+'?\n\nThe board will reboot and flash the new image. Do not remove power until it comes back.')) return;
   var before=fwInfo.build||0;
   var target=st.build||0;
   fwBusy=true;
@@ -695,6 +701,42 @@ function installFirmware(){
   });
 }
 
+function forceFirmware(){
+  if(fwBusy) return;
+  if(!fwInfo || !(fwInfo.ota || fwInfo.sd_update)){
+    fwSetStatus('Force recovery is not available on this build.',true);
+    return;
+  }
+  if(!fwInfo.staged || !fwInfo.staged.present){
+    fwSetStatus('Put /firmware.bin on the SD card first.',true);
+    return;
+  }
+  var st=fwInfo.staged;
+  var label=(st.version||'staged image')+(st.build?(' build '+st.build):'');
+  if(!confirm('Force install '+label+'?\n\nThis writes /firmware.force and reboots. It skips /firmware.meta (board, size and SHA checks). The board still requires an app-only image and its board marker. Continue?')) return;
+  var before=fwInfo.build||0;
+  var target=st.build||0;
+  fwBusy=true;
+  stopPolling=true;
+  fwSetProgress(null);
+  fwSetStatus('Arming force recovery...');
+  post('/api/firmware/force','').then(function(r){
+    return r.text().then(function(t){
+      var d=null;
+      try{ d=JSON.parse(t); }catch(e){}
+      if(!r.ok) throw new Error((d&&(d.error||d.detail))||t||('HTTP '+r.status));
+      return d||{};
+    });
+  }).then(function(){
+    fwSetStatus('Force recovery armed; rebooting and applying the image. Waiting for the board...');
+    fwWaitForReboot(before,target,Date.now());
+  }).catch(function(e){
+    fwBusy=false;
+    stopPolling=false;
+    fwSetStatus('Could not arm force recovery: '+e.message,true);
+  });
+}
+
 function fwWaitForReboot(before,target,started){
   fetch('/api/info?t='+Date.now(),{cache:'no-store'}).then(function(r){
     if(!r.ok) throw new Error('HTTP '+r.status);
@@ -703,7 +745,9 @@ function fwWaitForReboot(before,target,started){
     var build=Number(d.build||0);
     if(build && build!==before){
       fwBusy=false;
-      if(target && build===target){
+      if(!target){
+        fwSetStatus('Board is back on build '+build+'. Reloading...');
+      } else if(build===target){
         fwSetStatus('Updated to build '+build+'. Reloading...');
       } else {
         fwSetStatus('Board is back on build '+build+' (wanted '+target+'). Reloading...');
@@ -714,7 +758,8 @@ function fwWaitForReboot(before,target,started){
     if(Date.now()-started>20000){
       fwBusy=false;
       stopPolling=false;
-      fwSetStatus('Board is back on build '+build+', but the update did not apply. Check the serial log and /firmware.bad on the card.',true);
+      if(!target) fwSetStatus('Board is back on build '+build+'. Force recovery ran without a target build; check the serial log and /firmware.bad on the card.',true);
+      else fwSetStatus('Board is back on build '+build+', but the update did not apply. Check the serial log and /firmware.bad on the card.',true);
       return;
     }
     setTimeout(function(){ fwWaitForReboot(before,target,started); },1500);
@@ -739,6 +784,7 @@ document.getElementById('fw-file').addEventListener('change',function(){
   this.value='';
 });
 document.getElementById('fw-apply').addEventListener('click',installFirmware);
+document.getElementById('fw-force').addEventListener('click',forceFirmware);
 document.getElementById('fw-url').addEventListener('change',function(){
   try{ localStorage.setItem('echoes.fw.manifest',this.value.trim()); }catch(e){}
 });
@@ -884,7 +930,7 @@ function renderTech(){
     ['Chip', esc(t.chip||'ESP32')],
     ['Flash', (t.flash_mb!==undefined?t.flash_mb:'?')+' MB'],
     ['PSRAM', t.psram?'Yes':'No'],
-    ['OTA', t.ota?'Enabled (stage + reboot)':'UART only'],
+    ['OTA', t.ota?'Enabled (stage + reboot)':(t.sd_update?'No network OTA; SD card update':'UART only')],
     ['Partition layout', '<code>'+esc(t.partition||'?')+'</code>'],
     ['Firmware', esc(t.fw||'?')+' &middot; build '+(t.build!==undefined?t.build:'?')],
     ['Built', esc(t.built||'?')],

@@ -61,6 +61,7 @@ DEFAULT_BASE_URL = "https://pub-758fbb0c0c8d4b1aba2a21dd83aa909e.r2.dev/Echoes/"
 FILE_STEMS = {
     "echoes-v1-n8": "Echoes_V1_N8",
     "echoes-v1-n4": "Echoes_V1_N4",
+    "echoes-v1-n4-lite": "Echoes_V1_N4_LITE",
     "echoes-v2": "Echoes_V2_N8R2",
 }
 
@@ -182,7 +183,7 @@ def main() -> int:
     parser.add_argument(
         "--production-only",
         action="store_true",
-        help="omit non-OTA boards (today: the N4 development target)",
+        help="omit boards with no field update path (today: the plain N4 dev target)",
     )
     parser.add_argument(
         "--skip-missing",
@@ -227,9 +228,9 @@ def main() -> int:
 
     targets = all_targets
     if args.production_only:
-        targets = [target for target in targets if target.ota]
+        targets = [target for target in targets if target.ota or target.sd_update]
     if not targets:
-        raise SystemExit("No OTA/production targets selected")
+        raise SystemExit("No OTA/SD-updatable production targets selected")
 
     builds = {target.build for target in targets}
     versions = {target.version for target in targets}
@@ -329,13 +330,14 @@ def main() -> int:
                 "flash_mb": target.flash_mb,
                 "psram": target.psram,
                 "ota": target.ota,
+                "sd_update": target.sd_update,
                 "partition": target.partition,
                 "version": target.version,
                 "build": target.build,
                 "file": file_url,
                 "size": size,
                 "sha256": digest,
-                "install": ["stage"] if target.ota else ["uart"],
+                "install": ["stage"] if (target.ota or target.sd_update) else ["uart"],
             }
         )
         checksums.append((digest, filename))

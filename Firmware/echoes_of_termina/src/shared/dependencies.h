@@ -31,6 +31,10 @@
 //*     staged-image detail (services/wifi_portal.h).
 //* Echoes V1 N8 and Echoes V2 keep the dual-slot path. ECHOES_OTA itself is
 //* derived in firmware_identity.h, before this file needs it.
+//* The N4 LITE build is a separate 4 MB layout with ota_0 as the main app and a
+//* 512 KB ota_1 updater. It sets -DECHOES_SD_RECOVERY=1: the main app stages an
+//* upload on SD, marks ota_1 bootable and restarts, and the updater does the
+//* actual flash write.
 
 //? ---------------------- Framework --------------------------
 #include <Arduino.h>
@@ -63,6 +67,15 @@
 #include <mbedtls/sha256.h>
 //* Firmware image helpers: paths, metadata JSON, SHA-256 and the app-image sanity check.
 //* Header-only and only compiled when an inactive OTA slot exists.
+#include "firmware_image.h"
+#endif
+//* LITE staging and recovery hand-off: the main app needs the shared image/meta/
+//* SHA helpers and the partition API to select the updater, but not Update.h — it
+//* still never writes flash itself.
+#if ECHOES_SD_RECOVERY
+#include <esp_err.h>
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
 #include "firmware_image.h"
 #endif
 //* FTP server (serves SD_MMC; storage type selected via build flags in platformio.ini)

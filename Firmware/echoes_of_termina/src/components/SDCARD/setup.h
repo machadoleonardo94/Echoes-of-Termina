@@ -4,6 +4,9 @@
 #include "shared/dependencies.h"
 #include "components/SDCARD/features/sdcardFunctions.h"
 #include "components/SDCARD/features/sd_benchmark.h"
+#if ECHOES_SD_RECOVERY
+#include <driver/rtc_io.h>
+#endif
 
 bool setup_SDCARD();
 void updatefromSD();
@@ -150,7 +153,53 @@ static void _fw_quarantine(const char *why)
 
 void updatefromSD()
 {
-#if !ECHOES_OTA
+#if ECHOES_SD_RECOVERY
+    // N4 LITE: the main app lives in ota_0 and must not overwrite itself. A
+    // /firmware.bin plus /firmware.apply (or /firmware.force) is only a request
+    // to boot the small updater in ota_1; the updater verifies and writes ota_0.
+    // /firmware.force is the manual card path; a failed validation there is
+    // handled by the updater, not here.
+    // The marker is folded into this reachable log so it stays in the image;
+    // the updater scans for it before touching flash.
+    LOG("[SD-UPDATE] LITE image marker %s\n", ECHOES_FW_BOARD_MARKER);
+    const bool forced = SD_MMC.exists(ECHOES_FW_FORCE_PATH);
+    const bool armed = SD_MMC.exists(ECHOES_FW_ARM_PATH);
+    if (!forced && !armed)
+    {
+        LOG("[SD-UPDATE] LITE: /firmware.bin is present but not armed (add /firmware.force)\n");
+        return;
+    }
+
+    const esp_partition_t *updater = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, "ota_1");
+    if (updater == nullptr)
+    {
+        LOG("[SD-UPDATE] LITE: no ota_1 updater partition in this build\n");
+        return;
+    }
+
+    esp_err_t err = esp_ota_set_boot_partition(updater);
+    if (err != ESP_OK)
+    {
+        LOG("[SD-UPDATE] LITE: updater image missing or invalid (%s); staying on the current image\n",
+            esp_err_to_name(err));
+        return;
+    }
+
+    LOG("[SD-UPDATE] LITE: handing /firmware.bin to the ota_1 updater — rebooting\n");
+    // This function runs after majora.begin()/apply_led_config(), so this is the
+    // point where the strip can be darkened. A latched frame would otherwise ride
+    // the rail through the reset and into the updater.
+    majora.clear();
+    majora.show();
+#if PINOUT_LATCH_RTC
+    // Keep the PMOS gate high while the reset releases the GPIO, exactly as the
+    // mode switch does; the updater releases and re-asserts it at its own boot.
+    rtc_gpio_hold_en((gpio_num_t)latch);
+#endif
+    delay(100);
+    ESP.restart();
+#elif !ECHOES_OTA
     // 4 MB / N4 build: partitions_4mb.csv has one `factory` app partition, so
     // Update.h has no inactive slot to write. Report rather than attempt (the
     // attempt would fail with "no OTA partition" and rename the image anyway),
@@ -203,6 +252,12 @@ void updatefromSD()
     {
         LOG("[SD-UPDATE] Not an app-only image (merged images go to 0x0 over UART)\n");
         _fw_quarantine("not_app_image");
+        return;
+    }
+    if (!echoes_fw_has_board_marker(SD_MMC, ECHOES_FW_IMAGE_PATH))
+    {
+        LOG("[SD-UPDATE] Image does not carry the %s board marker\n", ECHOES_BOARD_ID);
+        _fw_quarantine("wrong_board_marker");
         return;
     }
 
