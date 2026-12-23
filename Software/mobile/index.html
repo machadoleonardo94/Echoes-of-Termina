@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Echoes</title>
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<header>
+  <h1>Echoes of Termina</h1>
+  <p id="link" role="status">Looking for the mask…</p>
+</header>
+
+<main id="connected" hidden>
+  <section class="card deck" aria-label="Playback">
+    <p id="source" class="eyebrow">Stopped</p>
+    <p id="title">Nothing playing</p>
+    <div id="progress" hidden>
+      <div class="bar"><div id="fill"></div></div>
+      <p class="times"><span id="pos">0:00</span><span id="dur">0:00</span></p>
+    </div>
+    <div class="buttons">
+      <button id="prev" aria-label="Previous track"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+      <button id="toggle" class="main" aria-label="Play"><svg viewBox="0 0 24 24"><path id="toggle-icon" d="M7 4v16l13-8z"/></svg></button>
+      <button id="next" aria-label="Next track"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+      <button id="stop" aria-label="Stop"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg></button>
+    </div>
+  </section>
+
+  <section class="card">
+    <label for="volume">Volume <output id="volume-text">0%</output></label>
+    <input id="volume" type="range" min="0" max="100" step="1">
+  </section>
+
+  <section class="card">
+    <h2>Mask</h2>
+    <dl>
+      <div><dt>Battery</dt><dd id="battery">–</dd></div>
+      <div><dt>Wi-Fi signal</dt><dd id="signal">–</dd></div>
+      <div><dt>SD card</dt><dd id="sd">–</dd></div>
+      <div><dt>Board</dt><dd id="board">–</dd></div>
+      <div><dt>Firmware</dt><dd id="firmware">–</dd></div>
+    </dl>
+    <p id="low" class="warn" hidden>Battery is low. Loud music may restart the mask; charge it first.</p>
+    <button id="disconnect" class="text">Use another mask</button>
+  </section>
+</main>
+
+<main id="search">
+  <section class="card">
+    <p id="hint">Connect the phone to the same Wi-Fi as the mask, or to the mask's own <b>Echoes</b> hotspot. If the mask is asleep, press its button.</p>
+    <button id="retry" class="wide">Search again</button>
+    <form id="manual">
+      <label for="address">Or enter its address</label>
+      <div class="inline">
+        <input id="address" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="192.168.0.32">
+        <button type="submit">Connect</button>
+      </div>
+    </form>
+    <button id="demo" class="text">Try it without a mask</button>
+  </section>
+</main>
+
+<p id="toast" role="alert" hidden></p>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

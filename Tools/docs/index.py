@@ -29,7 +29,7 @@ REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "Docs" / "README.md"
 
 STATUSES = ("current", "draft", "historical", "superseded")
-OWNERS = ("hardware", "firmware", "desktop", "tools", "media", "docs")
+OWNERS = ("hardware", "firmware", "desktop", "mobile", "tools", "media", "docs")
 ROOT_ORDER = ("Hardware", "Firmware", "Software", "Media", "Tools", "Docs")
 STATUS_RANK = {name: rank for rank, name in enumerate(STATUSES)}
 

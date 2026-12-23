@@ -1,0 +1,41 @@
+# Echoes — Android app
+
+> **Status:** draft · verified 2026-12-22 · owner mobile
+
+Prototype companion app for the mask. It finds the mask on the network, shows its
+status and controls playback and volume through the console's
+[HTTP routes](../../Docs/spec/console-api.md). Android only, for local developers; it is
+not published to a store.
+
+**Try it without a mask** runs the app against a built-in pretend mask.
+
+## Layout
+
+| Path | Role |
+|---|---|
+| `src/client.ts` | the mask's API, no page code |
+| `src/transport.ts` | native HTTP; the mask sends no CORS headers, so `fetch()` cannot be used |
+| `src/demo.ts` | the pretend mask |
+| `src/main.ts`, `index.html`, `src/style.css` | the screen |
+| `android/` | the Capacitor Android project |
+
+## Commands
+
+Needs Node 24, JDK 21 and the Android SDK (`JAVA_HOME` and `ANDROID_HOME` set).
+
+```powershell
+npm ci
+npm run dev      # in a browser; only demo mode can connect there
+npm test
+npm run sync     # build the page and copy it into android/
+cd android; .\gradlew.bat installDebug
+```
+
+## Known limits
+
+- The mask turns its radio off after five idle minutes and status polling does not keep
+  it on. Wake it with its button. From build 67 the console's Network card can keep the
+  radio on while playing or always.
+- In Bluetooth mode the mask has no console, so the app cannot reach it.
+- On the mask's own hotspot, Android may prefer mobile data. Turn mobile data off if the
+  app cannot find the mask there.
