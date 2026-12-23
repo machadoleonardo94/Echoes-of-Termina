@@ -162,7 +162,8 @@
     ap: { up: true, ssid: 'Echoes', ip: '192.168.4.1', clients: 1 },
     sta: { up: true, ssid: 'Casa', ip: '192.168.1.42', rssi: -58 },
     slots: [{ n: 1, ssid: 'Casa' }, { n: 2, ssid: '' }],
-    active: 0
+    active: 0,
+    radio_hold: 'save'
   };
 
   var LOGS = { enabled: true, files: 2, bytes: 17408, oldest: '2026-12-07', free_kb: 128000 };

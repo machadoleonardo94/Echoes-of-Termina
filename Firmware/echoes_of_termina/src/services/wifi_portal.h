@@ -89,6 +89,7 @@
 
 static WebServer portal_server(80);
 
+#include "services/radio_hold.h"
 // Standby monitor hooks (services/power_saving.h is included after this file).
 void power_saving_note_http();
 void power_saving_note_page();
@@ -2824,6 +2825,8 @@ static void _portal_led_layout_test()
 // login, and a credential the board already holds does not need to be readable back
 // into a page. The user can replace it without ever seeing it.
 
+static const char *const RADIO_HOLD_NAMES[RADIO_HOLD_COUNT] = {"save", "playing", "always"};
+
 static void _portal_net()
 {
     power_saving_note_poll();
@@ -2851,6 +2854,8 @@ static void _portal_net()
 
     // -1 = no slot has worked yet, otherwise 0/1.
     json += ",\"active\":" + String(active < NET_SLOT_COUNT ? (int)active : -1);
+
+    json += ",\"radio_hold\":\"" + String(RADIO_HOLD_NAMES[power_radio_hold()]) + "\"";
 
     json += ",\"slots\":[";
     for (uint8_t i = 0; i < NET_SLOT_COUNT; i++)
@@ -2887,6 +2892,24 @@ static bool _net_args_valid(bool require_ssid)
         return false;
     }
     return true;
+}
+
+// POST /api/net/radio?hold=save|playing|always — how long the radio stays up.
+static void _portal_net_radio()
+{
+    power_saving_note_http();
+    const String want = portal_server.arg("hold");
+    for (uint8_t i = 0; i < RADIO_HOLD_COUNT; i++)
+    {
+        if (want == RADIO_HOLD_NAMES[i])
+        {
+            power_set_radio_hold((RadioHold)i);
+            portal_server.send(200, "application/json",
+                               String("{\"ok\":true,\"radio_hold\":\"") + RADIO_HOLD_NAMES[i] + "\"}");
+            return;
+        }
+    }
+    portal_server.send(400, "text/plain", "hold must be save, playing or always");
 }
 
 static void _portal_net_slot()
@@ -5392,6 +5415,7 @@ void start_wifi_portal()
         // Network card (docs/gesture-map-v3.md §6.6). The scan is a POST because it holds
         // the loop for a second or two and must never be triggered by a page load.
         portal_server.on("/api/net", HTTP_GET, _portal_net);
+        portal_server.on("/api/net/radio", HTTP_POST, _portal_net_radio);
         portal_server.on("/api/net/slot", HTTP_POST, _portal_net_slot);
         portal_server.on("/api/net/forget", HTTP_POST, _portal_net_forget);
         portal_server.on("/api/net/connect", HTTP_POST, _portal_net_connect);

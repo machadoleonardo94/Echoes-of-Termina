@@ -2,6 +2,7 @@
 #define SERVICE_POWER_SAVING
 
 #include "shared/dependencies.h"
+#include "services/radio_hold.h"
 
 #include <esp_sleep.h>
 #include <esp_private/esp_clk.h>
@@ -38,6 +39,7 @@
 // any press restores the AP. Keeping two windows also made the behaviour impossible
 // to explain to a user watching the console go offline.
 #define POWER_SAVING_RADIO_IDLE_MS (5UL * 60UL * 1000UL)
+// The owner can keep the radio past that window: services/radio_hold.h.
 // There is no separate sleep window: the radios-off cue and the light sleep
 // follow in the same pass (see the "one transition, not two" note in
 // power_saving()). The old 30-minute constant was vestigial and made the boot
@@ -178,8 +180,73 @@ static bool power_sleep_logged = false;
 static uint32_t power_sleep_cycles = 0;
 static uint32_t power_sleep_accum_s = 0;
 // What held the board awake on the previous pass: 0 none, 1 audio/show/alarm,
-// 2 HTTP, 3 Bluetooth. Only transitions are logged.
+// 2 HTTP, 3 Bluetooth, 4 the radio setting. Only transitions are logged.
 static uint8_t power_hold_reason = 0;
+
+static RadioHold radio_hold = RADIO_HOLD_SAVE;
+static bool radio_hold_loaded = false;
+
+RadioHold power_radio_hold()
+{
+    if (!radio_hold_loaded)
+    {
+        radio_hold_loaded = true;
+        internal_storage.begin("power", true);
+        const uint8_t v = internal_storage.getUChar("radiohold", RADIO_HOLD_SAVE);
+        internal_storage.end();
+        radio_hold = v < RADIO_HOLD_COUNT ? (RadioHold)v : RADIO_HOLD_SAVE;
+    }
+    return radio_hold;
+}
+
+void power_set_radio_hold(RadioHold hold)
+{
+    if (hold >= RADIO_HOLD_COUNT || hold == power_radio_hold())
+        return;
+    radio_hold = hold;
+    internal_storage.begin("power", false);
+    internal_storage.putUChar("radiohold", (uint8_t)hold);
+    internal_storage.end();
+    LOG("[POWER] radio hold set to %u\n", (unsigned)hold);
+}
+
+// True while the owner's setting keeps the radio up. Called once a second.
+//
+// The deep-discharge cutoff runs at the sleep decision, and a held board never gets
+// there. So a rail under the awake floor lifts the hold: the normal window runs, the
+// radio drops and the sleep path protects the cell. The margin on the way back stops
+// the hold from flapping as the load comes and goes.
+#define RADIO_HOLD_RECOVER_MV (POWER_AWAKE_FLOOR_MV + 150)
+static bool _power_radio_held()
+{
+    static bool cell_low = false;
+    static uint8_t low_streak = 0;
+
+    // Radios already down: an explicit Sleep, or a low cell. Never fight that.
+    if (power_networks_off || power_radio_hold() == RADIO_HOLD_SAVE)
+        return false;
+    if (radio_hold == RADIO_HOLD_PLAYING && !audio_is_playing())
+        return false;
+
+    adc_sample_battery();
+    if (adcVoltage > 0 && adcVoltage < POWER_AWAKE_FLOOR_MV)
+    {
+        if (low_streak < POWER_AWAKE_FLOOR_SAMPLES)
+            low_streak++;
+        if (low_streak >= POWER_AWAKE_FLOOR_SAMPLES && !cell_low)
+        {
+            cell_low = true;
+            LOG("[POWER] rail %u mV — radio hold lifted\n", (unsigned)adcVoltage);
+        }
+    }
+    else
+    {
+        low_streak = 0;
+        if (adcVoltage >= RADIO_HOLD_RECOVER_MV)
+            cell_low = false;
+    }
+    return !cell_low;
+}
 
 static bool _power_active()
 {
@@ -970,6 +1037,11 @@ void power_saving()
     // One quiet window, five minutes (§6.5). Background polls are not activity, so
     // this is measured from the last POST / page load and nothing else.
     const uint32_t quiet_ms = POWER_SAVING_RADIO_IDLE_MS;
+    // A held radio counts as activity, so the full window follows once the hold ends:
+    // the gap between two tracks must not drop the console.
+    const bool held = _power_radio_held();
+    if (held)
+        power_last_activity_ms = now;
     bool quiet = (now - power_last_activity_ms) >= quiet_ms;
 
     // ── Under-load rail guard ───────────────────────────────────────────────
@@ -1007,7 +1079,7 @@ void power_saving()
     // symptom of a forgotten browser tab polling /api/status is "it never
     // sleeps", which is indistinguishable from a firmware bug. Transitions only,
     // so a background poll does not flood the port.
-    uint8_t reason = active ? 1 : (!quiet ? 2 : (bt_client ? 3 : 0));
+    uint8_t reason = active ? 1 : (held ? 4 : (!quiet ? 2 : (bt_client ? 3 : 0)));
     if (reason != power_hold_reason)
     {
         power_hold_reason = reason;
@@ -1018,6 +1090,8 @@ void power_saving()
                 (unsigned)(quiet_ms / 60000UL));
         else if (reason == 3)
             LOG("[POWER] standby held: Bluetooth client connected\n");
+        else if (reason == 4)
+            LOG("[POWER] standby held: radio kept on by the setting\n");
     }
 
     if (active)
@@ -1104,6 +1178,8 @@ void power_saving_note_http() {}
 void power_saving_note_page() {}
 void power_saving_note_poll() {}
 void power_saving_note_network_up() {}
+RadioHold power_radio_hold() { return RADIO_HOLD_ALWAYS; }
+void power_set_radio_hold(RadioHold) {}
 bool power_saving_handle_button() { return false; }
 void power_saving_power_off() {}
 void power_saving_power_off_latch() {}

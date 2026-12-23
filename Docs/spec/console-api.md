@@ -14,7 +14,7 @@ which is authoritative; this table is a reading aid, checked against it on 2026-
 | `POST /api/play`, `/api/play-last`, `/api/stop`, `/api/pause`, `/api/next`, `/api/prev` | transport; from idle, Play repeats the remembered source |
 | `POST /api/volume`, `/api/leds`, `/api/leds/test`, `/api/leds/layout-test` | volume (NVS), strip count/brightness/current budget/animation/layout, the two test overlays |
 | `GET /api/radio`, `POST /api/radio/play`, `/api/radio/pause`, `/api/radio/stop`, `/api/radio/favorite` | web radio |
-| `GET /api/net`, `POST /api/net/slot`, `/api/net/forget`, `/api/net/connect`, `/api/net/ap`, `/api/net/scan` | network card: saved networks, scan, hotspot |
+| `GET /api/net`, `POST /api/net/slot`, `/api/net/forget`, `/api/net/connect`, `/api/net/ap`, `/api/net/scan`, `/api/net/radio` | network card: saved networks, scan, hotspot, and how long the radio stays on (`hold=save`, `playing` or `always`; `GET /api/net` reports it as `radio_hold`) |
 | `POST /api/mode`, `/api/power/sleep`, `/api/power/off`, `/api/reboot` | mode switch (restarts), quiet sleep, latch off (409 while an alarm is armed; `force=1` overrides), reboot |
 | `GET /api/clock`, `POST /api/clock/sync`, `/api/clock/set`, `GET /api/alarm/sources`, `POST /api/alarm`, `/api/alarm/test`, `/api/alarm/volume` | clock (NTP or manual) and alarm |
 | `GET/POST /api/logs`, `POST /api/logs/erase` | telemetry log state/toggle, erase |

@@ -102,6 +102,17 @@ details[open] summary{margin-bottom:8px}
   </div>
   <div id="net-scan-list" style="margin-top:8px" hidden></div>
   <div class="note" id="net-note">&nbsp;</div>
+  <div class="ctl" id="radio-hold-row" style="margin-top:10px" hidden>
+    <label class="switch">Keep the radio on
+      <select id="radio-hold" style="width:auto">
+        <option value="save">5 minutes after the last action</option>
+        <option value="playing">While music plays</option>
+        <option value="always">Always</option>
+      </select>
+    </label>
+  </div>
+  <div class="note" id="radio-hold-note" hidden>Always keeps the mask awake and drains the
+    battery much faster. A low battery turns the radio off anyway.</div>
   <div class="note" style="margin-top:8px">The hotspot is always up at <b>192.168.4.1</b>
     (<b>Echoes</b>, WPA2). When a saved network answers, the console joins the LAN too
     and the clock syncs. There is no login: the hotspot password is the only gate, so
@@ -142,8 +153,8 @@ details[open] summary{margin-bottom:8px}
       page connected. Press <b>Stop</b> in Now Playing first.</div>
   </details>
   <div class="note" style="margin-top:8px">This page polls the board in the background,
-    and a poll does not count as activity: the radio drops five minutes after your
-    last click and the page goes offline with it. Press the mask (or hold PROG) to
+    and a poll does not count as activity: unless <b>Keep the radio on</b> says otherwise,
+    the radio drops five minutes after your last click and the page goes offline with it. Press the mask (or hold PROG) to
     bring the console back; the page reconnects on its own.</div>
 </div>
 
@@ -1099,9 +1110,23 @@ function renderNet(d) {
   host.innerHTML = '';
   (d.slots || []).forEach(function (sl) { host.appendChild(netRow(sl, d.active === sl.n - 1)); });
 
+  if (d.radio_hold) {
+    document.getElementById('radio-hold-row').hidden = false;
+    document.getElementById('radio-hold').value = d.radio_hold;
+    document.getElementById('radio-hold-note').hidden = d.radio_hold !== 'always';
+  }
+
   // Prefill the hotspot name only: the password is never sent back to the page.
   document.getElementById('ap-ssid').value = ap.ssid || '';
 }
+
+document.getElementById('radio-hold').addEventListener('change', function () {
+  post('/api/net/radio', 'hold=' + this.value).then(function (r) {
+    if (!r.ok) return r.text().then(function (t) { throw new Error(t); });
+    netNote('Radio setting saved', 'ok');
+    refreshNet();
+  }).catch(function (e) { netNote('Could not save the radio setting: ' + e.message, 'err'); refreshNet(); });
+});
 
 function refreshNet() {
   fetch('/api/net').then(function (r) { return r.json(); }).then(renderNet).catch(function () {

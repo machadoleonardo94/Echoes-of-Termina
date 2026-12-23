@@ -23,6 +23,7 @@ The five-minute radio window and the later sleep state are separate:
 radios off after 5 min without a user action, unless:
   a web stream is playing (the radio is the source)
   a Bluetooth client is connected
+  the radio setting holds it (below)
 light sleep only when nothing is playing:
   no SD player playing or paused
   no authored lightshow
@@ -34,6 +35,19 @@ running; only the console goes, exactly as it already does on any idle board. A
 **paused** player still keeps the radio, because it is a deliberate pause and
 the user may be about to resume. A player that exists but has stopped is
 released by the first stage with `audio_stop_all()`.
+
+Since build 67 the owner can keep the radio past the window, from the console's Network
+card or `POST /api/net/radio` (`services/radio_hold.h`, NVS `power/radiohold`):
+
+| `hold` | Behaviour |
+|---|---|
+| `save` | the five-minute window; the default |
+| `playing` | the window starts only once playback ends |
+| `always` | the radio stays up, and the board stays awake with it |
+
+The deep-discharge cutoff runs at the sleep decision, which a held board never reaches.
+So two samples under the 3550 mV awake floor lift the hold until the rail is back at
+3700 mV, and the normal window and sleep follow. An explicit Sleep or Power off also wins.
 
 The alarm is the exception to the floor rules: it is never cut by the 3550 mV
 awake-floor guard. Under **3700 mV** (`POWER_ALARM_ONLY_MV`) it runs

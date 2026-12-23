@@ -11,10 +11,10 @@ mention builds 65 and 66, were updated on 2026-12-22; the rest keeps the date ab
 
 | | |
 |---|---|
-| Version | `0.9.1-pre`, build 66 in the tree |
+| Version | `0.9.1-pre`, build 67 in the tree |
 | Targets | `echoes-v1` (N8, dual-slot), `echoes-v2` (PSRAM target, no board yet), `echoes-v1-n4` (4 MB, UART only, dev), `echoes-v1-n4-lite` (4 MB, console/card updates) |
 | Released images | V1 N8 and N4, build 65, in [`releases/`](../Firmware/echoes_of_termina/releases/README.md) |
-| Hardware testing | Build 65: no major problems reported, but it never ran on the 8 MB board used on 2026-12-22, which went from 64 to 66. Build 66: installed on that board over Wi-Fi from the SD card; boot, Wi-Fi, console pages, SD playback, and file create, upload, move and delete (also on the playing file) checked. Web radio, light shows, Bluetooth, hotspot changes, the scheduled restart and the N4 targets are still to test |
+| Hardware testing | Build 65: no major problems reported, but it never ran on the 8 MB board used on 2026-12-22, which went from 64 to 66. Build 66: installed on that board over Wi-Fi from the SD card; boot, Wi-Fi, console pages, SD playback, and file create, upload, move and delete (also on the playing file) checked. Build 67: installed on the same board; the *always* radio setting checked, *playing* not. Web radio, light shows, Bluetooth, hotspot changes, the scheduled restart and the N4 targets are still to test |
 
 ## Boards
 
@@ -56,6 +56,9 @@ mention builds 65 and 66, were updated on 2026-12-22; the rest keeps the date ab
 
 ## Recently changed
 
+- **2026-12-22** — build 67: a saved setting keeps the radio on while playing or always.
+  On the V1 8 MB board the setting survives a restart, and *always* kept the radio on for
+  seven minutes without an action. Below 3.55 V it gives way to the five-minute timer.
 - **2026-12-22** — folders: `Executable/` is now `Software/`, `webpage2/` is `web/`, and
   the retired Marajoara boards are in `Hardware/PCBs/Archive/`.
 - **2026-12-22** — build 66: the Power bench card ships in every image; the 20-day
