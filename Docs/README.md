@@ -88,11 +88,11 @@ is the date a person last checked the document against what it describes.
 |---|---|---|
 | [Firmware releases (generated)](../Firmware/echoes_of_termina/releases/README.md) | current | 2026-12-15 |
 
-### echoes_of_termina/webpage2
+### echoes_of_termina/web
 
 | Document | Status | Verified |
 |---|---|---|
-| [Webpage 2](../Firmware/echoes_of_termina/webpage2/README.md) | current | 2026-12-15 |
+| [Web console pages](../Firmware/echoes_of_termina/web/README.md) | current | 2026-12-15 |
 
 ### esphome
 
@@ -100,19 +100,19 @@ is the date a person last checked the document against what it describes.
 |---|---|---|
 | [ESPHome firmware](../Firmware/esphome/README.md) | current | 2026-12-09 |
 
-## Executable
+## Software
 
 ### browser
 
 | Document | Status | Verified |
 |---|---|---|
-| [Echoes Studio — browser tool](../Executable/browser/README.md) | draft | 2026-10-29 |
+| [Echoes Studio — browser tool](../Software/browser/README.md) | draft | 2026-10-29 |
 
 ### echoes
 
 | Document | Status | Verified |
 |---|---|---|
-| [Echoes — desktop editor](../Executable/echoes/README.md) | current | 2026-12-10 |
+| [Echoes — desktop editor](../Software/echoes/README.md) | current | 2026-12-10 |
 
 ## Media
 

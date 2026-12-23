@@ -2,7 +2,7 @@
 
 > **Status:** current · verified 2026-12-10 · owner desktop
 
-`Executable/echoes/` is a PySide6 application. You give it an MP3, it plays the track
+`Software/echoes/` is a PySide6 application. You give it an MP3, it plays the track
 while you place animations on the LED map, and it uploads the finished project to the
 board over the portal — no cable, no card swap.
 

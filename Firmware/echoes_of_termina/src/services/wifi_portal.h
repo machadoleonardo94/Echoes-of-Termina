@@ -1641,7 +1641,7 @@ static void _sync_lightshow(const String &audio_path)
 // maintenance surface stays out of the way:
 //   /         Main window   — now playing, volume, LED strip, alarm, SD card
 //   /control  Control panel — device status, diagnostics, logs, updates, technical
-// The readable sources are webpage2/portal.html and webpage2/control.html.
+// The readable sources are web/portal.html and web/control.html.
 // tools/build_web.py is a pre-build step: it removes the file:// preview mock,
 // strips full-line JS comments and indentation, and writes the gzip arrays to
 // generated/web_pages.h. The firmware serves those arrays from .rodata.
@@ -3717,7 +3717,7 @@ static void _portal_upload_handler()
         }
 
         // The name is stored exactly as sent. The console cuts it for display only
-        // (shortName() in webpage2/portal.html): a .echoes or a saved alarm path
+        // (shortName() in web/portal.html): a .echoes or a saved alarm path
         // can reference the real name, and renaming a file on arrival would break
         // that reference for nothing the page cannot do with a label.
         _upload_path = _path_child(dir, fname);

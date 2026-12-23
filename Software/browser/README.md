@@ -60,7 +60,7 @@ convenient static server; any static file server works.
 | Persistence | none — refresh loses the project (prototype) |
 
 The script model is a direct port of
-[`Executable/echoes/core/script_engine.py`](../echoes/core/script_engine.py):
+[`Software/echoes/core/script_engine.py`](../echoes/core/script_engine.py):
 same timestamps, LED specs, fade maths and command grammar. `SET` / `FADE` /
 `RAMP` round-trip through `parseProject` → `serializeProject` unchanged.
 
@@ -265,7 +265,7 @@ more UI:
 
 ## Feature parity
 
-| Desktop (`Executable/echoes/`) | Browser prototype |
+| Desktop (`Software/echoes/`) | Browser prototype |
 |---|---|
 | PySide6 editor | static page, no install |
 | MP3 via ffmpeg | MP3 source copied; other sources → WAV |

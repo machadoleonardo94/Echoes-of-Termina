@@ -15,7 +15,7 @@ desktop tool that authors the lightshows it plays.
 | **Desktop** | Python/PySide6 editor: drop in an MP3, design the LED animation, upload the project to the board |
 
 Three separable pieces meeting at the microSD card and the `.echoes` script format:
-`Hardware/`, `Firmware/` and `Executable/`. [STATUS](Docs/STATUS.md) is the one-page
+`Hardware/`, `Firmware/` and `Software/`. [STATUS](Docs/STATUS.md) is the one-page
 answer to "what is true today"; [known limits](Docs/spec/limitations.md) has the detail.
 
 ## Start here
@@ -30,7 +30,7 @@ The environment list and its per-board flags are in `platformio.ini`; the 4 MB
 UART-only board is in
 [`docs/four-mb-n4.md`](Firmware/echoes_of_termina/docs/four-mb-n4.md).
 
-- **Editor:** `Executable\echoes\Run Echoes.bat` — see the [editor README](Executable/echoes/README.md).
+- **Editor:** `Software\echoes\Run Echoes.bat` — see the [editor README](Software/echoes/README.md).
 - **Boards, BOM, pin map, fabrication outputs:** [Hardware](Hardware/README.md).
 - **Everything else:** [Docs/README.md](Docs/README.md) indexes every document in the
   repository with its status and the date it was last checked.
@@ -70,7 +70,7 @@ Each of these has a document of its own:
 |---|---|
 | `Hardware/` | KiCad projects under `PCBs/` (each with its fabrication outputs), printed-part sources under `Printed parts/`, power-path studies under `Simulation/` |
 | `Firmware/` | PlatformIO firmware under `echoes_of_termina/`, an ESPHome port under `esphome/` |
-| `Executable/` | Desktop editor under `echoes/`, browser prototype under `browser/` |
+| `Software/` | Desktop editor under `echoes/`, browser prototype under `browser/` |
 | `Media/` | Photos and demo clips, the Blender scene and build script under `renders/`, brochure assets under `brochure/` |
 | `Tools/` | Bench reports, the audio→MP3 converter (Opus, Ogg, M4A), the documentation indexer |
 | `Docs/` | The documentation index, specs, dated reports and vendor datasheets |

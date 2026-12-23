@@ -30,7 +30,7 @@ OUT = REPO / "Docs" / "README.md"
 
 STATUSES = ("current", "draft", "historical", "superseded")
 OWNERS = ("hardware", "firmware", "desktop", "tools", "media", "docs")
-ROOT_ORDER = ("Hardware", "Firmware", "Executable", "Media", "Tools", "Docs")
+ROOT_ORDER = ("Hardware", "Firmware", "Software", "Media", "Tools", "Docs")
 STATUS_RANK = {name: rank for rank, name in enumerate(STATUSES)}
 
 STATUS_RE = re.compile(

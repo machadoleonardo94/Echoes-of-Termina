@@ -1,22 +1,20 @@
-# Webpage 2
+# Web console pages
 
 > **Status:** current · verified 2026-12-15 · owner firmware
 
-The console pages. `webpage2/portal.html` and `webpage2/control.html` are the
+The console pages. `web/portal.html` and `web/control.html` are the
 canonical source for every firmware variant; `tools/build_web.py` generates the
-compressed assets served at `/` and `/control`. The pages served before are
-archived in `src/services/webpage_old.h`.
+compressed assets served at `/` and `/control`.
 
 ## What is in the tree
 
 | Path | Role |
 |---|---|
 | `src/services/wifi_portal.h` | the console server and the include of the generated pages |
-| `src/services/webpage_old.h` | the legacy pages, not compiled, kept for comparison |
 | `src/services/battery_gauge.h` | held state of charge for the Battery metric |
 | `src/generated/web_pages.h` | regenerated gzip arrays and ETags |
-| `webpage2/portal.html` | canonical source of the main window, with a preview mock |
-| `webpage2/control.html` | canonical source of the control panel, with a preview mock |
+| `web/portal.html` | canonical source of the main window, with a preview mock |
+| `web/control.html` | canonical source of the control panel, with a preview mock |
 
 The build strips the preview block and the full-line JavaScript comments, then gzips
 the pages into `src/generated/web_pages.h`. There is no merge step and no second copy
@@ -76,12 +74,12 @@ console reads only the first two.
 
 ## Going back
 
-`webpage_old.h` is an archive of the pre-redesign pages, not a build input. Restore an
-old page from git history rather than copying the archive back into the build.
+The pre-redesign pages were removed from the tree on 2026-12-22. Restore an old page
+from git history.
 
 ## Opening the drafts
 
-Double-click `webpage2/portal.html` or `control.html`. `mock.js` answers the `/api/*`
+Double-click `web/portal.html` or `control.html`. `mock.js` answers the `/api/*`
 calls with sample data, so the cards render as they do on the board. The firmware
 payload does not contain the mock; the preview block is stripped by `tools/build_web.py`.
 

@@ -1,7 +1,7 @@
 /*
  * Echoes script model — parser, serialiser and evaluator for .echoes shows.
  *
- * This is a direct port of Executable/echoes/core/script_engine.py so the
+ * This is a direct port of Software/echoes/core/script_engine.py so the
  * browser tool and the desktop editor agree on what a show means.
  *
  * Command grammar (one per line, timestamp against the audio):

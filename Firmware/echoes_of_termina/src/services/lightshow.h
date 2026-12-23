@@ -5,7 +5,7 @@
 //*! Echoes lightshow engine — plays .echoes files synced to the audio playhead.
 //*
 //*  File format (one command per line), matching the Echoes editor
-//*  (Executable/echoes/core/script_engine.py):
+//*  (Software/echoes/core/script_engine.py):
 //*    M:SS[.mmm]  SET  R G B                  LED-SPEC
 //*    M:SS[.mmm]  RAMP DURATION R0 G0 B0 R1 G1 B1  LED-SPEC
 //*    M:SS[.mmm]  FADE R G B PERCENT           LED-SPEC

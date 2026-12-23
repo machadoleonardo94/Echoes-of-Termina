@@ -33,15 +33,15 @@ env/
 
 # ── 2. Build / release output ────────────────────────────────────────────────
 # PyInstaller spec files and build trees, plus the zipped editor release.
-# build_release.py writes its ZIP into Executable/echoes/dist/, which the bare
+# build_release.py writes its ZIP into Software/echoes/dist/, which the bare
 # dist/ pattern already covers (dist/build/ match at any depth).
 dist/
 build/
 *.spec
 
 # The console pages are compiled into gzip arrays by tools/build_web.py, which
-# runs as a PlatformIO pre-build hook. The readable source is the pair of raw
-# string literals in src/services/wifi_portal.h, so the generated header is build
+# runs as a PlatformIO pre-build hook. The readable source is the pair of
+# pages in Firmware/echoes_of_termina/web/, so the generated header is build
 # output: it is rewritten whenever a page changes and must never be edited.
 Firmware/echoes_of_termina/src/generated/
 
@@ -89,8 +89,21 @@ desktop.ini
 # survives a fresh clone; ignore everything else under it until the DRM-free
 # content set is added. Local test projects (e.g. "Lost Woods") stay on disk
 # but never reach Git.
-Executable/echoes/projects/*
-!Executable/echoes/projects/README.txt
+Software/echoes/projects/*
+!Software/echoes/projects/README.txt
+
+# ── 6b. Mobile app (Software/mobile) ─────────────────────────────────────────
+# Dependencies and Gradle output are rebuilt from the lock file and the Android
+# project. A signing key must never reach history: anyone holding it can publish
+# an update the phone will accept as ours.
+node_modules/
+.gradle/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
 
 # ── 7. Deliberately tracked — do not "fix" these with ignore rules ───────────
 # These names look generated but are required to build, document or reproduce:
@@ -100,7 +113,7 @@ Executable/echoes/projects/*
 #   Firmware/echoes_of_termina/tools/*.py           build, release and docs scripts
 #   Hardware/**/production/**                       fab outputs (BOM, netlist, ZIP)
 #   Docs/Datasheets/**                              component reference PDFs
-#   Executable/echoes/projects/README.txt           placeholder that keeps the folder
+#   Software/echoes/projects/README.txt           placeholder that keeps the folder
 #   Firmware/**/.vscode/extensions.json             shared extension recommendations
 
 # ── 8. Working sets — local scratch, renders and simulation output ──────────

@@ -454,7 +454,7 @@ free with no SD card. The mode switch already ends in `ESP.restart()`, so the
 "cannot use Bluetooth until reboot" restriction costs nothing.
 
 The page payload is now generated, not shipped verbatim: `tools/build_web.py`
-reads the canonical `webpage2/*.html`, strips the preview block, full-line JS
+reads the canonical `web/*.html`, strips the preview block, full-line JS
 comments and indentation, and gzips both pages into `src/generated/web_pages.h`.
 The firmware serves the gzip bytes with an explicit
 length and content-hash ETag (`Cache-Control: no-cache`, `304` on revalidation).

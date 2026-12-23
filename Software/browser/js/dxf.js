@@ -3,7 +3,7 @@
  *
  * Reads only CIRCLE and LWPOLYLINE entities from echoes_outline.dxf and maps
  * their CAD handles onto LED numbers using the same strip order as
- * Executable/echoes/core/majoras_loader.py. Bulges are ignored for spikes,
+ * Software/echoes/core/majoras_loader.py. Bulges are ignored for spikes,
  * exactly as the desktop canvas does, so the browser and desktop agree.
  */
 

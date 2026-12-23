@@ -23,7 +23,7 @@ mention builds 65 and 66, were updated on 2026-12-22; the rest keeps the date ab
 | Echoes V1 — `PCBs/Echoes_of_Termina` | Fabricated, the bench board. Pin map 4 / 13 / 25 / 27 / 26. | Regenerate its production package; it predates the pin revert. |
 | Echoes V2 — `PCBs/Echoes_V2` | Work in progress: trimmed 2026-12-14 (no microphone, second amplifier or CH340; IMU added), layout unfinished; not fabricated; `production/` is empty. | On hold until V3 has proven PSRAM and its capabilities. |
 | Marajoara V3 — `PCBs/Marajoara_V3` | Pending review before fabrication. Routed; production package 2026-12-14. The schematic has an HDC1080 (`U14`, `C47`, `C48`) that is not on the PCB. | Decide on the HDC1080, then close the order package. |
-| Marajoara_PCB, Marajoara_V2 | Retired; kept for reference. | — |
+| Marajoara_PCB, Marajoara_V2 | Retired; kept for reference in `Hardware/PCBs/Archive/`. | — |
 
 ## Proven on hardware
 
@@ -56,6 +56,8 @@ mention builds 65 and 66, were updated on 2026-12-22; the rest keeps the date ab
 
 ## Recently changed
 
+- **2026-12-22** — folders: `Executable/` is now `Software/`, `webpage2/` is `web/`, and
+  the retired Marajoara boards are in `Hardware/PCBs/Archive/`.
 - **2026-12-22** — build 66: the Power bench card ships in every image; the 20-day
   scheduled restart no longer waits for the network update service.
 - **2026-12-15** — build 65: `webpage2/` is the only console page source, the SD browser

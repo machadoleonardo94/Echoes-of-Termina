@@ -22,7 +22,7 @@ single console for every board. The console belongs on the device; the 4 MB
 This note evaluates the Lightpack console as a reference, audits what Echoes
 already has, and proposes a console shape, API additions, a four-image release
 manifest, and a realistic 4 MB update plan. It builds on the earlier analysis in
-[`Executable/browser/README.md`](../../../Executable/browser/README.md), which reached the
+[`Software/browser/README.md`](../../../Software/browser/README.md), which reached the
 same conclusion for the editor: a hosted HTTPS page cannot talk to
 `http://echoes.local`.
 
@@ -167,7 +167,7 @@ why the console must not be exposed and why staging is the only path a browser d
 
 ### 2.2 The desktop client already pairs
 
-`Executable/echoes/core/device_discovery.py` implements the pairing sequence a
+`Software/echoes/core/device_discovery.py` implements the pairing sequence a
 console needs, just natively:
 
 1. probe `echoes.local`;
@@ -264,7 +264,7 @@ manifest**, not from a list of environments in JavaScript.
 ### 2.6 The prior documentation
 
 The Browser-tool README's section
-[“The part that bites: a hosted page cannot talk to `echoes.local`”](../../../Executable/browser/README.md)
+[“The part that bites: a hosted page cannot talk to `echoes.local`”](../../../Software/browser/README.md)
 already laid out the architecture:
 
 - hosted HTTPS → mixed content;
@@ -1326,8 +1326,8 @@ Test on a real phone at 360 px, not only desktop DevTools.
   `docs/four-mb-n4.md`, `partitions_4mb.csv`, `partitions_8mb.csv`,
   `partitions_16mb.csv`, `platformio.ini`.
 - Echoes release: `dist/v0.8.0-pre/RELEASE-NOTES.md`, `SHA256SUMS.txt`,
-  `Executable/browser/README.md`, `Executable/browser/js/app.js`.
-- Desktop pairing: `Executable/echoes/core/device_discovery.py`,
+  `Software/browser/README.md`, `Software/browser/js/app.js`.
+- Desktop pairing: `Software/echoes/core/device_discovery.py`,
   `core/device_media.py`, `ui/main_window.py`.
 
 ## Appendix C — What to do next

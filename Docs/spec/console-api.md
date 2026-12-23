@@ -23,6 +23,6 @@ which is authoritative; this table is a reading aid, checked against it on 2026-
 | `POST /api/cue`, `GET/POST /api/sounds`, `POST /api/sdbench`, `GET/POST /api/stress` | bench tools: one cue, voice packs, SD throughput, power ramps |
 
 How the pages are built and served is in
-[`Firmware/echoes_of_termina/webpage2/README.md`](../../Firmware/echoes_of_termina/webpage2/README.md);
+[`Firmware/echoes_of_termina/web/README.md`](../../Firmware/echoes_of_termina/web/README.md);
 the update flow behind `/api/stage-firmware` is in
 [`firmware-update.md`](../../Firmware/echoes_of_termina/docs/firmware-update.md).

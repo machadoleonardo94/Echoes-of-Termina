@@ -7,7 +7,7 @@
 > OTA. See [`four-mb-n4.md`](four-mb-n4.md) §10. The N4 development target in
 > this document remains UART-only; the N8/V2 changes are in the note below.
 
-> **2026-12-15:** build 65 makes `webpage2/` the single page source, opens the
+> **2026-12-15:** build 65 makes `webpage2/` (now `web/`) the single page source, opens the
 > SD card browser at `/` with Move/rename, enables Force recovery on every
 > staging board, stages firmware to `/firmware.part` before swapping, and adds
 > the board marker check to both normal and forced installs. No major problems

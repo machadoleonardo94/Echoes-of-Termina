@@ -25,12 +25,13 @@ microSD socket, a charging IC, a handful of passives and the LED chain.
 | `PCBs/Echoes_of_Termina/` | The bench devkit board — the reference for the pinout and the first board to come up |
 | `PCBs/Echoes_V2/` | A second board revision kept as the upgrade path from `Echoes_of_Termina` — the bench board that takes a spring-loaded microSD tray |
 | `PCBs/Marajoara_V3/` | The mask board: ESP32-WROOM-32 N8R2 (footprint named `ESP32-WROOM-32UE`), 10 onboard WS2812B, DF13 ports for the LED strips, PSRAM usable |
-| `PCBs/Marajoara_V2/`, `PCBs/Marajoara_PCB/` | Earlier revisions, kept for reference and upgrade paths |
+| `PCBs/Archive/Marajoara_V2/`, `PCBs/Archive/Marajoara_PCB/` | Retired revisions, kept for reference |
 | `PCBs/LED breakout boards/Top_6_WS2812B/`, `Mid_2_WS2812B/`, `Bottom_8_WS2812B/` | Small daisy-chained LED carrier strips for the mask (6 / 2 / 8 pixels) |
 | `Printed parts/Basic Echoes case/` | Enclosure STLs for the bench board, plus its Fusion 360 archive (`Echoes box.f3z`) |
 | `Printed parts/Speaker_40mm_Case/` | Parametric OpenSCAD case for a 40 mm driver, with measured acoustics — see its own [README](Printed%20parts/Speaker_40mm_Case/README.md) |
 
-Every KiCad project lives under `PCBs/` in its own directory, with that board's
+Every KiCad project lives under `PCBs/` in its own directory (retired boards under
+`PCBs/Archive/`), with that board's
 fabrication outputs in its `production/` subdirectory; enclosure and printed parts live
 under `Printed parts/`.
 

@@ -233,7 +233,7 @@ function pointers.
 **Not compiled.** [record_audio_i2s.h](../../../Firmware/echoes_of_termina/src/components/ESP32/features/record_audio_i2s.h)
 is not included anywhere. It is microphone scaffolding; if retained, note that it
 hard-codes the left slot while the V2 board default is the right slot.
-[webpage_old.h](../../../Firmware/echoes_of_termina/src/services/webpage_old.h) is
+`webpage_old.h` (removed 2026-12-22) is
 the documented legacy page archive and should not be treated as dead runtime code.
 
 **Variant-only symbols.** The stage-image state at `wifi_portal.h:6069–6079` is only
@@ -251,7 +251,7 @@ guard them by build capability if cluttering is the goal.
   line 50 uses `ESP32-A2DP.git#main`. The DMA-ring and concurrent-I2S findings above
   were checked against the `.pio/libdeps` snapshot; a future `main` can change them.
   Pin a commit for reproducible firmware.
-- **The draft portal is behind the installed page.** [webpage2/portal.html](../../../Firmware/echoes_of_termina/webpage2/portal.html)
+- **The draft portal is behind the installed page.** [webpage2/portal.html](../../../Firmware/echoes_of_termina/web/portal.html)
   still says “28-LED mask only” (line 133) and disables the layout test unless
   `d.leds===28` (617–618); the installed literal in
   [wifi_portal.h](../../../Firmware/echoes_of_termina/src/services/wifi_portal.h)
