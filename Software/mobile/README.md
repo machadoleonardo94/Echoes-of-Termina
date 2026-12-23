@@ -34,6 +34,19 @@ npm run sync     # build the page and copy it into android/
 cd android; .\gradlew.bat installDebug
 ```
 
+## Release build
+
+```powershell
+npm run sync
+cd android; .\gradlew.bat assembleRelease
+```
+
+Raise `versionCode` and `versionName` in `android/app/build.gradle` first; Android refuses
+an update whose code did not rise. The key and its `keystore.properties` live outside the
+repository in `~/Android/echoes-signing/` (`ECHOES_SIGNING` can name another properties
+file). Without them the APK is unsigned and will not install. An APK signed with a new key,
+or a debug build, installs only after the old app is uninstalled.
+
 ## Known limits
 
 - Android does not always resolve `echoes.local`. Enter the mask's address once; the app
