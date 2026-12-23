@@ -14,6 +14,7 @@ not published to a store.
 | Path | Role |
 |---|---|
 | `src/client.ts` | the mask's API, no page code |
+| `src/support.ts` | what each board and firmware build can do |
 | `src/transport.ts` | native HTTP; the mask sends no CORS headers, so `fetch()` cannot be used |
 | `src/demo.ts` | the pretend mask |
 | `src/main.ts`, `index.html`, `src/style.css` | the page, connection and Player tab |
@@ -34,6 +35,17 @@ npm run sync     # build the page and copy it into android/
 cd android; .\gradlew.bat installDebug
 ```
 
+## Different masks
+
+`src/support.ts` is the only place that decides whether a mask can do something. It trusts
+what `/api/info` reports (PSRAM, LED limit, features) and uses the build number only for
+what no reply states. The client refuses an unsupported action before sending it, and the
+page shows the reason. Add a rule there with every feature that a board or an older build
+may lack.
+
+To see another mask in the demo, run `npm run dev` and add its details to the address, for
+example `?build=65` or `?psram=true&build=90`.
+
 ## Release build
 
 ```powershell
@@ -41,7 +53,8 @@ npm run sync
 cd android; .\gradlew.bat assembleRelease
 ```
 
-Raise `versionCode` and `versionName` in `android/app/build.gradle` first; Android refuses
+Raise `versionCode` and `versionName` in `android/app/build.gradle`, and `version` in
+`package.json`, which the app shows; Android refuses
 an update whose code did not rise. The key and its `keystore.properties` live outside the
 repository in `~/Android/echoes-signing/` (`ECHOES_SIGNING` can name another properties
 file). Without them the APK is unsigned and will not install. An APK signed with a new key,

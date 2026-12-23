@@ -14,6 +14,7 @@
 </header>
 
 <main id="connected" hidden>
+<p id="mismatch" class="card warn banner" hidden></p>
 <h1 id="page">Player</h1>
 <div id="tab-player">
   <section class="card deck" aria-label="Playback">
@@ -46,6 +47,7 @@
     <dl class="rows">
       <div><dt>Board</dt><dd id="board">–</dd></div>
       <div><dt>Firmware</dt><dd id="firmware">–</dd></div>
+      <div><dt>App</dt><dd id="version">–</dd></div>
     </dl>
     <p id="low" class="warn" hidden>Battery is low. Loud music may restart the mask; charge it first.</p>
     <div id="hold-row" hidden>
@@ -55,8 +57,13 @@
         <option value="playing">While music plays</option>
         <option value="always">Always</option>
       </select>
-      <p id="hold-note" class="note" hidden>The mask stays awake and its battery drains much faster.</p>
+      <p id="hold-note" class="note"></p>
     </div>
+    <button id="sleep" class="wide">Put the mask to sleep</button>
+    <details>
+      <summary>What this mask can do</summary>
+      <dl id="support" class="rows"></dl>
+    </details>
     <button id="disconnect" class="text">Use another mask</button>
   </section>
 </div>

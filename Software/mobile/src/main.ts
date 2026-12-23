@@ -2,9 +2,11 @@ import './style.css';
 import { App as Phone } from '@capacitor/app';
 import { DEFAULT_ADDRESSES, MaskClient, findMask, normaliseAddress, type Info, type RadioHold, type Status, type Transport } from './client';
 import { DEMO_ADDRESS, createDemo, type Demo } from './demo';
-import { el, reason, toast, type App } from './dom';
+import { version } from '../package.json';
+import { ask, el, reason, toast, type App } from './dom';
 import { setupFiles } from './files';
 import { setupLights } from './lights';
+import { mismatch, whyNot, type Feature } from './support';
 import { nativeTransport } from './transport';
 
 const POLL_MS = 2000;
@@ -21,6 +23,7 @@ let failures = 0;
 let busy = false;
 let paused = false;
 let demo: Demo | null = null;
+let board: Info | null = null;
 let volumeHold = 0; // ignore the mask's volume until this time, so the slider does not jump back
 let session = 0;    // a reply that belongs to an older connection is dropped
 
@@ -151,6 +154,10 @@ const app: App = {
 const files = setupFiles(app, (dir, name, size) => demo?.addFile(dir, name, size));
 const lights = setupLights(app);
 
+// `npm run dev` only: ?build=65&psram=true shows how the app treats another mask.
+const devBoard = () => (import.meta.env.DEV
+  ? Object.fromEntries([...new URLSearchParams(location.search)].map(([k, v]) => [k, JSON.parse(v)])) as Record<string, unknown> : {});
+
 const label = (base: string) => (base === DEMO_ADDRESS ? 'demo' : base.replace('http://', ''));
 
 function connected(c: MaskClient, info: Info) {
@@ -158,21 +165,56 @@ function connected(c: MaskClient, info: Info) {
   el('link').textContent = c.base === DEMO_ADDRESS ? 'Demo mode, no mask connected' : `Connected at ${label(c.base)}`;
   el('board').textContent = info.boardName;
   el('firmware').textContent = info.fw === 'demo' ? 'Demo' : `${info.fw}, build ${info.build}`;
+  renderSupport(info);
   files.reset();
   openTab('player');
   show(true);
   void poll();
-  void loadHold(c);
+  void loadHold(c, info);
 }
 
-async function loadHold(c: MaskClient) {
-  const mine = session;
-  el('hold-row').hidden = true;
+const FEATURES: Record<Feature, string> = {
+  sleep: 'Sleep from the app',
+  radioHold: 'Keep Wi-Fi on',
+  bluetoothControl: 'Control over Bluetooth',
+};
+
+function renderSupport(info: Info) {
+  board = info;
+  const warning = mismatch(info);
+  el('mismatch').hidden = !warning;
+  el('mismatch').textContent = warning ?? '';
+  el<HTMLInputElement>('count').max = String(info.maxLeds);
+  el<HTMLButtonElement>('sleep').disabled = whyNot(info, 'sleep') !== null;
+  el('support').replaceChildren(...(Object.keys(FEATURES) as Feature[]).map((f) => {
+    const row = document.createElement('div'), name = document.createElement('dt'), answer = document.createElement('dd');
+    name.textContent = FEATURES[f];
+    answer.textContent = whyNot(info, f) ?? 'Yes';
+    row.append(name, answer);
+    return row;
+  }));
+}
+
+// Below 3.55 V the firmware ignores the setting until the battery is back at 3.70 V.
+const HOLD_NOTES: Record<RadioHold, string> = {
+  save: '',
+  playing: 'On a very low battery, the 5-minute limit comes back until it recovers.',
+  always: 'The mask stays awake and its battery drains much faster. On a very low battery, the 5-minute limit comes back until it recovers.',
+};
+
+async function loadHold(c: MaskClient, info: Info) {
+  const mine = session, select = el<HTMLSelectElement>('hold');
+  const missing = whyNot(info, 'radioHold');
+  el('hold-row').hidden = missing === null;
+  select.disabled = missing !== null;
+  select.value = 'save'; // what a mask without the setting does
+  el('hold-note').textContent = missing ?? '';
+  if (missing) return;
   const hold = await c.radioHold().catch(() => null);
   if (mine !== session || !hold) return;
   el('hold-row').hidden = false;
-  el<HTMLSelectElement>('hold').value = hold;
-  el('hold-note').hidden = hold !== 'always';
+  select.value = hold;
+  el('hold-note').textContent = HOLD_NOTES[hold];
 }
 
 async function search(addresses: string[], send: Transport, remember = true) {
@@ -209,7 +251,7 @@ el('prev').addEventListener('click', () => void act((c) => c.prev(), 800));
 el('hold').addEventListener('change', async () => {
   const hold = el<HTMLSelectElement>('hold').value as RadioHold;
   if (await act((c) => c.setRadioHold(hold))) toast('Saved on the mask');
-  if (client) void loadHold(client);
+  if (client && board) void loadHold(client, board);
 });
 for (const b of document.querySelectorAll<HTMLElement>('[data-tab]')) b.addEventListener('click', () => openTab(b.dataset.tab as Tab));
 
@@ -234,12 +276,18 @@ el<HTMLInputElement>('volume').addEventListener('input', () => {
 });
 
 el('retry').addEventListener('click', searchAll);
-el('demo').addEventListener('click', () => { demo = createDemo(); void search([DEMO_ADDRESS], demo.transport, false); });
-el('disconnect').addEventListener('click', () => {
+el('demo').addEventListener('click', () => { demo = createDemo(Date.now, devBoard()); void search([DEMO_ADDRESS], demo.transport, false); });
+function disconnect(message: string) {
   session += 1; client = null; clearTimeout(timer);
-  el('link').textContent = 'Not connected';
+  el('link').textContent = message;
   show(false);
+}
+el('disconnect').addEventListener('click', () => disconnect('Not connected'));
+el('sleep').addEventListener('click', async () => {
+  if (await ask({ title: 'Put the mask to sleep?', text: 'The music stops and the app disconnects. Press the button on the mask to wake it.', yes: 'Sleep' }) === null) return;
+  if (await act((c) => c.sleep())) disconnect('The mask is asleep. Press its button, then search again.');
 });
+el('version').textContent = version;
 el('manual').addEventListener('submit', (event) => {
   event.preventDefault();
   try { void search([normaliseAddress(el<HTMLInputElement>('address').value)], nativeTransport); }

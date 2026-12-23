@@ -29,7 +29,8 @@ input[type=text],input[type=search],input[type=number],select{font:inherit;width
 dl.rows>div{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--line);font-size:.95rem}
 dl.rows>div:last-child{border:0}
 dt{color:var(--dim)}
-.rows dd{text-align:right}
+.rows dd{text-align:right;overflow-wrap:anywhere}
+.rows dt{flex:none;max-width:55%}
 .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 8px}
 .tiles>div{background:var(--tile);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
 .tiles dt{font-size:.8rem}
@@ -92,3 +93,7 @@ dialog h2{overflow-wrap:anywhere}
 #mini .primary{background:var(--accent);border-radius:50%}
 .with-mini{padding-bottom:calc(180px + env(safe-area-inset-bottom))}
 .with-mini #toast{bottom:calc(154px + env(safe-area-inset-bottom))}
+#sleep{margin:18px 0 14px}
+section details{border-top:1px solid var(--line);padding:14px 0 8px}
+section summary{font-weight:400;color:var(--dim)}
+p.banner{margin:0 0 12px;border-color:var(--warn)}

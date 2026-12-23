@@ -1,10 +1,12 @@
+import { whyNot, type Feature } from './support';
+
 // Talks to the mask's HTTP API (Docs/spec/console-api.md). No page code here, so
 // the same client serves the app, demo mode and the tests.
 
 export interface Reply { status: number; body: string }
 export type Transport = (method: 'GET' | 'POST', url: string, form: Record<string, string> | undefined, timeoutMs: number) => Promise<Reply>;
 
-export interface Info { device: string; board: string; boardName: string; fw: string; build: number; features: string[] }
+export interface Info { device: string; board: string; boardName: string; fw: string; build: number; protocol: number; psram: boolean; maxLeds: number; features: string[] }
 
 export type DeckState = 'idle' | 'starting' | 'playing' | 'paused';
 
@@ -55,6 +57,9 @@ export function parseInfo(raw: unknown): Info {
     boardName: str(d.board_name) || str(d.board),
     fw: str(d.fw),
     build: num(d.build, 0),
+    protocol: num(d.protocol, 1),
+    psram: d.psram === true,
+    maxLeds: num(d.max_leds, 200),
     features: Array.isArray(d.features) ? d.features.filter((f): f is string => typeof f === 'string') : [],
   };
 }
@@ -146,6 +151,13 @@ export class MaskClient {
   constructor(readonly base: string, private readonly send: Transport) {}
 
   private tail: Promise<unknown> = Promise.resolve();
+  private board: Info | null = null;
+
+  /** Refuses here, with the reason, what this board or build cannot do. */
+  private need(feature: Feature) {
+    const reason = this.board && whyNot(this.board, feature);
+    if (reason) throw new MaskError(reason, 0);
+  }
 
   // One request at a time: the mask serves a single client per loop pass, and a slow
   // folder listing must not make a queued tap time out.
@@ -164,7 +176,7 @@ export class MaskClient {
     try { return JSON.parse(body); } catch { throw new MaskError('The mask sent an unreadable answer', 0); }
   }
 
-  async info(timeoutMs?: number): Promise<Info> { return parseInfo(await this.json('/api/info', timeoutMs)); }
+  async info(timeoutMs?: number): Promise<Info> { return (this.board = parseInfo(await this.json('/api/info', timeoutMs))); }
   async status(): Promise<Status> { return parseStatus(await this.json('/api/status')); }
 
   /** Play, pause or resume, whichever the current state calls for. */
@@ -173,6 +185,8 @@ export class MaskClient {
     await this.call('POST', state === 'idle' ? '/api/play-last' : '/api/pause', {});
   }
   async play(path: string): Promise<void> { await this.call('POST', '/api/play', { path }); }
+  /** The mask stops the music, answers, and leaves the network until its button is pressed. */
+  async sleep(): Promise<void> { this.need('sleep'); await this.call('POST', '/api/power/sleep', {}); }
   async stop(): Promise<void> { await this.call('POST', '/api/stop', {}); }
   async next(): Promise<void> { await this.call('POST', '/api/next', {}); }
   async prev(): Promise<void> { await this.call('POST', '/api/prev', {}); }
@@ -181,6 +195,8 @@ export class MaskClient {
   }
 
   async setLights(change: LightChange): Promise<void> {
+    const most = this.board?.maxLeds;
+    if (most && (change.count ?? 0) > most) throw new MaskError(`This mask can drive up to ${most} LEDs`, 0);
     await this.call('POST', '/api/leds', Object.fromEntries(Object.entries(change).map(([k, v]) => [k, String(Math.round(v))])));
   }
   async testLight(): Promise<void> { await this.call('POST', '/api/leds/test', {}); }
@@ -202,7 +218,7 @@ export class MaskClient {
     const v = obj(await this.json('/api/net')).radio_hold;
     return RADIO_HOLDS.find((h) => h === v) ?? null;
   }
-  async setRadioHold(hold: RadioHold): Promise<void> { await this.call('POST', '/api/net/radio', { hold }); }
+  async setRadioHold(hold: RadioHold): Promise<void> { this.need('radioHold'); await this.call('POST', '/api/net/radio', { hold }); }
 }
 
 export const DEFAULT_ADDRESSES = ['http://echoes.local', 'http://192.168.4.1'];

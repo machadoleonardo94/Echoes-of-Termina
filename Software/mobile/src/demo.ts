@@ -8,7 +8,7 @@ const AUDIO = /\.(mp3|aac|m4a|wav|flac|raw)$/i;
 
 export interface Demo { transport: Transport; addFile(dir: string, name: string, size: number): void }
 
-export function createDemo(now: () => number = Date.now): Demo {
+export function createDemo(now: () => number = Date.now, board: Record<string, unknown> = {}): Demo {
   const files = new Map<string, number | null>([ // null marks a folder
     ['/Echoes', null], ['/Echoes/Music', null], ['/Echoes/Lightshows', null], ['/Echoes/logs', null],
     ['/Echoes/Music/Koji Kondo', null], ['/Echoes/Music/Koji Kondo/Song of Storms.mp3', 2914816],
@@ -38,7 +38,7 @@ export function createDemo(now: () => number = Date.now): Demo {
     const path = form.path ?? '';
     switch (`${method} ${pathname}`) {
       case 'GET /api/info':
-        return reply(JSON.stringify({ device: 'echoes-of-termina', board: 'demo', board_name: 'Demo mask', fw: 'demo', build: 67, features: ['wifi', 'sd', 'led'] }));
+        return reply(JSON.stringify({ device: 'echoes-of-termina', board: 'demo', board_name: 'Demo mask', fw: 'demo', build: 67, protocol: 1, psram: false, max_leds: 200, features: ['wifi', 'bt', 'sd', 'led'], ...board }));
       case 'GET /api/status':
         return reply(JSON.stringify({
           sd: true, playing, track, pos: Math.floor(position()), dur: track ? dur : 0,
@@ -52,7 +52,7 @@ export function createDemo(now: () => number = Date.now): Demo {
       case 'POST /api/play-last': if (track) return reply('the card player is already loaded', 409); start(last); return reply('{"queued":true}', 202);
       case 'POST /api/play': if (!files.get(path)) return reply('Audio file not found', 404); start(path); return reply();
       case 'POST /api/pause': if (!track) return idle(); keep(); playing = !playing; return reply();
-      case 'POST /api/stop': stop(); return reply();
+      case 'POST /api/stop': case 'POST /api/power/sleep': stop(); return reply();
       case 'POST /api/next': return step(1);
       case 'POST /api/prev': return step(-1);
       case 'POST /api/volume': volume = Number(form.v ?? volume); return reply();

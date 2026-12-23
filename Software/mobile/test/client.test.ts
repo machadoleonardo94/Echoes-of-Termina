@@ -1,3 +1,4 @@
+import { mismatch, whyNot } from '../src/support';
 import { describe, expect, it } from 'vitest';
 import { MaskClient, findMask, nameProblem, normaliseAddress, parseFolder, parseInfo, parseStatus, splitName, trackTitle, type Transport } from '../src/client';
 import { DEMO_ADDRESS, createDemo } from '../src/demo';
@@ -160,5 +161,43 @@ describe('weak links', () => {
   it('takes the address only when it is one', () => {
     expect(parseStatus({ ip: '192.168.0.32' }).ip).toBe('192.168.0.32');
     expect(parseStatus({ ip: '(none)' }).ip).toBe('');
+  });
+});
+
+describe('what a mask can do', () => {
+  const V1 = { device: 'echoes-of-termina', board: 'echoes-v1-n8', build: 67, protocol: 1, psram: false, max_leds: 200, features: ['wifi', 'bt', 'sd', 'led', 'ota'] };
+  const mask = async (over: object) => {
+    const sent: string[] = [];
+    const c = new MaskClient('http://m', async (method, url) => { sent.push(`${method} ${url}`); return { status: 200, body: JSON.stringify({ ...V1, ...over }) }; });
+    await c.info();
+    sent.length = 0;
+    return { c, sent };
+  };
+  it('ties the Wi-Fi setting to build 67 and sends nothing to an older mask', async () => {
+    expect(whyNot(parseInfo(V1), 'radioHold')).toBeNull();
+    expect(whyNot(parseInfo({ ...V1, build: 65 }), 'radioHold')).toBe('Needs firmware build 67 or newer. This mask has build 65.');
+    const old = await mask({ build: 65, board: 'echoes-v1-n4' });
+    await expect(old.c.setRadioHold('always')).rejects.toThrow('build 67');
+    expect(old.sent).toEqual([]);
+    await old.c.sleep();
+    expect(old.sent).toEqual(['POST http://m/api/power/sleep']);
+  });
+  it('asks for PSRAM and then for firmware before Bluetooth control', () => {
+    expect(whyNot(parseInfo(V1), 'bluetoothControl')).toContain('PSRAM');
+    expect(whyNot(parseInfo({ ...V1, psram: true }), 'bluetoothControl')).toBe('Needs newer firmware.');
+    expect(whyNot(parseInfo({ ...V1, psram: true, features: ['ble'] }), 'bluetoothControl')).toBeNull();
+  });
+  it('keeps the LED count inside what the board reports', async () => {
+    const { c, sent } = await mask({ max_leds: 60 });
+    await expect(c.setLights({ count: 61 })).rejects.toThrow('up to 60 LEDs');
+    expect(sent).toEqual([]);
+    await c.setLights({ count: 60 });
+    expect(sent).toHaveLength(1);
+  });
+  it('warns when the app and mask are far apart', () => {
+    expect(mismatch(parseInfo(V1))).toBeNull();
+    expect(mismatch(parseInfo({ ...V1, build: 64 }))).toBeNull();
+    expect(mismatch(parseInfo({ ...V1, build: 63 }))).toContain('Update the mask');
+    expect(mismatch(parseInfo({ ...V1, protocol: 2 }))).toContain('Update the app');
   });
 });
