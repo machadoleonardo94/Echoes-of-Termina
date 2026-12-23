@@ -14,7 +14,7 @@ mention builds 65 and 66, were updated on 2026-12-22; the rest keeps the date ab
 | Version | `0.9.1-pre`, build 66 in the tree |
 | Targets | `echoes-v1` (N8, dual-slot), `echoes-v2` (PSRAM target, no board yet), `echoes-v1-n4` (4 MB, UART only, dev), `echoes-v1-n4-lite` (4 MB, console/card updates) |
 | Released images | V1 N8 and N4, build 65, in [`releases/`](../Firmware/echoes_of_termina/releases/README.md) |
-| Hardware testing | Build 65: no major problems reported (2026-12-22). Build 66: compiled, not yet run on a board |
+| Hardware testing | Build 65: no major problems reported, but it never ran on the 8 MB board used on 2026-12-22, which went from 64 to 66. Build 66: installed on that board over Wi-Fi from the SD card; boot, Wi-Fi, console pages, SD playback, and file create, upload, move and delete (also on the playing file) checked. Web radio, light shows, Bluetooth, hotspot changes, the scheduled restart and the N4 targets are still to test |
 
 ## Boards
 

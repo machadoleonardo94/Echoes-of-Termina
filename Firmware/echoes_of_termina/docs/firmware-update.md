@@ -15,7 +15,8 @@
 
 > **2026-12-22:** build 66 puts the Power bench card in every image and lets the
 > 20-day scheduled restart run on a networked board. The examples below still show
-> the build 65 files. It has not been run on hardware yet.
+> the build 65 files. Installed on a V1 N8
+> from build 64 through the console update path the same day.
 
 **Status:** implemented scaffold, build 65 · 2026-12-15
 **Scope:** Echoes V1 with the **N8** module (8 MB flash, dual-slot OTA) and the
