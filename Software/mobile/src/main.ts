@@ -1,12 +1,16 @@
 import './style.css';
-import { DEFAULT_ADDRESSES, MaskClient, MaskError, findMask, normaliseAddress, type Info, type Status, type Transport } from './client';
-import { DEMO_ADDRESS, demoTransport } from './demo';
+import { App as Phone } from '@capacitor/app';
+import { DEFAULT_ADDRESSES, MaskClient, findMask, normaliseAddress, type Info, type RadioHold, type Status, type Transport } from './client';
+import { DEMO_ADDRESS, createDemo, type Demo } from './demo';
+import { el, reason, toast, type App } from './dom';
+import { setupFiles } from './files';
+import { setupLights } from './lights';
 import { nativeTransport } from './transport';
 
-const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const POLL_MS = 2000;
 const LOST_AFTER = 3;
 const SAVED = 'echoes.address';
+const SAVED_IP = 'echoes.ip'; // echoes.local does not always resolve on Android
 const PLAY = 'M7 4v16l13-8z';
 const PAUSE = 'M6 4h4v16H6zM14 4h4v16h-4z';
 
@@ -15,23 +19,39 @@ let status: Status | null = null;
 let timer = 0;
 let failures = 0;
 let busy = false;
+let paused = false;
+let demo: Demo | null = null;
 let volumeHold = 0; // ignore the mask's volume until this time, so the slider does not jump back
 let session = 0;    // a reply that belongs to an older connection is dropped
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-let toastTimer = 0;
-function toast(message: string) {
-  el('toast').textContent = message;
-  el('toast').hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => { el('toast').hidden = true; }, 5000);
-}
-const reason = (e: unknown) => (e instanceof MaskError ? e.message : 'The mask did not answer');
-
 function show(connected: boolean) {
   el('connected').hidden = !connected;
   el('search').hidden = connected;
+  el('tabs').hidden = !connected;
+  renderMini();
+}
+
+// Playback stays in reach on the other tabs, but only while something is loaded.
+function renderMini() {
+  const show = client !== null && status !== null && status.state !== 'idle' && tab !== 'player';
+  el('mini').hidden = !show;
+  document.body.classList.toggle('with-mini', show);
+}
+
+type Tab = 'player' | 'files' | 'lights';
+let tab: Tab = 'player';
+function openTab(to: Tab) {
+  tab = to;
+  for (const t of ['player', 'files', 'lights']) el(`tab-${t}`).hidden = t !== to;
+  for (const b of document.querySelectorAll<HTMLElement>('[data-tab]')) {
+    if (b.dataset.tab === to) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+  el('page').textContent = { player: 'Player', files: 'Files', lights: 'Lights' }[to];
+  renderMini();
+  window.scrollTo(0, 0);
+  if (to === 'files') files.open();
 }
 
 function render() {
@@ -48,10 +68,15 @@ function render() {
     el('dur').textContent = clock(s.dur);
   }
   const playing = s.state === 'playing';
-  el('toggle').setAttribute('aria-label', playing ? 'Pause' : 'Play');
-  el('toggle-icon').setAttribute('d', playing ? PAUSE : PLAY);
-  el<HTMLButtonElement>('toggle').disabled = busy || s.state === 'starting';
-  el<HTMLButtonElement>('stop').disabled = busy || s.state === 'idle';
+  for (const [button, icon] of [['toggle', 'toggle-icon'], ['mini-toggle', 'mini-icon']] as const) {
+    el(button).setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    el(icon).setAttribute('d', playing ? PAUSE : PLAY);
+    el<HTMLButtonElement>(button).disabled = busy || s.state === 'starting';
+  }
+  el<HTMLButtonElement>('stop').disabled = el<HTMLButtonElement>('mini-stop').disabled = busy || s.state === 'idle';
+  el('mini-state').textContent = { idle: '', starting: 'Starting…', playing: 'Playing', paused: 'Paused' }[s.state];
+  el('mini-title').textContent = s.title;
+  renderMini();
   const tracks = playing && s.source === 'sd';
   el<HTMLButtonElement>('prev').disabled = busy || !tracks;
   el<HTMLButtonElement>('next').disabled = busy || !tracks;
@@ -61,46 +86,70 @@ function render() {
   }
   const b = s.battery;
   const charge = b.percent !== null ? `${b.percent}%` : b.mv !== null ? `${(b.mv / 1000).toFixed(2)} V` : 'Unknown';
-  el('battery').textContent = b.state && b.state !== 'unknown' ? `${charge}, ${b.state}` : charge;
-  el('low').hidden = !(b.percent !== null && b.percent <= 15 && b.state !== 'charging');
-  el('signal').textContent = s.rssi === null ? 'Unknown' : `${s.rssi >= -60 ? 'Good' : s.rssi >= -72 ? 'Fair' : 'Weak'} (${s.rssi} dBm)`;
+  const low = b.percent !== null && b.percent <= 15 && b.state !== 'charging';
+  el('battery').textContent = charge;
+  el('battery').classList.toggle('low', low);
+  el('battery-note').textContent = b.state && b.state !== 'unknown' ? b.state[0]!.toUpperCase() + b.state.slice(1) : '';
+  el('low').hidden = !low;
+  el('signal').textContent = s.rssi === null ? 'Unknown' : s.rssi >= -60 ? 'Good' : s.rssi >= -72 ? 'Fair' : 'Weak';
+  el('signal-note').textContent = s.rssi === null ? '' : `${s.rssi} dBm`;
   el('sd').textContent = s.sd ? 'Ready' : 'Not found';
+  files.mark();
+  lights.render(s);
 }
 
 function schedule(delay = POLL_MS) {
   clearTimeout(timer);
-  if (client && !document.hidden) timer = window.setTimeout(poll, delay);
+  if (client && !paused && !document.hidden) timer = window.setTimeout(poll, delay);
 }
 
-// One request at a time: the mask serves a single client per loop pass.
+// The firmware stops and sleeps at 3.55 V, and then ignores its button until charged.
+const LOW_MV = 3620;
+const lostText = () => (status?.battery.mv && status.battery.mv <= LOW_MV
+  ? "Lost the mask. Its battery was almost empty; charge it, then press its button."
+  : 'Lost the mask. Still trying; press its button if it is asleep.');
+
 async function poll() {
   const c = client, mine = session;
-  if (!c || busy) return;
+  if (!c || busy || paused) return;
   try {
     const s = await c.status();
-    if (mine !== session) return;
+    if (mine !== session || paused) return;
     status = s;
+    if (s.ip) localStorage.setItem(SAVED_IP, `http://${s.ip}`);
     if (failures > 0) el('link').textContent = `Connected at ${label(c.base)}`;
     failures = 0;
     render();
   } catch {
     if (mine !== session) return;
     failures += 1;
-    if (failures >= LOST_AFTER) el('link').textContent = 'Lost the mask. Still trying; press its button if it is asleep.';
+    if (failures >= LOST_AFTER) el('link').textContent = lostText();
   }
   schedule(failures >= LOST_AFTER ? POLL_MS * 3 : POLL_MS);
 }
 
-async function act(run: (c: MaskClient) => Promise<void>, settleMs = 300) {
+async function act(run: (c: MaskClient) => Promise<void>, settleMs = 300): Promise<boolean> {
   const c = client, mine = session;
-  if (!c || busy) return;
+  if (!c || busy || paused) return false;
   busy = true;
   clearTimeout(timer);
   render();
-  try { await run(c); } catch (e) { if (mine === session) toast(reason(e)); }
+  let ok = true;
+  try { await run(c); } catch (e) { ok = false; if (mine === session) toast(reason(e)); }
   busy = false;
   if (mine === session) { render(); schedule(settleMs); }
+  return ok && mine === session;
 }
+
+const app: App = {
+  client: () => client,
+  status: () => status,
+  demo: () => client?.base === DEMO_ADDRESS,
+  act,
+  pausePolling: (on) => { paused = on; if (on) clearTimeout(timer); else schedule(0); },
+};
+const files = setupFiles(app, (dir, name, size) => demo?.addFile(dir, name, size));
+const lights = setupLights(app);
 
 const label = (base: string) => (base === DEMO_ADDRESS ? 'demo' : base.replace('http://', ''));
 
@@ -109,8 +158,21 @@ function connected(c: MaskClient, info: Info) {
   el('link').textContent = c.base === DEMO_ADDRESS ? 'Demo mode, no mask connected' : `Connected at ${label(c.base)}`;
   el('board').textContent = info.boardName;
   el('firmware').textContent = info.fw === 'demo' ? 'Demo' : `${info.fw}, build ${info.build}`;
+  files.reset();
+  openTab('player');
   show(true);
   void poll();
+  void loadHold(c);
+}
+
+async function loadHold(c: MaskClient) {
+  const mine = session;
+  el('hold-row').hidden = true;
+  const hold = await c.radioHold().catch(() => null);
+  if (mine !== session || !hold) return;
+  el('hold-row').hidden = false;
+  el<HTMLSelectElement>('hold').value = hold;
+  el('hold-note').hidden = hold !== 'always';
 }
 
 async function search(addresses: string[], send: Transport, remember = true) {
@@ -134,13 +196,30 @@ async function search(addresses: string[], send: Transport, remember = true) {
 
 function searchAll() {
   const saved = localStorage.getItem(SAVED);
-  void search(saved ? [saved, ...DEFAULT_ADDRESSES] : DEFAULT_ADDRESSES, nativeTransport);
+  const ip = localStorage.getItem(SAVED_IP);
+  void search([saved, ip, ...DEFAULT_ADDRESSES].filter((a) => a !== null), nativeTransport);
 }
 
-el('toggle').addEventListener('click', () => void act((c) => c.toggle(status?.state ?? 'idle'), 1200));
-el('stop').addEventListener('click', () => void act((c) => c.stop()));
+for (const id of ['toggle', 'mini-toggle']) el(id).addEventListener('click', () => void act((c) => c.toggle(status?.state ?? 'idle'), 1200));
+for (const id of ['stop', 'mini-stop']) el(id).addEventListener('click', () => void act((c) => c.stop()));
+el('mini-open').addEventListener('click', () => openTab('player'));
 el('next').addEventListener('click', () => void act((c) => c.next(), 800));
 el('prev').addEventListener('click', () => void act((c) => c.prev(), 800));
+
+el('hold').addEventListener('change', async () => {
+  const hold = el<HTMLSelectElement>('hold').value as RadioHold;
+  if (await act((c) => c.setRadioHold(hold))) toast('Saved on the mask');
+  if (client) void loadHold(client);
+});
+for (const b of document.querySelectorAll<HTMLElement>('[data-tab]')) b.addEventListener('click', () => openTab(b.dataset.tab as Tab));
+
+void Phone.addListener('backButton', () => {
+  const dialog = document.querySelector<HTMLDialogElement>('dialog[open]');
+  if (dialog) dialog.close();
+  else if (client && tab === 'files' && files.back()) return;
+  else if (client && tab !== 'player') openTab('player');
+  else void Phone.minimizeApp();
+});
 
 let volumeTimer = 0;
 el<HTMLInputElement>('volume').addEventListener('input', () => {
@@ -155,7 +234,7 @@ el<HTMLInputElement>('volume').addEventListener('input', () => {
 });
 
 el('retry').addEventListener('click', searchAll);
-el('demo').addEventListener('click', () => void search([DEMO_ADDRESS], demoTransport(), false));
+el('demo').addEventListener('click', () => { demo = createDemo(); void search([DEMO_ADDRESS], demo.transport, false); });
 el('disconnect').addEventListener('click', () => {
   session += 1; client = null; clearTimeout(timer);
   el('link').textContent = 'Not connected';

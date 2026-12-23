@@ -3,8 +3,8 @@
 > **Status:** draft · verified 2026-12-22 · owner mobile
 
 Prototype companion app for the mask. It finds the mask on the network, shows its
-status and controls playback and volume through the console's
-[HTTP routes](../../Docs/spec/console-api.md). Android only, for local developers; it is
+status, controls playback, volume and lights, and manages the files on its card through the
+console's [HTTP routes](../../Docs/spec/console-api.md). Android only, for local developers; it is
 not published to a store.
 
 **Try it without a mask** runs the app against a built-in pretend mask.
@@ -16,7 +16,10 @@ not published to a store.
 | `src/client.ts` | the mask's API, no page code |
 | `src/transport.ts` | native HTTP; the mask sends no CORS headers, so `fetch()` cannot be used |
 | `src/demo.ts` | the pretend mask |
-| `src/main.ts`, `index.html`, `src/style.css` | the screen |
+| `src/main.ts`, `index.html`, `src/style.css` | the page, connection and Player tab |
+| `src/files.ts`, `src/lights.ts` | the Files and Lights tabs |
+| `src/dom.ts` | messages, menus and questions |
+| `src/upload.ts`, `MaskUploadPlugin.java` | file picker and streamed upload, native |
 | `android/` | the Capacitor Android project |
 
 ## Commands
@@ -33,6 +36,10 @@ cd android; .\gradlew.bat installDebug
 
 ## Known limits
 
+- Android does not always resolve `echoes.local`. Enter the mask's address once; the app
+  remembers it.
+- Files cannot be added while music plays; the mask refuses the write.
+- Upload is tested from a phone against a local receiver, not yet against a mask.
 - The mask turns its radio off after five idle minutes and status polling does not keep
   it on. Wake it with its button. From build 67 the console's Network card can keep the
   radio on while playing or always.

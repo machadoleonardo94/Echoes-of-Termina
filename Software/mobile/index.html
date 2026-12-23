@@ -9,11 +9,13 @@
 </head>
 <body>
 <header>
-  <h1>Echoes of Termina</h1>
+  <p class="brand">Echoes of Termina</p>
   <p id="link" role="status">Looking for the mask…</p>
 </header>
 
 <main id="connected" hidden>
+<h1 id="page">Player</h1>
+<div id="tab-player">
   <section class="card deck" aria-label="Playback">
     <p id="source" class="eyebrow">Stopped</p>
     <p id="title">Nothing playing</p>
@@ -36,17 +38,117 @@
 
   <section class="card">
     <h2>Mask</h2>
-    <dl>
-      <div><dt>Battery</dt><dd id="battery">–</dd></div>
-      <div><dt>Wi-Fi signal</dt><dd id="signal">–</dd></div>
+    <dl class="tiles">
+      <div><dt>Battery</dt><dd id="battery">–</dd><dd id="battery-note" class="sub"></dd></div>
+      <div><dt>Wi-Fi</dt><dd id="signal">–</dd><dd id="signal-note" class="sub"></dd></div>
       <div><dt>SD card</dt><dd id="sd">–</dd></div>
+    </dl>
+    <dl class="rows">
       <div><dt>Board</dt><dd id="board">–</dd></div>
       <div><dt>Firmware</dt><dd id="firmware">–</dd></div>
     </dl>
     <p id="low" class="warn" hidden>Battery is low. Loud music may restart the mask; charge it first.</p>
+    <div id="hold-row" hidden>
+      <label for="hold" class="stack">Keep the mask's Wi-Fi on</label>
+      <select id="hold">
+        <option value="save">5 minutes after the last action</option>
+        <option value="playing">While music plays</option>
+        <option value="always">Always</option>
+      </select>
+      <p id="hold-note" class="note" hidden>The mask stays awake and its battery drains much faster.</p>
+    </div>
     <button id="disconnect" class="text">Use another mask</button>
   </section>
+</div>
+
+<div id="tab-files" hidden>
+  <div class="chips" role="group" aria-label="Folders">
+    <button data-folder="/Echoes/Music">Music</button>
+    <button data-folder="/Echoes/Lightshows">Lightshows</button>
+    <button data-folder="/">Whole card</button>
+  </div>
+  <section id="moving" class="card banner" hidden>
+    <p>Moving <b id="moving-name"></b>. Open the folder it should go to.</p>
+    <div class="inline"><button id="move-here" class="primary">Move here</button><button id="move-cancel">Cancel</button></div>
+  </section>
+  <section id="uploading" class="card banner" hidden>
+    <p id="upload-name"></p>
+    <div class="bar"><div id="upload-fill"></div></div>
+    <p id="upload-state" class="note"></p>
+    <button id="upload-cancel">Cancel</button>
+  </section>
+  <section class="card list-card">
+    <div class="list-head">
+      <button id="up" class="icon" aria-label="Up one folder"><svg viewBox="0 0 24 24"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></svg></button>
+      <h2 id="folder">Music</h2>
+      <button id="refresh" class="icon" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M17.7 6.3A8 8 0 1 0 19.7 14h-2.1A6 6 0 1 1 12 6c1.7 0 3.1.7 4.2 1.8L13 11h7V4z"/></svg></button>
+    </div>
+    <input id="filter" type="search" placeholder="Search this folder" aria-label="Search this folder" autocomplete="off">
+    <ul id="files"></ul>
+    <p id="files-note" class="note"></p>
+  </section>
+  <div class="inline pair"><button id="add">Add files</button><button id="new-folder">New folder</button></div>
+</div>
+
+<div id="tab-lights" hidden>
+  <section class="card">
+    <label for="bright">Brightness <output id="bright-text">0%</output></label>
+    <input id="bright" type="range" min="0" max="100" step="1">
+    <p id="draw" class="note"></p>
+    <button id="test-light" class="wide">Test light</button>
+  </section>
+  <section class="card">
+    <h2>Animation</h2>
+    <p class="note">For songs without their own lightshow.</p>
+    <div class="segments" id="anim" role="radiogroup" aria-label="Animation">
+      <button role="radio" data-value="0">Off</button><button role="radio" data-value="1">Level bar</button><button role="radio" data-value="2">Spectrum</button>
+    </div>
+    <h2 class="gap">Layout</h2>
+    <div class="segments" id="layout" role="radiogroup" aria-label="Layout">
+      <button role="radio" data-value="1">Mask A</button><button role="radio" data-value="2">Mask B</button><button role="radio" data-value="0">Strip</button>
+    </div>
+    <p id="layout-note" class="note"></p>
+    <button id="test-layout" class="wide">Test layout</button>
+  </section>
+  <details class="card">
+    <summary>LED hardware</summary>
+    <form id="hardware">
+      <label for="count" class="stack">Number of LEDs</label>
+      <input id="count" type="number" inputmode="numeric" min="1" max="200" required>
+      <label for="budget" class="stack">Maximum current (mA)</label>
+      <input id="budget" type="number" inputmode="numeric" step="50" required>
+      <p class="note">Match these to the mask. Too high a current can restart it on battery.</p>
+      <button type="submit" class="wide">Save</button>
+    </form>
+  </details>
+</div>
 </main>
+
+<div id="mini" role="group" aria-label="Now playing" hidden>
+  <button id="mini-open"><small id="mini-state"></small><span id="mini-title"></span></button>
+  <button id="mini-stop" class="icon" aria-label="Stop"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg></button>
+  <button id="mini-toggle" class="icon primary" aria-label="Play"><svg viewBox="0 0 24 24"><path id="mini-icon" d="M7 4v16l13-8z"/></svg></button>
+</div>
+<nav id="tabs" hidden>
+  <button data-tab="player"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>Player</button>
+  <button data-tab="files"><svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8z"/></svg>Files</button>
+  <button data-tab="lights"><svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2zM9 19h6v2H9z"/></svg>Lights</button>
+</nav>
+
+<dialog id="menu" aria-labelledby="menu-title">
+  <h2 id="menu-title"></h2>
+  <p id="menu-info" class="note"></p>
+  <div id="menu-actions"></div>
+</dialog>
+<dialog id="ask" aria-labelledby="ask-title">
+  <form method="dialog">
+    <h2 id="ask-title"></h2>
+    <p id="ask-text" class="note"></p>
+    <input id="ask-input" type="text" autocomplete="off" autocapitalize="off">
+    <p id="ask-error" class="warn" role="alert"></p>
+    <div class="inline pair"><button type="button" id="ask-no">Cancel</button><button type="submit" id="ask-yes" class="primary"></button></div>
+  </form>
+</dialog>
 
 <main id="search">
   <section class="card">
