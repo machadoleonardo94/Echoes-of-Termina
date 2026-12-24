@@ -280,6 +280,25 @@ Ship when all of these pass:
   device's own page at `192.168.4.1` is the authoritative setup surface, because
   it is the only one that loads without internet.
 - Firmware download and update flows.
-- Anything server-side. The page is static; there is no backend on
-  `go-horse.dev` for this path.
+- Anything server-side beyond the redirect rule in section 11. The page itself is
+  static.
 - Localisation. English only, matching the console.
+
+---
+
+## 11. Where the QR points (decided 2026-12-24)
+
+The printed code always encodes `https://go-horse.dev/echoes`. The domain is ours, on
+Cloudflare, so the destination can change at any time without touching a board.
+
+| Rule | Value |
+|---|---|
+| Default | The docs: this landing page |
+| Easter egg | About **1 scan in 20** goes to the Rick Roll instead |
+| Redirect type | **302 (temporary), never 301.** Browsers can remember a 301, which would pin a phone to one destination |
+| Caching | `Cache-Control: no-store` on the redirect, so every scan is a new draw |
+
+- The draw needs a small Cloudflare Worker on `/echoes`; a plain redirect rule cannot
+  pick at random.
+- The page the Worker sends people to needs its own path, or the redirect loops.
+- Keep no record of who got it. Whoever does will never convince the others.
