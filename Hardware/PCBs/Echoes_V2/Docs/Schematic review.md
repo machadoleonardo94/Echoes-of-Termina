@@ -22,7 +22,7 @@ two naming nits and some ERC housekeeping.
 | Analog front-end (dividers, clamps, latch, UART) | copy of V3 |
 | Battery input | **added** — `BATT1` KK-254 → `F1` → `+BATT` (E1) |
 | Mic channel default | **added** — `R10` 10 k, 2-pad `JP3`, open = right (E2) |
-| `SD_D0` / IO2 strap | **reworked** — 10 k, `D8` Schottky to `PROG` through `R31` 330 Ω (E5) |
+| `SD_D0` / IO2 strap | **replaced 2026-12-24** — 10 k, hidden `BT4` FLASH button to `PROG` through `R56` 330 Ω (E5) |
 | ERC | 70 violations; the stray `+5V` symbol and one wire stub remain (`D8` pin 1 is no-connected) |
 | Board outline | 99.0 × 59.5 mm, identical to V1 (V3 is 145 × 165) |
 | Verdict | **Decide E3/E4/E6, name E8/E9, clean E10 — then the layout can start** |
@@ -174,6 +174,13 @@ comments corrected (and the LED+audio peak case acknowledged), or add the discre
 a tree where the only power switch is 2.5 A and the constant says 4 A.
 
 ### E5 — IO2 is `SD_D0`; the Schottky trigger works, but it needs a series resistor
+
+> **Update 2026-12-24 (Echoes Lite):** the diode (`D8` here, later `D12`) is gone. It existed so the
+> CH340 auto-reset could reach download mode without a manual step, and the CH340 was trimmed. In its
+> place, `BT4` (**FLASH**) links `SD_D0` to `PROG` through `R56` 330 Ω, like `BT4` on V1. It is not
+> exposed to the user. To flash over serial: hold BOOT and FLASH, tap RST. BOOT on its own no longer
+> touches the SD card. Never press FLASH during playback. The text below is kept as the reasoning
+> for the earlier revision.
 
 `SD_D0` is GPIO2 and cannot move: SDMMC slot 1's IO_MUX puts D0 on IO2, and every alternative costs
 pins this board does not have (SPI-mode SD needs a CS; 4-bit slot 1 needs IO12, which is forbidden).

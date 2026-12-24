@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "EchoesLite") (type "KiCad") (uri "${KIPRJMOD}/libs/EchoesLite.kicad_sym") (options "") (descr "Parts drawn for the Lite board"))
+)
